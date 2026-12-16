@@ -2,7 +2,7 @@
 
 ## 3.9
 
-- Renamed NotchIsland to Dynamic Pill and introduced a black glass capsule icon. Existing settings and tray files keep their original locations.
+- Renamed NotchIsland to Dynamic Pill and introduced a matte black capsule icon. Existing settings and tray files keep their original locations.
 
 ## 3.8
 
