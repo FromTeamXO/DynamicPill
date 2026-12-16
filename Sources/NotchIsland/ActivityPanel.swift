@@ -158,6 +158,12 @@ private struct ActivitySettings: View {
     @ObservedObject var receipts: AirDropReceipts
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Toggle("Always show battery % when idle", isOn: Binding(
+                get: { model.alwaysShowBattery }, set: model.setIdleBattery))
+            Button("Welcome & Permissions…") {
+                model.showSettings = false
+                WelcomeWindow.shared.show(model)
+            }
             Toggle("Icons only", isOn: Binding(get: { model.compact.iconsOnly },
                 set: { model.setIconsOnly($0) }))
             Toggle("Show incoming AirDrops", isOn: Binding(get: { receipts.enabled },

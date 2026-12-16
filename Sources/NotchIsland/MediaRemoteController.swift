@@ -259,6 +259,15 @@ final class MediaRemoteController: ObservableObject {
         }
     }
 
+    func automationChanged(enabled: Bool) {
+        if !enabled {
+            musicRevision &+= 1
+            musicAccessDenied = false
+            releaseMusic()
+        }
+        retryMusic()
+    }
+
     func retryMusic() {
         retryAfter = .distantPast
         refreshNowPlaying()
@@ -340,7 +349,7 @@ final class MediaRemoteController: ObservableObject {
     }
 
     private func pollMusic() {
-        guard !pollingMusic else { return }
+        guard UserDefaults.standard.bool(forKey: "allowMusicAutomation"), !pollingMusic else { return }
         if !remoteBundleID.isEmpty && remoteBundleID != "com.apple.Music" && !remoteTitle.isEmpty {
             musicActive = false
             notificationOnly = false
@@ -442,7 +451,7 @@ final class MediaRemoteController: ObservableObject {
     }
 
     private func sendMusic(_ command: String) -> Bool {
-        guard musicActive, !musicAccessDenied else { return false }
+        guard UserDefaults.standard.bool(forKey: "allowMusicAutomation"), musicActive, !musicAccessDenied else { return false }
         musicRevision &+= 1
         musicQueue.async { [weak self] in
             MusicSnapshot.send(command)

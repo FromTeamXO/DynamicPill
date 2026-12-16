@@ -34,6 +34,7 @@ final class AudioBeatMonitor: @unchecked Sendable {
     }
 
     func stop() {
+        guard started || ioProcID != nil || tapID != kAudioObjectUnknown || aggregateDeviceID != kAudioObjectUnknown else { return }
         if let proc = ioProcID, aggregateDeviceID != kAudioObjectUnknown {
             AudioDeviceStop(aggregateDeviceID, proc)
             AudioDeviceDestroyIOProcID(aggregateDeviceID, proc)

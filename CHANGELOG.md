@@ -1,5 +1,10 @@
 # Release notes
 
+## 3.8
+
+- Added a first-launch welcome window with optional Music, system audio, Clock and incoming AirDrop setup. Reopen it from the pill settings.
+- Added an option to keep the battery percentage visible while idle on battery power.
+
 ## 3.7
 
 - Combined live activities into a menu bar pill that adapts to available space. Hover reveals the track title and click opens a floating panel.

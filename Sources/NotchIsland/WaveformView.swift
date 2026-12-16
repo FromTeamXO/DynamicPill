@@ -43,10 +43,16 @@ import SwiftUI
             if next != bars { bars = next }
         }
 
-        beatMonitor?.ensureStarted(now: now)
-        if let liveBands = beatMonitor?.sampleBands(now: now) {
-            approach(liveBands)
-            return
+        if let beatMonitor {
+            if UserDefaults.standard.bool(forKey: "allowPlaybackAnalysis") {
+                beatMonitor.ensureStarted(now: now)
+                if let liveBands = beatMonitor.sampleBands(now: now) {
+                    approach(liveBands)
+                    return
+                }
+            } else {
+                beatMonitor.stop()
+            }
         }
 
         let position = samplePosition + min(0.25, max(0, now - sampleDate))

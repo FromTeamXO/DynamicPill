@@ -4,7 +4,7 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 ![NotchIsland showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
 
-**Version 3.7** · macOS 14+ · Swift 6 · SwiftUI and AppKit
+**Version 3.8** · macOS 14+ · Swift 6 · SwiftUI and AppKit
 
 ## Build and run
 
@@ -19,6 +19,12 @@ open dist/NotchIsland.app
 Look for the pill in the menu bar. The app has no Dock icon. Quit any older copy before launching a new build. The build script includes the Clock shortcut and permission descriptions that a bare Swift executable lacks.
 
 The default build is ad hoc signed for local use. Set `SIGN_IDENTITY` to a signing identity from your keychain for a consistent development signature. Changing signatures can trigger new macOS permission prompts.
+
+## First launch
+
+Choose the integrations you want and click **Continue to menu bar**. Music automation and system audio analysis start off by default. Turn them on here even if you granted macOS access in an earlier version. You can leave everything off and enable features later in **••• → Welcome & Permissions**.
+
+Select **Always show battery % when idle** from the pill settings to keep the charge level visible on battery power. The default shows it only on external power.
 
 ## Using the pill
 
@@ -44,4 +50,4 @@ If import fails, create **Clock Minutes** manually. Accept files as input, read 
 
 NotchIsland uses private macOS interfaces for media and brightness, and reads Clock’s local data format. OS updates can affect these features. Clock button automation also depends on the language and layout of Clock. Streaming services may supply silent audio. System audio analysis requires macOS 14.2 or later.
 
-Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.7 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.
+Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.8 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.

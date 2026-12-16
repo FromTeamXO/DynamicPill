@@ -817,3 +817,53 @@ extension ActivityTests {
         #expect(media.state.sourceBundleID == "com.google.Chrome")
     }
 }
+
+extension ActivityTests {
+    @Test func idleBatteryPreference() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func makeModel() -> ActivityModel {
+            ActivityModel(defaults: defaults, media: MediaRemoteController(observeSystem: false))
+        }
+        let model = makeModel()
+        #expect(!model.alwaysShowBattery)
+        model.setIdleBattery(true)
+        #expect(makeModel().compact.alwaysShowBattery)
+        var state = PillState(batteryPercent: 78, alwaysShowBattery: true)
+        #expect(state.idleCharge == 78 && !state.isCharging)
+        #expect(state.changesPresentation(from: PillState(batteryPercent: 78)))
+        for percent in [0, 78, 100] {
+            state.batteryPercent = percent
+            let pill = ActivityPill(state: state, height: 26).fitted(to: 42)
+            #expect(try #require(pill.image()).size.width <= 42)
+        }
+        state.title = "Playing"
+        #expect(state.idleCharge == nil)
+        state.title = ""
+        state.timer = "1:00"
+        #expect(state.idleCharge == nil)
+        #expect(PillState(alwaysShowBattery: true).idleCharge == nil)
+        model.setIdleBattery(false)
+        #expect(!makeModel().alwaysShowBattery)
+    }
+
+    @Test func welcomeLayout() throws {
+        let model = ActivityModel(defaults: nil, media: MediaRemoteController(observeSystem: false))
+        let root = WelcomeView(model: model, receipts: model.receipts, media: model.media) {}
+        let host = NSHostingView(rootView: root)
+        host.safeAreaRegions = []
+        let size = host.fittingSize
+        #expect(size.width == 536 && size.height < 680 && size.height > 400)
+        if let path = ProcessInfo.processInfo.environment["WELCOME_PREVIEW"] {
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+    }
+}

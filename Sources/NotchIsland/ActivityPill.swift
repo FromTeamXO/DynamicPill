@@ -47,6 +47,7 @@ struct PillState: Equatable {
     var hideBars = false
     var titleBudget: CGFloat = 90
     var batteryPercent: Int?
+    var alwaysShowBattery = false
     var transferStatus = AirDropStatus.active
     var timerFraction: CGFloat?
     var timerDuration: Double = 0
@@ -63,7 +64,7 @@ struct PillState: Equatable {
         title != old.title || hasAlbumColor != old.hasAlbumColor || accent != old.accent
             || timer?.count != old.timer?.count || paused != old.paused || stopwatch != old.stopwatch
             || mic != old.mic || camera != old.camera || transfer != old.transfer || transferStatus != old.transferStatus
-            || isCharging != old.isCharging
+            || isCharging != old.isCharging || (idleCharge == nil) != (old.idleCharge == nil)
             || (notice == nil) != (old.notice == nil)
     }
 
@@ -83,7 +84,7 @@ struct PillState: Equatable {
     var hasPrivacy: Bool { mic || camera }
     // External power alone is not a foreground activity.
     var isIdle: Bool { !showMusic && timer == nil && !hasPrivacy && !transfer && notice == nil }
-    var idleCharge: Int? { isIdle && isCharging ? batteryPercent : nil }
+    var idleCharge: Int? { isIdle && (isCharging || alwaysShowBattery) ? batteryPercent : nil }
     var showBars: Bool { showMusic && !hideBars }
     var nameLimit: CGFloat {
         if iconsOnly { return 0 }
@@ -165,7 +166,9 @@ struct ActivityPill: View {
         let innerBody = HStack(spacing: 0) {
             HStack(spacing: state.tight ? 3 : 7) {
                 if let percent = state.idleCharge {
-                    if state.iconsOnly {
+                    if state.iconsOnly && state.alwaysShowBattery {
+                        Text("\(percent)%").font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    } else if state.iconsOnly {
                         BatteryGauge(percent: percent, powered: state.isCharging)
                     } else {
                         BatteryReadout(percent: percent, powered: state.isCharging)

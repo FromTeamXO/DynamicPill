@@ -1,6 +1,6 @@
 # Permissions and local data
 
-NotchIsland 3.7 has no analytics service or account requirement. The following features interact with macOS and other apps.
+NotchIsland 3.8 has no analytics service or account requirement. The following features interact with macOS and other apps.
 
 | Feature | Access and purpose |
 | --- | --- |

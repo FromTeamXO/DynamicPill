@@ -24,6 +24,9 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
                                   trayDirectory: checking ? fixture.appendingPathComponent("Tray") : nil)
         let controller = ActivityBar(model: model)
         bar = controller
+        if !checking && !CommandLine.arguments.contains("--check-clock") && !UserDefaults.standard.bool(forKey: "welcomeCompleted") {
+            WelcomeWindow.shared.show(model)
+        }
         if checking && CommandLine.arguments.contains("--check-pointer") {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1400))
@@ -221,7 +224,7 @@ final class ActivityBar: NSObject {
             description.append(battery.isConnected ? "Power connected \(battery.percentage)%" : "Power disconnected \(battery.percentage)%")
         }
         if effectiveState.batteryBanner == nil, let percent = effectiveState.idleCharge {
-            description.append("Battery \(percent)%, power connected")
+            description.append("Battery \(percent)%" + (effectiveState.isCharging ? ", power connected" : ""))
         } else if effectiveState.isCharging, effectiveState.batteryBanner == nil, let percent = effectiveState.batteryPercent {
             description.append("Power connected \(percent)%")
         }

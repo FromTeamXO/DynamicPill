@@ -21,6 +21,7 @@ final class ActivityModel: ObservableObject {
     private var dismissNotice: Task<Void, Never>?
     private var batteryBanner: BatteryBanner?
     private var dismissBatteryBanner: Task<Void, Never>?
+    @Published private(set) var alwaysShowBattery = false
     private var iconsOnly: Bool
     private let defaults: UserDefaults?
     private var queued = false
@@ -30,6 +31,7 @@ final class ActivityModel: ObservableObject {
         self.defaults = defaults
         self.media = media
         self.receipts = AirDropReceipts(defaults: defaults)
+        alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? false
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
 
         for updates in [clock.objectWillChange, media.objectWillChange, sensors.objectWillChange,
@@ -72,6 +74,12 @@ final class ActivityModel: ObservableObject {
     func collapseSubpanels() {
         showSettings = false
         showBattery = false
+    }
+
+    func setIdleBattery(_ enabled: Bool) {
+        alwaysShowBattery = enabled
+        defaults?.set(enabled, forKey: "alwaysShowBattery")
+        refresh()
     }
 
     func setIconsOnly(_ enabled: Bool) {
@@ -124,7 +132,7 @@ final class ActivityModel: ObservableObject {
                              notice: notice, iconsOnly: iconsOnly)
         next.batteryPercent = battery.hasBattery ? battery.percentage : nil
         next.transfer = airDrop.status != nil || receipts.latest != nil
-        // Keep the idle waveform visible on battery power.
+        next.alwaysShowBattery = alwaysShowBattery
         if notice?.symbol == "bolt.fill" && !playing && clockValue == nil && !next.hasPrivacy && !next.transfer {
             next.notice = nil
         }
