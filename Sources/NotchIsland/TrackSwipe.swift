@@ -79,3 +79,28 @@ struct TrackSwipeRegion: NSViewRepresentable {
     func makeNSView(context: Context) -> TrackSwipeSurface { TrackSwipeSurface(frame: .zero) }
     func updateNSView(_ view: TrackSwipeSurface, context: Context) { view.media = media }
 }
+
+// Hosted status items can omit the first phase or forward unphased deltas.
+// Keep the lock after a skip until lift-off or a gap in unphased input.
+struct PillSwipe {
+    private var gesture = TrackSwipe()
+    private var last: TimeInterval?
+    private var fired = false
+
+    mutating func sample(time: TimeInterval, phase: NSEvent.Phase, momentum: Bool,
+                         dx: CGFloat, dy: CGFloat, natural: Bool) -> TrackSwipe.Action? {
+        if momentum || !phase.intersection([.cancelled, .ended, .mayBegin]).isEmpty {
+            self = PillSwipe()
+            return nil
+        }
+        if last == nil || phase.contains(.began) || (phase.isEmpty && time - (last ?? time) > 0.32) {
+            gesture.begin()
+            fired = false
+        }
+        last = time
+        guard !fired else { return nil }
+        let action = gesture.move(dx: dx, dy: dy, natural: natural)
+        fired = action != nil
+        return action
+    }
+}

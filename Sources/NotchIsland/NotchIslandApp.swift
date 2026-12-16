@@ -150,10 +150,9 @@ final class ActivityBar: NSObject {
         artwork.frame = NSRect(x: 8, y: 0, width: max(0, surface.bounds.width - 16), height: surface.bounds.height)
         artwork.setAccessibilityElement(false)
         surface.addSubview(artwork)
-        let swipe = TrackSwipeSurface(frame: surface.bounds)
-        swipe.autoresizingMask = [.width, .height]
-        swipe.media = model.media
-        surface.addSubview(swipe)
+        localScroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            self?.handlePillScroll(event) == true ? nil : event
+        }
         // A hosted status button can be shorter than its visible capsule.
         let receiver = FileReceiver(frame: surface.bounds)
         receiver.autoresizingMask = [.width, .height]
@@ -568,6 +567,45 @@ final class ActivityBar: NSObject {
 
     private var testBoltDistance: CGFloat?
 
+    private var pillSwipe = PillSwipe()
+    nonisolated(unsafe) private var localScroll: Any?
+    nonisolated(unsafe) private var hostedScroll: Any?
+
+    deinit {
+        if let localScroll { NSEvent.removeMonitor(localScroll) }
+        if let hostedScroll { NSEvent.removeMonitor(hostedScroll) }
+    }
+
+    // The menu bar host can receive the scroll instead of our button window.
+    // Listen for its scroll events only while the cursor is inside this item.
+    private func watchHostedScroll(_ inside: Bool) {
+        if inside && hostedScroll == nil {
+            hostedScroll = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                _ = self?.handlePillScroll(event)
+            }
+        } else if !inside {
+            if let hostedScroll { NSEvent.removeMonitor(hostedScroll); self.hostedScroll = nil }
+            pillSwipe = PillSwipe()
+        }
+    }
+
+    private func handlePillScroll(_ event: NSEvent) -> Bool {
+        guard insideButton, !simulatedPointer, !dragHover, model.media.state.hasMedia,
+              NSEvent.pressedMouseButtons == 0, !model.media.isScrubbing,
+              event.hasPreciseScrollingDeltas, !event.modifierFlags.contains(.control) else {
+            pillSwipe = PillSwipe()
+            return false
+        }
+        guard let action = pillSwipe.sample(time: event.timestamp, phase: event.phase,
+            momentum: !event.momentumPhase.isEmpty, dx: event.scrollingDeltaX,
+            dy: event.scrollingDeltaY, natural: event.isDirectionInvertedFromDevice) else { return false }
+        switch action {
+        case .next: model.media.nextTrack()
+        case .previous: model.media.previousTrack()
+        }
+        return true
+    }
+
     private func samplePointer() {
         let now = CACurrentMediaTime()
         // Recover even if a launch, Space switch or overflow transition
@@ -577,6 +615,7 @@ final class ActivityBar: NSObject {
             refitIfNeeded()
         }
         let inside = insideButton
+        watchHostedScroll(inside && !simulatedPointer && model.media.state.hasMedia)
         let onBolt = !dragHover && overPower(inside: inside)
         if onBolt && powerTarget == 0 {
             if testInside == nil && NSEvent.pressedMouseButtons == 0 {

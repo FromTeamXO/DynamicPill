@@ -927,3 +927,21 @@ extension ActivityTests {
         }
     }
 }
+
+extension ActivityTests {
+    @Test func hostedMenuBarSwipe() {
+        var pill = PillSwipe()
+        func move(_ t: Double, _ phase: NSEvent.Phase, _ x: CGFloat, momentum: Bool = false) -> TrackSwipe.Action? {
+            pill.sample(time: t, phase: phase, momentum: momentum, dx: x, dy: 0, natural: true)
+        }
+        #expect(move(0, .changed, 22) == nil)
+        #expect(move(0.02, .changed, 21) == .next)
+        #expect(move(0.04, .changed, 60) == nil)
+        #expect(move(0.05, .ended, 0) == nil)
+        #expect(move(0.07, [], 100, momentum: true) == nil)
+        #expect(move(1, [], -23) == nil)
+        #expect(move(1.02, [], -20) == .previous)
+        #expect(move(1.1, [], -60) == nil)
+        #expect(move(2, [], 50) == .next)
+    }
+}
