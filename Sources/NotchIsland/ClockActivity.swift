@@ -1,0 +1,222 @@
+import Foundation
+import Combine
+import SQLite3
+
+struct ClockReading: Equatable, Sendable {
+    let seconds: Int
+    let paused: Bool
+    var stopwatch = false
+    var duration: Double = 0
+    var fraction: CGFloat? {
+        guard !stopwatch, duration > 0, duration.isFinite else { return nil }
+        return min(1, max(0, Double(seconds) / duration))
+    }
+    static func stopwatchReading(url: URL, now: Date = Date()) -> ClockReading? {
+        guard let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let group = plist["MTStopwatches"] as? [String: Any],
+              let items = group["MTStopwatches"] as? [[String: Any]],
+              let item = items.first?["$MTStopwatch"] as? [String: Any],
+              let state = item["MTStopwatchState"] as? Int, [1,2].contains(state),
+              let offset = item["MTStopwatchOffset"] as? Double else { return nil }
+        let paused = state == 1
+        let start = item["MTStopwatchStartDate"] as? Date ?? now
+        let elapsed = offset + (paused ? 0 : max(0, now.timeIntervalSince(start)))
+        guard elapsed >= 0, elapsed < 31536000, !paused || elapsed > 0 else { return nil }
+        return ClockReading(seconds: Int(elapsed), paused: paused, stopwatch: true)
+    }
+
+    var text: String {
+        if seconds >= 3600 {
+            return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    // Clock's private storage format can change. Read only timer fields and
+    // parse property lists as data, without instantiating archived classes.
+    static func read(path: String, now: Date = Date()) -> ClockReading? {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "SELECT ZSTATE,ZFIRETIME,ZLASTMODIFIEDDATE,ZDURATION FROM ZMTCDTIMER WHERE ZSTATE IN (3,2) AND ZDISMISSEDDATE IS NULL ORDER BY ZSTATE DESC"
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+        var best: ClockReading?
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let paused = sqlite3_column_int(statement, 0) == 2
+            if paused && best?.paused == false { break }
+            var interval: Double?
+            if let ptr = sqlite3_column_blob(statement, 1) {
+                let data = Data(bytes: ptr, count: Int(sqlite3_column_bytes(statement, 1)))
+                if let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                   let objects = dict["$objects"] as? [Any] {
+                    for case let entry as [String: Any] in objects {
+                        if paused, let left = entry["MTTimerTimeInterval"] as? NSNumber { interval = left.doubleValue }
+                        if !paused, let date = entry["NS.time"] as? NSNumber { interval = date.doubleValue - now.timeIntervalSinceReferenceDate }
+                    }
+                }
+            }
+            if interval == nil && !paused {
+                interval = sqlite3_column_double(statement, 2) + sqlite3_column_double(statement, 3) - now.timeIntervalSinceReferenceDate
+            }
+            guard let left = interval, left > 0, left <= 604800 else { continue }
+            let value = ClockReading(seconds: Int(ceil(left)), paused: paused, duration: sqlite3_column_double(statement, 3))
+            if value.seconds < (best?.seconds ?? Int.max) { best = value }
+        }
+        return best
+    }
+}
+
+@MainActor
+final class ClockActivity: ObservableObject {
+    private enum OptimisticOverride {
+        case running(deadline: Date, duration: Double, expiresAt: Date)
+        case paused(seconds: Int, duration: Double, expiresAt: Date)
+        case cleared(expiresAt: Date)
+
+        var expiresAt: Date {
+            switch self {
+            case .running(_, _, let date), .paused(_, _, let date), .cleared(let date): return date
+            }
+        }
+    }
+
+    @Published private(set) var current: ClockReading?
+    private var realReading: ClockReading?
+    private var optimistic: OptimisticOverride?
+    private var burstTask: Task<Void, Never>?
+    private let worker = DispatchQueue(label: "NotchIsland.Clock", qos: .userInitiated)
+    nonisolated(unsafe) private var sources: [DispatchSourceFileSystemObject] = []
+    nonisolated(unsafe) private var poll: DispatchSourceTimer?
+    private var reading = false
+    private var pending = false
+    private let path: String
+    private let preferences: URL
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        path = home.appendingPathComponent("Library/Group Containers/group.com.apple.mobiletimerd/local.sqlite").path
+        preferences = home.appendingPathComponent("Library/Preferences/com.apple.mobiletimerd.plist")
+        watchFiles()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.refresh() }
+        timer.resume()
+        poll = timer
+    }
+
+    private func watchFiles() {
+        sources.forEach { $0.cancel() }
+        sources.removeAll()
+        for file in [path, path + "-wal", (path as NSString).deletingLastPathComponent] {
+            let fd = open(file, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
+                eventMask: [.write, .extend, .rename, .delete], queue: .main)
+            source.setCancelHandler { close(fd) }
+            let directory = !file.hasSuffix(".sqlite") && !file.hasSuffix("-wal")
+            source.setEventHandler { [weak self] in
+                if directory { self?.watchFiles() }
+                self?.refresh()
+            }
+            sources.append(source)
+            source.resume()
+        }
+    }
+
+    func applyOptimistic(_ command: ClockCommand, minutes: Int, now: Date = Date()) {
+        let ttl: TimeInterval = 5.0
+        switch command {
+        case .start:
+            let duration = Double(minutes * 60)
+            optimistic = .running(deadline: now.addingTimeInterval(duration), duration: duration, expiresAt: now.addingTimeInterval(ttl))
+        case .pause:
+            if let existing = current, !existing.stopwatch {
+                optimistic = .paused(seconds: existing.seconds, duration: existing.duration, expiresAt: now.addingTimeInterval(ttl))
+            }
+        case .resume:
+            if let existing = current, !existing.stopwatch {
+                optimistic = .running(deadline: now.addingTimeInterval(Double(existing.seconds)), duration: existing.duration, expiresAt: now.addingTimeInterval(ttl))
+            }
+        case .reset:
+            optimistic = .cleared(expiresAt: now.addingTimeInterval(ttl))
+        }
+        syncCurrent(now: now)
+    }
+
+    func clearOptimistic() {
+        optimistic = nil
+        burstTask?.cancel()
+        burstTask = nil
+        syncCurrent()
+    }
+
+    func burstRefresh() {
+        burstTask?.cancel()
+        refresh()
+        burstTask = Task { @MainActor [weak self] in
+            for _ in 0..<24 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let self, self.optimistic != nil else { return }
+                self.refresh()
+            }
+        }
+    }
+
+    private func syncCurrent(now: Date = Date()) {
+        let next = resolveCurrent(now: now)
+        if current != next { current = next }
+    }
+
+    private func resolveCurrent(now: Date) -> ClockReading? {
+        guard let optimistic else { return realReading }
+        if now >= optimistic.expiresAt {
+            self.optimistic = nil
+            return realReading
+        }
+
+        let timer = realReading?.stopwatch == true ? nil : realReading
+        switch optimistic {
+        case .running(let deadline, let duration, _):
+            if let timer, !timer.paused, abs(timer.duration - duration) < 1 {
+                self.optimistic = nil
+                return realReading
+            }
+            let remaining = max(1, Int(ceil(deadline.timeIntervalSince(now))))
+            return ClockReading(seconds: remaining, paused: false, duration: duration)
+        case .paused(let seconds, let duration, _):
+            if let timer, timer.paused {
+                self.optimistic = nil
+                return realReading
+            }
+            return ClockReading(seconds: seconds, paused: true, duration: duration)
+        case .cleared:
+            if timer == nil {
+                self.optimistic = nil
+                return realReading
+            }
+            return nil
+        }
+    }
+
+    func refresh() {
+        guard !reading else { pending = true; return }
+        reading = true
+        worker.async { [weak self, path, preferences] in
+            let value = ClockReading.read(path: path) ?? ClockReading.stopwatchReading(url: preferences)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                reading = false
+                realReading = value
+                syncCurrent()
+                if pending { pending = false; refresh() }
+            }
+        }
+    }
+
+    deinit {
+        burstTask?.cancel()
+        poll?.cancel()
+        sources.forEach { $0.cancel() }
+    }
+}

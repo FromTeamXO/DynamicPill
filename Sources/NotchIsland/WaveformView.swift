@@ -1,0 +1,108 @@
+import SwiftUI
+
+// Drive both displays smoothly with live speaker-beat analysis when permitted,
+// or an expressive beat-envelope curve synced to track tempo.
+@MainActor final class MusicLevels: ObservableObject {
+    @Published private(set) var bars: [CGFloat] = [0,0,0,0,0]
+    private var previousTick: Double?
+    private var sampleDate = 0.0
+    private var samplePosition = -1.0
+    private var previousTitle = ""
+    private let beatMonitor: AudioBeatMonitor?
+
+    init(liveAudio: Bool = false) {
+        beatMonitor = liveAudio ? AudioBeatMonitor() : nil
+    }
+
+    func reset() {
+        samplePosition = -1
+        previousTick = nil
+        beatMonitor?.stop()
+        if bars.contains(where: { $0 != 0 }) { bars = [0,0,0,0,0] }
+    }
+
+    func tick(_ state: NowPlayingState, tempo: Double,
+              now: Double = ProcessInfo.processInfo.systemUptime) {
+        guard state.isPlaying, state.hasMedia else { reset(); return }
+        if state.elapsedTime != samplePosition || previousTitle != state.title {
+            samplePosition = state.elapsedTime
+            sampleDate = now
+            previousTitle = state.title
+        }
+
+        // Preserve the same rise and fall times across refresh rates and
+        // uneven run-loop intervals. The visual rhythm stays tied to playback.
+        let dt = min(0.10, max(0, now - (previousTick ?? (now - 1.0 / 30))))
+        previousTick = now
+        let rise = 1 - exp(-dt / 0.13)
+        let fall = 1 - exp(-dt / 0.27)
+        func approach(_ targets: [CGFloat]) {
+            let next = zip(bars, targets).map { current, target in
+                current + (target - current) * (target > current ? rise : fall)
+            }
+            if next != bars { bars = next }
+        }
+
+        beatMonitor?.ensureStarted(now: now)
+        if let liveBands = beatMonitor?.sampleBands(now: now) {
+            approach(liveBands)
+            return
+        }
+
+        let position = samplePosition + min(0.25, max(0, now - sampleDate))
+        let bpm = (35...250).contains(tempo) ? tempo : 112
+        let beat = position * (bpm / 120)
+
+        let targets = (0..<5).map { i -> CGFloat in
+            let subPhase: Double
+            let decayRate: Double
+            switch i {
+            case 0:
+                // Kick / sub-bass pulse on every downbeat.
+                subPhase = beat.truncatingRemainder(dividingBy: 1.0)
+                decayRate = 4.0
+            case 1:
+                // Punchy bass groove.
+                subPhase = (beat + 0.08).truncatingRemainder(dividingBy: 1.0)
+                decayRate = 3.4
+            case 2:
+                // Core beat & vocal swell.
+                let half = (beat * 0.5).truncatingRemainder(dividingBy: 1.0)
+                let swell = 0.28 + 0.22 * (0.5 + 0.5 * cos(half * 2 * .pi))
+                let hit = exp(-3.0 * beat.truncatingRemainder(dividingBy: 1.0))
+                return CGFloat(min(0.95, swell + 0.44 * hit))
+            case 3:
+                // Snare backbeat accent.
+                subPhase = (beat * 0.5 + 0.5).truncatingRemainder(dividingBy: 1.0)
+                decayRate = 3.8
+            default:
+                // Crisp eighth-note hi-hat shimmer.
+                subPhase = (beat * 2.0).truncatingRemainder(dividingBy: 1.0)
+                decayRate = 4.6
+            }
+            let normalized = subPhase < 0 ? subPhase + 1.0 : subPhase
+            let punch = exp(-decayRate * normalized)
+            let floorGlow = 0.14 + 0.08 * sin((beat * 0.35 + Double(i) * 0.28) * 2 * .pi)
+            return CGFloat(min(0.96, max(0.12, floorGlow + 0.72 * punch)))
+        }
+
+        approach(targets)
+    }
+}
+
+struct WaveformView: View {
+    let bars: [CGFloat]
+    var height: CGFloat = 21
+    var width: CGFloat = 2.6
+    @Environment(\.accessibilityReduceMotion) var reduce
+    var body: some View {
+        HStack(spacing: width * 0.65) {
+            ForEach(0..<5) { i in
+                let factor = reduce ? 0.65 : bars[i]
+                let shape: [CGFloat] = [0.76, 0.92, 1.0, 0.92, 0.78]
+                Capsule().fill(.white.opacity(0.76))
+                    .frame(width: width, height: width + (height - width) * shape[i] * (0.14 + 0.86 * factor))
+            }
+        }.frame(height: height).accessibilityHidden(true)
+    }
+}

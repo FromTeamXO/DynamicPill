@@ -1,0 +1,120 @@
+import AppKit
+import Darwin
+import Foundation
+
+// The optional watcher reads only top-level names and transfer metadata on new items.
+// A file named "AirDrop" or a regular browser download is not a transfer signal.
+enum ReceiptMetadata {
+    static func isAirDrop(_ raw: String) -> Bool {
+        let fields = raw.split(separator: ";", omittingEmptySubsequences: false)
+        guard fields.count >= 3 else { return false }
+        return ["airdrop", "sharingd", "com.apple.sharingd", "com.apple.airdrop"].contains(fields[2].lowercased())
+    }
+
+    static func hasAirDropMarker(_ file: URL) -> Bool {
+        var bytes = [UInt8](repeating: 0, count: 2048)
+        let size = bytes.withUnsafeMutableBytes { buffer in
+            getxattr(file.path, "com.apple.quarantine", buffer.baseAddress, buffer.count, 0, XATTR_NOFOLLOW)
+        }
+        guard size > 0 else { return false }
+        return isAirDrop(String(decoding: bytes.prefix(size), as: UTF8.self))
+    }
+}
+
+@MainActor
+final class AirDropReceipts: ObservableObject {
+    @Published private(set) var enabled = false
+    @Published private(set) var unavailable = false
+    @Published private(set) var latest: URL?
+    private var watch: DispatchSourceFileSystemObject?
+    private var folder: URL?
+    private var known = Set<URL>()
+    private var rescan: Task<Void, Never>?
+    private var retry: Task<Void, Never>?
+    private var expires: Task<Void, Never>?
+    private var pending = Set<URL>()
+    private static let preference = "showIncomingAirDrop"
+    private let defaults: UserDefaults?
+
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        if defaults?.bool(forKey: Self.preference) == true { setEnabled(true) }
+    }
+
+    func setEnabled(_ value: Bool) {
+        stop()
+        unavailable = false
+        defaults?.set(value, forKey: Self.preference)
+        if value, let directory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            start(in: directory)
+        }
+    }
+
+    func start(in directory: URL) {
+        guard watch == nil, let names = listing(directory) else { unavailable = true; return }
+        let fd = open(directory.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { unavailable = true; return }
+        folder = directory
+        known = names
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
+            eventMask: [.write, .rename, .delete], queue: .main)
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler { [weak self] in
+            Task { @MainActor in self?.scheduleScan() }
+        }
+        watch = source
+        enabled = true
+        source.resume()
+    }
+
+    private func listing(_ directory: URL) -> Set<URL>? {
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: directory,
+            includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+        return Set(urls)
+    }
+
+    private func scheduleScan() {
+        rescan?.cancel()
+        rescan = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self, let folder else { return }
+            guard let entries = listing(folder) else { stop(); unavailable = true; return }
+            pending.formUnion(entries.subtracting(known))
+            known = entries
+            checkPending()
+            // Finder can finish writing metadata just after the final rename.
+            retry?.cancel()
+            retry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                self?.checkPending()
+                self?.pending.removeAll()
+            }
+        }
+    }
+
+    private func checkPending() {
+        for url in pending where ReceiptMetadata.hasAirDropMarker(url) {
+            latest = url
+            pending.remove(url)
+            expires?.cancel()
+            expires = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                if !Task.isCancelled { self?.latest = nil }
+            }
+        }
+    }
+
+    private func stop() {
+        watch?.cancel()
+        watch = nil
+        folder = nil
+        known.removeAll()
+        pending.removeAll()
+        rescan?.cancel()
+        retry?.cancel()
+        expires?.cancel()
+        latest = nil
+        enabled = false
+    }
+}
