@@ -5,11 +5,20 @@ cd "$(dirname "$0")/.."
 plutil -lint Packaging/Info.plist
 swift build -c release
 bin=$(swift build -c release --show-bin-path)
-app="dist/NotchIsland.app"
+app="dist/Dynamic Pill.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-install -m 755 "$bin/NotchIsland" "$app/Contents/MacOS/NotchIsland"
+install -m 755 "$bin/NotchIsland" "$app/Contents/MacOS/Dynamic Pill"
 install -m 644 Packaging/Info.plist "$app/Contents/Info.plist"
 install -m 644 "Packaging/Clock Minutes.shortcut" "$app/Contents/Resources/Clock Minutes.shortcut"
+icons=$(mktemp -d)
+trap 'rm -rf "$icons"' EXIT
+setdir="$icons/AppIcon.iconset"
+mkdir "$setdir"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" Packaging/AppIcon.png --out "$setdir/icon_${size}x${size}.png" >/dev/null
+    sips -z "$((size*2))" "$((size*2))" Packaging/AppIcon.png --out "$setdir/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$setdir" -o "$app/Contents/Resources/AppIcon.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
 echo "Built $app"

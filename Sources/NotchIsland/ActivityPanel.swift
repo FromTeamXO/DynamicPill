@@ -179,7 +179,7 @@ private struct ActivitySettings: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             HStack {
-                Text("NotchIsland " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).foregroundStyle(.secondary)
+                Text("Dynamic Pill " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).foregroundStyle(.secondary)
                 Spacer()
                 Button("Refresh Music") { model.media.retryMusic() }
                 Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")

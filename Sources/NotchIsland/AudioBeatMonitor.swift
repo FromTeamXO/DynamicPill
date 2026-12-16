@@ -66,7 +66,7 @@ final class AudioBeatMonitor: @unchecked Sendable {
     @available(macOS 14.2, *)
     private func startProcessTap() {
         let tapDesc = CATapDescription(monoGlobalTapButExcludeProcesses: [])
-        tapDesc.name = "NotchIsland Beat Tap"
+        tapDesc.name = "Dynamic Pill Beat Tap"
         tapDesc.muteBehavior = .unmuted
 
         var createdTap = AudioObjectID(kAudioObjectUnknown)
@@ -87,7 +87,7 @@ final class AudioBeatMonitor: @unchecked Sendable {
         }
 
         let aggregateDict: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "NotchIslandAudioTap",
+            kAudioAggregateDeviceNameKey: "Dynamic Pill Audio Tap",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,

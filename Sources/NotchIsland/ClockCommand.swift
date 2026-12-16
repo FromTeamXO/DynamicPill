@@ -296,7 +296,7 @@ private enum ClockAppBridge {
             case .needsAccessibility:
                 clock.clearOptimistic()
                 needsAccessibility = true
-                message = "Allow Accessibility for NotchIsland in System Settings (or add Pause Timer / Cancel Timer shortcuts)."
+                message = "Allow Accessibility for Dynamic Pill in System Settings (or add Pause Timer / Cancel Timer shortcuts)."
             case .failed:
                 clock.clearOptimistic()
                 message = command == .start(minutes)

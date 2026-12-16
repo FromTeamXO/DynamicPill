@@ -1,10 +1,12 @@
-# NotchIsland
+<img src="Packaging/AppIcon.png" width="112" alt="">
+
+# Dynamic Pill
 
 A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to reveal the track title. Click to open playback controls, adjust a timer or share files without switching apps.
 
-![NotchIsland showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
+![Dynamic Pill showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
 
-**Version 3.8** · macOS 14+ · Swift 6 · SwiftUI and AppKit
+**Version 3.9** · macOS 14+ · Swift 6 · SwiftUI and AppKit
 
 ## Build and run
 
@@ -13,7 +15,7 @@ On a Mac with Xcode 16 or newer selected as the active developer directory, run 
 ```sh
 swift test
 ./scripts/build.sh
-open dist/NotchIsland.app
+open "dist/Dynamic Pill.app"
 ```
 
 Look for the pill in the menu bar. The app has no Dock icon. Quit any older copy before launching a new build. The build script includes the Clock shortcut and permission descriptions that a bare Swift executable lacks.
@@ -41,13 +43,13 @@ Select **Always show battery % when idle** from the pill settings to keep the ch
 ## Clock setup
 
 1. Open [Clock Minutes](Packaging/Clock%20Minutes.shortcut) from the local checkout in Shortcuts. Review the actions before adding it. Keep the name **Clock Minutes**.
-2. Choose a duration in NotchIsland and press Play. Check that the timer appears in Clock.
+2. Choose a duration in Dynamic Pill and press Play. Check that the timer appears in Clock.
 3. Pause, resume and reset use matching installed shortcuts first, then try Clock through Accessibility. Review existing shortcuts with [these names](PRIVACY.md) before using the controls.
 
 If import fails, create **Clock Minutes** manually. Accept files as input, read the text from Shortcut Input, extract its number and pass that number to Clock’s **Start Timer** action in minutes. You can still start timers directly in Clock without the shortcut.
 
 ## Compatibility and privacy
 
-NotchIsland uses private macOS interfaces for media and brightness, and reads Clock’s local data format. OS updates can affect these features. Clock button automation also depends on the language and layout of Clock. Streaming services may supply silent audio. System audio analysis requires macOS 14.2 or later.
+Dynamic Pill uses private macOS interfaces for media and brightness, and reads Clock’s local data format. OS updates can affect these features. Clock button automation also depends on the language and layout of Clock. Streaming services may supply silent audio. System audio analysis requires macOS 14.2 or later.
 
-Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.8 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.
+Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.9 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.

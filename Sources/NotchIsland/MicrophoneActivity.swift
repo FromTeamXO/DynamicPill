@@ -48,7 +48,7 @@ enum MicrophoneActivity {
 
     static func isClient(name: String, identifier: String) -> Bool {
         let source = (name + " " + identifier).lowercased()
-        return identifier != "com.dev.NotchIsland" && name != "NotchIsland" && !name.isEmpty && !["corespeech", "siri", "voicetrigger", "assistantd",
+        return identifier != "com.dev.NotchIsland" && name != "NotchIsland" && name != "Dynamic Pill" && !name.isEmpty && !["corespeech", "siri", "voicetrigger", "assistantd",
             "coreaudiod", "audiomxd", "speechrecognitiond", "soundanalysisd"].contains(where: source.contains)
     }
 }

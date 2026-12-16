@@ -10,7 +10,7 @@ final class WelcomeWindow {
         if window == nil {
             let panel = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
-            panel.title = "Welcome to NotchIsland"
+            panel.title = "Welcome to Dynamic Pill"
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
             panel.appearance = NSAppearance(named: .darkAqua)
@@ -46,6 +46,11 @@ struct WelcomeView: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
+                if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+                   let icon = NSImage(contentsOf: url) {
+                    Image(nsImage: icon).resizable().frame(width: 39, height: 39)
+                    Divider().frame(height: 16)
+                }
                 Image(systemName: "waveform").foregroundStyle(.mint)
                 Divider().frame(height: 16)
                 Label("12:45", systemImage: "timer").foregroundStyle(.orange)
@@ -60,7 +65,7 @@ struct WelcomeView: View {
             .scaleEffect(appeared || reduceMotion ? 1 : 0.85)
             .accessibilityHidden(true)
             VStack(spacing: 7) {
-                Text("Welcome to NotchIsland").font(.system(size: 28, weight: .bold))
+                Text("Welcome to Dynamic Pill").font(.system(size: 28, weight: .bold))
                 Text("Hover for the track title. Click the pill for controls.")
                     .foregroundStyle(.secondary)
             }

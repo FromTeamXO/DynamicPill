@@ -1,5 +1,9 @@
 # Release notes
 
+## 3.9
+
+- Renamed NotchIsland to Dynamic Pill and introduced a black glass capsule icon. Existing settings and tray files keep their original locations.
+
 ## 3.8
 
 - Added a first-launch welcome window with optional Music, system audio, Clock and incoming AirDrop setup. Reopen it from the pill settings.
