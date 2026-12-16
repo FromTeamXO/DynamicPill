@@ -150,6 +150,10 @@ final class ActivityBar: NSObject {
         artwork.frame = NSRect(x: 8, y: 0, width: max(0, surface.bounds.width - 16), height: surface.bounds.height)
         artwork.setAccessibilityElement(false)
         surface.addSubview(artwork)
+        let swipe = TrackSwipeSurface(frame: surface.bounds)
+        swipe.autoresizingMask = [.width, .height]
+        swipe.media = model.media
+        surface.addSubview(swipe)
         // A hosted status button can be shorter than its visible capsule.
         let receiver = FileReceiver(frame: surface.bounds)
         receiver.autoresizingMask = [.width, .height]

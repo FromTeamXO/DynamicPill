@@ -77,7 +77,7 @@ final class MediaRemoteController: ObservableObject {
     private var cachedArtwork: NSImage?
     private var cachedAccent: Color = ArtworkColorExtractor.defaultAccent
     private var lastTrackKey: String = ""
-    private var isScrubbing = false
+    private(set) var isScrubbing = false
     private var tickCount = 0
     nonisolated(unsafe) private var tickTimer: Timer?
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []

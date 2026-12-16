@@ -423,6 +423,7 @@ private struct PlayerSection: View {
             RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous)
                 .fill(preview ? Color.white.opacity(0.025) : .white.opacity(0.055))
         }
+        .background(TrackSwipeRegion(media: mediaController))
         .contentShape(RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous))
         .onTapGesture {
             mediaController.openMusicApp()

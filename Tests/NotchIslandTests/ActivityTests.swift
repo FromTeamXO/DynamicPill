@@ -905,3 +905,25 @@ extension ActivityTests {
         }
     }
 }
+
+extension ActivityTests {
+    @Test func horizontalTrackSwipes() {
+        for natural in [true, false] {
+            let right: CGFloat = natural ? 20 : -20
+            var swipe = TrackSwipe()
+            swipe.begin()
+            #expect(swipe.move(dx: right, dy: 1, natural: natural) == nil)
+            #expect(swipe.move(dx: right, dy: 2, natural: natural) == .next)
+            #expect(swipe.move(dx: right * 4, dy: 0, natural: natural) == nil)
+            swipe.begin()
+            #expect(swipe.move(dx: -right * 3, dy: 1, natural: natural) == .previous)
+            swipe.begin()
+            #expect(swipe.move(dx: 4, dy: 20, natural: natural) == nil)
+            #expect(swipe.move(dx: 90, dy: 0, natural: natural) == nil)
+            swipe.begin()
+            #expect(swipe.move(dx: 40, dy: 30, natural: natural) == nil)
+            swipe.end()
+            #expect(swipe.move(dx: 90, dy: 0, natural: natural) == nil)
+        }
+    }
+}
