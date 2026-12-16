@@ -2,6 +2,10 @@
 
 # Dynamic Pill
 
+[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.9/Dynamic-Pill-3.9-arm64.dmg)
+
+**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.9)
+
 A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to reveal the track title. Click to open playback controls, adjust a timer or share files without switching apps.
 
 ![Dynamic Pill showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
@@ -31,7 +35,11 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 ## Install and launch
 
-**Already have Dynamic Pill.app?** Quit any older copy from its menu bar settings. Drag **Dynamic Pill.app** into **Applications** and double-click it there. You can skip the build steps.
+1. [Download the 3.9 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.9/Dynamic-Pill-3.9-arm64.dmg) and open it.
+2. Quit any older copy, drag **Dynamic Pill** into **Applications**, then eject the disk image.
+3. Open **Dynamic Pill** from Applications. Choose your permissions and look for the pill in the menu bar.
+
+This Apple Silicon build is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch. No Terminal or Xcode is required for the DMG.
 
 ### Build from source
 
