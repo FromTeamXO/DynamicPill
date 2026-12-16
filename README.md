@@ -29,15 +29,31 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 *Screenshots use sample music, files and device states. Select an image to see it at full size.*
 
-## Build and run
+## Install and launch
 
-On a Mac with Xcode 16 or newer selected as the active developer directory, run these commands from the repository root.
+**Already have Dynamic Pill.app?** Quit any older copy from its menu bar settings. Drag **Dynamic Pill.app** into **Applications** and double-click it there. You can skip the build steps.
+
+### Build from source
+
+With Xcode 16 or newer selected, open Terminal. For a fresh checkout, run the following commands. GitHub may ask you to sign in.
 
 ```sh
-swift test
-./scripts/build.sh
+git clone https://github.com/FromTeamXO/DynamicPill.git "$HOME/DynamicPill" &&
+cd "$HOME/DynamicPill" &&
+swift test &&
+./scripts/build.sh &&
 open "dist/Dynamic Pill.app"
 ```
+
+**Already cloned or unzipped the source?** In Terminal, type `cd` followed by a space, drag the folder containing `Package.swift` and `scripts` into Terminal, then press Return. Run the following from that folder.
+
+```sh
+swift test && ./scripts/build.sh && open "dist/Dynamic Pill.app"
+```
+
+If Swift reports `Could not find Package.swift`, run `pwd` to check your current folder. Run `ls Package.swift scripts/build.sh` to confirm both files are present before trying again.
+
+To keep the built app in Applications, quit it and drag **Dynamic Pill.app** from the **dist** folder into **Applications**.
 
 Look for the pill in the menu bar. The app has no Dock icon. Quit any older copy before launching a new build. The build script includes the Clock shortcut and permission descriptions that a bare Swift executable lacks.
 
