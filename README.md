@@ -8,6 +8,27 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 **Version 3.9** · macOS 14+ · Swift 6 · SwiftUI and AppKit
 
+## Screenshots
+
+| Live Activities | File Tray |
+| --- | --- |
+| [![Playback controls and a running 25-minute Clock timer](docs/live.png)](docs/live.png) | [![Paused timer and two files ready to share with AirDrop](docs/tray.png)](docs/tray.png) |
+
+<details>
+<summary>View the music player, welcome screen, settings and battery controls</summary>
+
+| Music player | First launch |
+| --- | --- |
+| [![Compact player with artwork, track progress and playback controls](docs/player.png)](docs/player.png) | [![Welcome screen with optional permissions and idle battery preferences](docs/welcome.png)](docs/welcome.png) |
+
+| Pill settings | Battery and energy modes |
+| --- | --- |
+| [![Idle battery percentage, icons-only mode and incoming AirDrop settings](docs/settings.png)](docs/settings.png) | [![Power adapter, charging status and available energy modes](docs/energy.png)](docs/energy.png) |
+
+</details>
+
+*Screenshots use sample music, files and device states. Select an image to see it at full size.*
+
 ## Build and run
 
 On a Mac with Xcode 16 or newer selected as the active developer directory, run these commands from the repository root.
