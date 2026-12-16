@@ -1,10 +1,10 @@
 # Permissions and local data
 
-Dynamic Pill 3.9 has no analytics service or account requirement. The following features interact with macOS and other apps.
+Dynamic Pill 3.10 has no analytics service or account requirement. The following features interact with macOS and other apps.
 
 | Feature | Access and purpose |
 | --- | --- |
-| Now Playing | Automation lets AppleScript read Apple Music metadata and control playback. MediaRemote also supplies information from compatible apps. |
+| Now Playing | Automation lets AppleScript read Apple Music metadata and control playback. MediaRemote and playback notifications supply information from compatible apps. On macOS 14.2 or later, the app also checks Core Audio output activity and matches player processes to running apps. This fallback reads no audio samples or browser history. |
 | Equalizer | A global Core Audio tap can receive system playback from **all apps**, including calls. It computes frequency levels in memory. It does not use the microphone or save audio files. Deny system audio access to use animated fallback bars. |
 | Microphone and camera indicators | The app checks device and process activity. These indicators are estimates. Use macOS privacy indicators for confirmation. |
 | Clock | The app reads the local mobiletimerd database and stopwatch preferences. Starting a timer passes minutes through a temporary text file to Shortcuts. Accessibility grants broad UI control and is used for Clock buttons when no matching shortcut is found. |

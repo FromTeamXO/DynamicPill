@@ -1,5 +1,11 @@
 # Release notes
 
+## 3.10
+
+- Show the active player when Music pauses. A badge counts simultaneous players. Click another card in the panel to switch sources.
+- Show an app icon and name when a supported browser or player reports audio output without track information. Where direct control is unavailable, open the source app.
+- Includes the 3.9.x timer confirmation and configurable swipe updates.
+
 ## 3.9
 
 - Renamed NotchIsland to Dynamic Pill and introduced a matte black capsule icon. Existing settings and tray files keep their original locations.

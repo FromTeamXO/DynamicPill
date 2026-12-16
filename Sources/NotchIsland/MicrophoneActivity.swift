@@ -52,3 +52,40 @@ enum MicrophoneActivity {
             "coreaudiod", "audiomxd", "speechrecognitiond", "soundanalysisd"].contains(where: source.contains)
     }
 }
+
+// Output flags are independent of microphone activity. No audio capture or
+// browser history is needed to discover an additional playing application.
+extension MicrophoneActivity {
+    @MainActor static func playbackApps() -> [String: NSRunningApplication]? {
+        guard #available(macOS 14.2, *),
+              let processes = ids(kAudioHardwarePropertyProcessObjectList) else { return nil }
+        var result: [String: NSRunningApplication] = [:]
+        let candidates = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        for process in processes where read(process, kAudioProcessPropertyIsRunningOutput) == 1 {
+            guard let pid = read(process, kAudioProcessPropertyPID) else { continue }
+            let client = NSRunningApplication(processIdentifier: pid_t(bitPattern: pid))
+            let bundle = client?.bundleIdentifier ?? ""
+            var path = client?.bundleURL?.path ?? ""
+            if path.isEmpty {
+                var buffer = [CChar](repeating: 0, count: 4096)
+                let length = proc_pidpath(pid_t(bitPattern: pid), &buffer, UInt32(buffer.count))
+                if length > 0 { path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+            }
+            // Chromium runs audio in a nested helper process. Only associate
+            // helpers with their owning app, never with an arbitrary browser.
+            guard let app = candidates.first(where: {
+                guard let id = $0.bundleIdentifier, let url = $0.bundleURL else { return false }
+                return id == bundle || bundle.hasPrefix(id + ".helper") || path.hasPrefix(url.path + "/Contents/")
+            }), let id = app.bundleIdentifier else { continue }
+            let category = app.bundleURL.flatMap { Bundle(url: $0) }?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String
+            if ["public.app-category.music", "public.app-category.video", "public.app-category.entertainment"].contains(category)
+                || ["com.apple.Music", "com.apple.TV", "com.apple.podcasts", "com.spotify.client",
+                    "org.videolan.vlc", "com.colliderli.iina", "com.apple.QuickTimePlayerX", "com.apple.Safari",
+                    "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox", "com.microsoft.edgemac",
+                    "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"].contains(id) {
+                result[id] = app
+            }
+        }
+        return result
+    }
+}

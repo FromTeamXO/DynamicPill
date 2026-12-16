@@ -48,6 +48,7 @@ struct PillState: Equatable {
     var titleBudget: CGFloat = 90
     var batteryPercent: Int?
     var alwaysShowBattery = false
+    var playerCount = 0
     var transferStatus = AirDropStatus.active
     var timerFraction: CGFloat?
     var timerDuration: Double = 0
@@ -200,6 +201,16 @@ struct ActivityPill: View {
                         let side = min(state.tight ? 14 : 18, height - 4)
                         CoverTile(face: coverFace ?? CoverFace(art: state.art), side: side,
                                   radius: min(6, side * 0.34), tint: state.accent)
+                            .overlay(alignment: .bottomTrailing) {
+                                if state.playerCount > 1 {
+                                    Text(String(min(99, state.playerCount)))
+                                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.black)
+                                        .frame(minWidth: 11, minHeight: 11)
+                                        .background(.white, in: Capsule())
+                                        .offset(x: 3, y: 2)
+                                }
+                            }
                         if titleLimit > 0 && titleReveal > 0 {
                             let font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
                             let natural = ceil((state.title as NSString).size(withAttributes: [.font: font]).width) + 1

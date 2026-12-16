@@ -132,6 +132,7 @@ final class ActivityModel: ObservableObject {
                              notice: notice, iconsOnly: iconsOnly)
         next.batteryPercent = battery.hasBattery ? battery.percentage : nil
         next.transfer = airDrop.status != nil || receipts.latest != nil
+        next.playerCount = playing ? media.otherPlayers.count + 1 : 0
         next.alwaysShowBattery = alwaysShowBattery
         if notice?.symbol == "bolt.fill" && !playing && clockValue == nil && !next.hasPrivacy && !next.transfer {
             next.notice = nil

@@ -71,12 +71,19 @@ final class MediaRemoteController: ObservableObject {
     private let sendCommandFn: SendCommandFn?
     private let setElapsedTimeFn: SetElapsedTimeFn?
 
-    private var baseElapsed: TimeInterval = 0
-    private var infoTimestamp: Date?
-    private var lastArtworkData: Data?
-    private var cachedArtwork: NSImage?
-    private var cachedAccent: Color = ArtworkColorExtractor.defaultAccent
-    private var lastTrackKey: String = ""
+    private var deck = PlaybackDeck()
+    @Published private(set) var otherPlayers: [NowPlayingState] = []
+    private var previousOutputs = Set<String>()
+    private var outputIDs = Set<String>()
+    private var independent = Set<String>()
+    private var remoteRevision = 0
+    private var remoteArt: Data?
+    private var remoteArtID = ""
+    private var scrubID: String?
+    private var musicArtwork: NSImage?
+    private var musicAccent = ArtworkColorExtractor.defaultAccent
+    nonisolated(unsafe) private var spotifyToken: NSObjectProtocol?
+
     private(set) var isScrubbing = false
     private var tickCount = 0
     nonisolated(unsafe) private var tickTimer: Timer?
@@ -133,6 +140,19 @@ final class MediaRemoteController: ObservableObject {
             }
         }
         self.musicToken = musicToken
+        spotifyToken = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.spotify.client.PlaybackStateChanged"), object: nil, queue: .main
+        ) { [weak self] note in
+            let fields = note.userInfo
+            let status = fields?["Player State"] as? String
+            let title = fields?["Name"] as? String ?? ""
+            let artist = fields?["Artist"] as? String ?? ""
+            let duration = (fields?["Duration"] as? Double ?? 0) / 1000
+            Task { @MainActor [weak self] in
+                self?.playerEvent(id: PlaybackDeck.spotify, name: "Spotify", status: status,
+                                  title: title, artist: artist, duration: duration)
+            }
+        }
         setupNotifications()
         refreshNowPlaying()
         startTimer()
@@ -142,6 +162,7 @@ final class MediaRemoteController: ObservableObject {
 
     deinit {
         if let musicToken { DistributedNotificationCenter.default().removeObserver(musicToken) }
+        if let spotifyToken { DistributedNotificationCenter.default().removeObserver(spotifyToken) }
         tickTimer?.invalidate()
         for token in notificationTokens {
             NotificationCenter.default.removeObserver(token)
@@ -149,33 +170,96 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func receiveMusicEvent(status: String?, title: String, artist: String, duration: Double) {
-        let playing = status == "Playing"
-        // An in-flight pre-notification read must not undo a newer
-        // pause, track change or explicit seek.
         musicRevision &+= 1
-        if status == "Stopped" {
-            notificationOnly = false
-            releaseMusic()
-        } else if status == "Paused" && musicActive {
-            updateLiveElapsed()
-            state.isPlaying = false
-            state.playbackRate = 0
-        } else if playing && !title.isEmpty && (!musicActive || title != state.title || artist != state.artist) {
-            notificationOnly = true
-            musicActive = true
-            baseElapsed = 0
-            infoTimestamp = Date()
-            state = NowPlayingState(title: title, artist: artist, duration: duration,
-                                    playbackRate: 1, isPlaying: true)
-            lastTrackKey = "\(title)|\(artist)"
-            trackChangeToken += 1
-        } else if playing && musicActive && !state.isPlaying {
-            baseElapsed = state.elapsedTime
-            infoTimestamp = Date()
-            state.playbackRate = 1
-            state.isPlaying = true
+        playerEvent(id: PlaybackDeck.music, name: "Music", status: status, title: title, artist: artist, duration: duration)
+    }
+
+    func playerEvent(id: String, name: String, status: String?, title: String, artist: String, duration: Double) {
+        let now = Date()
+        switch status {
+        case "Stopped":
+            independent.remove(id)
+            deck.remove(id)
+            if id == PlaybackDeck.music { musicArtworkKey = "" }
+        case "Playing", "Paused":
+            let playing = status == "Playing"
+            var value = deck.sessions[id]?.reading(at: now)
+            if !title.isEmpty && (value?.title != title || value?.artist != artist) {
+                value = NowPlayingState(title: title, artist: artist, sourceBundleID: id,
+                    sourceAppName: name, sourceAppIcon: appIcon(id), duration: duration)
+            }
+            guard var value else { return }
+            value.isPlaying = playing
+            value.playbackRate = playing ? 1 : 0
+            independent.insert(id)
+            deck.update(value, at: now)
+        default: return
+        }
+        publish(at: now)
+    }
+
+    private func appIcon(_ id: String) -> NSImage? {
+        deck.sessions[id]?.state.sourceAppIcon ?? NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon
+    }
+
+    func selectPlayer(_ id: String) {
+        guard !isScrubbing else { return }
+        deck.select(id)
+        publish()
+    }
+
+    private func publish(at now: Date = Date()) {
+        // The same song can arrive anonymously before its app notification.
+        if remoteBundleID == PlaybackDeck.anonymous, let system = deck.sessions[remoteBundleID] {
+            let matches = independent.filter { id in
+                guard let player = deck.sessions[id]?.state else { return false }
+                return player.title == system.state.title && !player.artist.isEmpty && player.artist == system.state.artist
+            }
+            if matches.count == 1, let match = matches.first {
+                deck.remove(remoteBundleID)
+                remoteBundleID = match
+            }
+        }
+        let others = deck.others
+        if otherPlayers != others { otherPlayers = others }
+        var next = deck.front.flatMap { deck.sessions[$0]?.reading(at: now) } ?? NowPlayingState()
+        if isScrubbing && scrubID != next.sourceBundleID { cancelScrubbing() }
+        if isScrubbing && scrubID == next.sourceBundleID { next.elapsedTime = state.elapsedTime }
+        if next.isPlaying && (!state.isPlaying || state.title != next.title ||
+            state.artist != next.artist || state.sourceBundleID != next.sourceBundleID) {
             trackChangeToken += 1
         }
+        if state != next { state = next }
+    }
+
+    var canControl: Bool {
+        if !state.hasMedia { return true }
+        if musicActive && UserDefaults.standard.bool(forKey: "allowMusicAutomation") && !musicAccessDenied { return true }
+        return remoteBundleID == state.sourceBundleID && !remoteTitle.isEmpty
+    }
+
+    private func refreshOutputs() {
+        let apps = MicrophoneActivity.playbackApps()
+        let active = Set(apps?.keys.map { $0 } ?? [])
+        let sustained = active.intersection(previousOutputs)
+        outputIDs = active.union(previousOutputs)
+        previousOutputs = active
+        for id in Array(deck.sessions.keys) where id != PlaybackDeck.anonymous {
+            let exited = NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+            if (exited && id != remoteBundleID) || (!independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
+                deck.remove(id)
+                independent.remove(id)
+                if id == PlaybackDeck.music { musicArtworkKey = "" }
+            }
+        }
+        for id in sustained.sorted() where deck.sessions[id] == nil && remoteBundleID != PlaybackDeck.anonymous {
+            guard let app = apps?[id], let name = app.localizedName else { continue }
+            let icon = app.icon
+            deck.update(NowPlayingState(title: name, artist: "Audio output", sourceBundleID: id,
+                sourceAppName: name, sourceAppIcon: icon, accentColor: ArtworkColorExtractor.extractAccent(from: icon),
+                playbackRate: 1, isPlaying: true), outputOnly: true)
+        }
+        publish()
     }
 
     private func setupNotifications() {
@@ -208,6 +292,7 @@ final class MediaRemoteController: ObservableObject {
                 guard let self else { return }
                 self.updateLiveElapsed()
                 self.tickCount += 1
+                if self.tickCount % 8 == 0 { self.refreshOutputs() }
                 if self.tickCount % 15 == 0 {
                     self.refreshNowPlaying()
                 }
@@ -216,10 +301,9 @@ final class MediaRemoteController: ObservableObject {
     }
 
     private let musicQueue = DispatchQueue(label: "NotchIsland.Music", qos: .userInitiated)
-    private var notificationOnly = false
     private var pollingMusic = false
     private(set) var tempo = 0.0
-    private(set) var musicActive = false
+    var musicActive: Bool { state.sourceBundleID == PlaybackDeck.music }
     private var remotePlaying = false
     private var remoteTitle = ""
     private var remoteBundleID = ""
@@ -235,6 +319,7 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func openMusicApp() {
+        if state.sourceBundleID == PlaybackDeck.anonymous { return }
         if state.hasMedia && !state.sourceBundleID.isEmpty {
             if let running = NSRunningApplication.runningApplications(withBundleIdentifier: state.sourceBundleID).first {
                 running.activate()
@@ -242,16 +327,11 @@ final class MediaRemoteController: ObservableObject {
             }
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: state.sourceBundleID) {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                return
             }
+            return
         }
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").first {
             running.activate()
-            return
-        }
-        if let spotify = NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").first,
-           state.hasMedia {
-            spotify.activate()
             return
         }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music") {
@@ -276,6 +356,9 @@ final class MediaRemoteController: ObservableObject {
     private var musicArtworkKey = ""
 
     func refreshNowPlaying() {
+        pollMusic()
+        remoteRevision &+= 1
+        let revision = remoteRevision
         let bundleFn = clientBundleFn
         let parentFn = clientParentBundleFn
         let nameFn = clientDisplayNameFn
@@ -294,6 +377,7 @@ final class MediaRemoteController: ObservableObject {
                 }
                 let deliver: (Bool, [String: Any]) -> Void = { [weak self] playing, info in
                     Task { @MainActor [weak self] in
+                        guard self?.remoteRevision == revision else { return }
                         self?.handleMediaRemoteUpdate(bundleID: bundleID, appName: appName, playing: playing, info: info)
                     }
                 }
@@ -312,50 +396,40 @@ final class MediaRemoteController: ObservableObject {
                 }
             }
         } else {
-            pollMusic()
             infoFn?(DispatchQueue.main) { [weak self] info in
                 Task { @MainActor [weak self] in
+                    guard self?.remoteRevision == revision else { return }
                     self?.handleMediaRemoteUpdate(bundleID: "", appName: "", playing: false, info: info)
                 }
             }
         }
     }
 
-    private func handleMediaRemoteUpdate(bundleID: String, appName: String, playing: Bool, info: [String: Any]) {
-        remoteBundleID = bundleID
+    func handleMediaRemoteUpdate(bundleID: String, appName: String, playing: Bool, info: [String: Any]) {
+        let title = info["kMRMediaRemoteNowPlayingInfoTitle"] as? String ?? ""
+        let music = info["kMRMediaRemoteNowPlayingInfoIsMusicApp"] as? Bool == true
+        var id = bundleID
+        if id.isEmpty && !title.isEmpty {
+            let matching = independent.filter { deck.sessions[$0]?.state.title == title }
+            if music { id = PlaybackDeck.music }
+            else if matching.count == 1, let match = matching.first { id = match }
+            else { id = PlaybackDeck.anonymous }
+        }
+        let prior = remoteBundleID
+        remoteBundleID = title.isEmpty ? "" : id
         remoteAppName = appName
         remotePlaying = playing
-        remoteTitle = info["kMRMediaRemoteNowPlayingInfoTitle"] as? String ?? ""
-
-        let hasExplicitClient = !bundleID.isEmpty
-        let isMusicClient = hasExplicitClient
-            ? (bundleID == "com.apple.Music")
-            : ((info["kMRMediaRemoteNowPlayingInfoIsMusicApp"] as? Bool) ?? false)
-
-        if !isMusicClient && !remoteTitle.isEmpty {
-            // Browser or external player is actively publishing NowPlaying metadata.
-            musicActive = false
-            notificationOnly = false
-            musicArtworkKey = ""
-            musicRevision &+= 1
-            apply(info: info)
-            return
+        remoteTitle = title
+        if !prior.isEmpty && prior != remoteBundleID && !independent.contains(prior) && !outputIDs.contains(prior) {
+            deck.remove(prior)
         }
-
-        pollMusic()
-        if !musicActive || musicAccessDenied {
-            apply(info: info)
-        }
+        if !title.isEmpty { apply(info: info) }
+        if prior != remoteBundleID { objectWillChange.send() }
+        publish()
     }
 
     private func pollMusic() {
         guard UserDefaults.standard.bool(forKey: "allowMusicAutomation"), !pollingMusic else { return }
-        if !remoteBundleID.isEmpty && remoteBundleID != "com.apple.Music" && !remoteTitle.isEmpty {
-            musicActive = false
-            notificationOnly = false
-            musicArtworkKey = ""
-            return
-        }
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty else {
             releaseMusic()
             return
@@ -383,71 +457,47 @@ final class MediaRemoteController: ObservableObject {
         case .denied:
             musicAccessDenied = true
             retryAfter = Date().addingTimeInterval(15)
-            if !notificationOnly { releaseMusic() }
+            if !independent.contains(PlaybackDeck.music) { releaseMusic() }
         case .failed:
             musicFailures += 1
-            if musicFailures >= 3 && !notificationOnly { releaseMusic() }
+            if musicFailures >= 3 && !independent.contains(PlaybackDeck.music) { releaseMusic() }
         case .stopped:
             musicAccessDenied = false
             releaseMusic()
         case .track(let track):
             tempo = track.bpm
             if musicAccessDenied { musicAccessDenied = false }
-            notificationOnly = false
             musicFailures = 0
-            guard track.playing || remoteBundleID.isEmpty || remoteBundleID == "com.apple.Music" || remoteTitle.isEmpty else {
-                musicActive = false
-                return
-            }
-            guard track.playing || !remotePlaying || remoteTitle.isEmpty || remoteTitle == track.title else {
-                releaseMusic()
-                return
-            }
-            let resumed = track.playing && !state.isPlaying
-            musicActive = true
-            if track.key != musicArtworkKey {
+            if track.key != musicArtworkKey || track.art != nil {
                 musicArtworkKey = track.key
-                cachedArtwork = track.art.flatMap { NSImage(data: $0) }
-                cachedAccent = ArtworkColorExtractor.extractAccent(from: cachedArtwork)
-                lastArtworkData = nil
+                musicArtwork = track.art.flatMap { NSImage(data: $0) }
+                musicAccent = ArtworkColorExtractor.extractAccent(from: musicArtwork)
             }
-            baseElapsed = track.position
-            infoTimestamp = track.date
-            let elapsed = computeCurrentElapsed(base: track.position, timestamp: track.date,
-                rate: 1, duration: track.duration, isPlaying: track.playing)
-            let musicIcon = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").first?.icon
-            state = NowPlayingState(title: track.title, artist: track.artist, album: track.album,
-                artwork: cachedArtwork, sourceBundleID: "com.apple.Music", sourceAppName: "Music",
-                sourceAppIcon: musicIcon, accentColor: cachedAccent, duration: track.duration,
-                elapsedTime: isScrubbing ? state.elapsedTime : elapsed,
-                playbackRate: track.playing ? 1 : 0, isPlaying: track.playing)
-            if resumed || lastTrackKey != track.key {
-                lastTrackKey = track.key
-                if track.playing { trackChangeToken += 1 }
-            }
+            let id = PlaybackDeck.music
+            independent.insert(id)
+            deck.update(NowPlayingState(title: track.title, artist: track.artist, album: track.album,
+                artwork: musicArtwork, sourceBundleID: id, sourceAppName: "Music",
+                sourceAppIcon: appIcon(id), accentColor: musicAccent, duration: track.duration,
+                elapsedTime: track.position, playbackRate: track.playing ? 1 : 0, isPlaying: track.playing), at: track.date)
+            publish()
         }
     }
 
     func receiveExternalMedia(title: String, artist: String = "", bundleID: String, appName: String,
                               appIcon: NSImage? = nil, duration: TimeInterval = 0, playing: Bool = true) {
-        releaseMusic()
         remoteBundleID = bundleID
-        remoteAppName = appName
         remoteTitle = title
-        remotePlaying = playing
-        let accent = ArtworkColorExtractor.extractAccent(from: appIcon)
-        state = NowPlayingState(title: title, artist: artist, artwork: nil,
-                                sourceBundleID: bundleID, sourceAppName: appName,
-                                sourceAppIcon: appIcon, accentColor: accent,
-                                duration: duration, playbackRate: playing ? 1 : 0, isPlaying: playing)
+        deck.update(NowPlayingState(title: title, artist: artist, sourceBundleID: bundleID,
+            sourceAppName: appName, sourceAppIcon: appIcon, accentColor: ArtworkColorExtractor.extractAccent(from: appIcon),
+            duration: duration, playbackRate: playing ? 1 : 0, isPlaying: playing))
+        publish()
     }
 
     private func releaseMusic() {
-        guard musicActive else { return }
-        musicActive = false
-        notificationOnly = false
         musicArtworkKey = ""
-        apply(info: [:])
+        independent.remove(PlaybackDeck.music)
+        deck.remove(PlaybackDeck.music)
+        publish()
     }
 
     private func sendMusic(_ command: String) -> Bool {
@@ -468,100 +518,52 @@ final class MediaRemoteController: ObservableObject {
         let elapsed = (info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double) ?? 0
         let rate = (info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double) ?? 0
         let timestamp = info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date
-        let isMusicFlag = (info["kMRMediaRemoteNowPlayingInfoIsMusicApp"] as? Bool) ?? false
-        let bundleID = !remoteBundleID.isEmpty ? remoteBundleID : (isMusicFlag ? "com.apple.Music" : "")
-        let runningSource = bundleID.isEmpty ? nil : NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
-        let sourceName = !remoteAppName.isEmpty ? remoteAppName : (runningSource?.localizedName ?? "")
-        let sourceIcon: NSImage? = runningSource?.icon ?? (bundleID.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { NSWorkspace.shared.icon(forFile: $0.path) })
-
-        if let artworkData = info["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data {
-            if artworkData != lastArtworkData {
-                lastArtworkData = artworkData
-                let image = NSImage(data: artworkData)
-                cachedArtwork = image
-                cachedAccent = ArtworkColorExtractor.extractAccent(from: image)
-            }
-        } else if title.isEmpty || title != state.title || artist != state.artist {
-            lastArtworkData = nil
-            cachedArtwork = nil
-            cachedAccent = ArtworkColorExtractor.extractAccent(from: sourceIcon)
+        let id = remoteBundleID
+        let prior = deck.sessions[id]?.state
+        let icon = appIcon(id)
+        let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first
+        let name = remoteAppName.isEmpty ? (app?.localizedName ?? prior?.sourceAppName ?? "Now Playing") : remoteAppName
+        let same = prior?.title == title
+        let data = info["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data
+        var art = same ? prior?.artwork : nil
+        if let data, remoteArtID != id || data != remoteArt || art == nil {
+            art = NSImage(data: data)
+            remoteArt = data
+            remoteArtID = id
         }
-
-        baseElapsed = elapsed
-        infoTimestamp = timestamp ?? Date()
-
-        let newTrackKey = "\(title)|\(artist)"
-        let trackChanged = !title.isEmpty && newTrackKey != lastTrackKey
-        if !title.isEmpty {
-            lastTrackKey = newTrackKey
-        } else {
-            lastTrackKey = ""
+        let active = rate > 0 || remotePlaying
+        // Explicit player updates outrank a delayed remote snapshot. Still
+        // accept artwork and timing for the same notification-only track.
+        if independent.contains(id), let prior {
+            guard same, prior.isPlaying == active else { return }
+            if id == PlaybackDeck.music && UserDefaults.standard.bool(forKey: "allowMusicAutomation")
+                && !musicAccessDenied && !musicArtworkKey.isEmpty { return }
         }
-
-        state.title = title
-        state.artist = artist
-        state.album = album
-        state.artwork = cachedArtwork
-        state.sourceBundleID = bundleID
-        state.sourceAppName = sourceName
-        state.sourceAppIcon = sourceIcon
-        state.accentColor = cachedAccent
-        state.duration = duration
-        state.playbackRate = rate
-        state.isPlaying = !title.isEmpty && (rate > 0 || remotePlaying)
-        if !isScrubbing {
-            state.elapsedTime = computeCurrentElapsed(
-                base: elapsed,
-                timestamp: timestamp,
-                rate: rate,
-                duration: duration,
-                isPlaying: state.isPlaying
-            )
-        }
-
-        if trackChanged {
-            trackChangeToken += 1
-        }
+        let current = deck.sessions[id]?.reading(at: Date())
+        let position = info["kMRMediaRemoteNowPlayingInfoElapsedTime"] == nil && same ? current?.elapsedTime ?? 0 : elapsed
+        deck.update(NowPlayingState(title: title, artist: artist, album: album,
+            artwork: art, sourceBundleID: id, sourceAppName: name, sourceAppIcon: icon,
+            accentColor: ArtworkColorExtractor.extractAccent(from: art ?? icon),
+            duration: duration, elapsedTime: position, playbackRate: rate, isPlaying: active),
+            at: info["kMRMediaRemoteNowPlayingInfoElapsedTime"] == nil ? Date() : timestamp ?? Date())
     }
 
     func updateLiveElapsed() {
-        guard state.hasMedia, state.isPlaying, !isScrubbing else { return }
-        state.elapsedTime = computeCurrentElapsed(
-            base: baseElapsed,
-            timestamp: infoTimestamp,
-            rate: state.playbackRate > 0 ? state.playbackRate : 1.0,
-            duration: state.duration,
-            isPlaying: state.isPlaying
-        )
-    }
-
-    private func computeCurrentElapsed(
-        base: TimeInterval,
-        timestamp: Date?,
-        rate: Double,
-        duration: TimeInterval,
-        isPlaying: Bool
-    ) -> TimeInterval {
-        var current = base
-        if isPlaying, let timestamp, rate > 0 {
-            current += Date().timeIntervalSince(timestamp) * rate
-        }
-        if duration > 0 {
-            return min(max(current, 0), duration)
-        }
-        return max(current, 0)
+        guard state.isPlaying, !isScrubbing, let session = deck.sessions[state.sourceBundleID] else { return }
+        state.elapsedTime = session.reading(at: Date()).elapsedTime
     }
 
     func togglePlayPause() {
+        guard canControl else { return }
         if sendMusic("playpause") { return }
         _ = sendCommandFn?(MRCommand.togglePlayPause.rawValue, nil)
-        if state.hasMedia { state.isPlaying.toggle() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             self?.refreshNowPlaying()
         }
     }
 
     func nextTrack() {
+        guard canControl else { return }
         if sendMusic("next track") { return }
         _ = sendCommandFn?(MRCommand.nextTrack.rawValue, nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
@@ -570,6 +572,7 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func previousTrack() {
+        guard canControl else { return }
         if sendMusic("previous track") { return }
         _ = sendCommandFn?(MRCommand.previousTrack.rawValue, nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
@@ -589,28 +592,35 @@ final class MediaRemoteController: ObservableObject {
         seek(to: target)
     }
 
+    func cancelScrubbing() {
+        isScrubbing = false
+        scrubID = nil
+    }
+
     func beginScrubbing() {
+        scrubID = state.sourceBundleID
         isScrubbing = true
     }
 
     func updateScrubbing(progress: Double) {
-        guard state.duration > 0 else { return }
+        guard scrubID == state.sourceBundleID, state.duration > 0 else { return }
         let clamped = min(max(progress, 0), 1)
         state.elapsedTime = clamped * state.duration
     }
 
     func endScrubbing(progress: Double) {
-        isScrubbing = false
-        guard state.duration > 0 else { return }
+        guard isScrubbing else { return }
+        defer { cancelScrubbing() }
+        guard scrubID == state.sourceBundleID, state.duration > 0 else { return }
         let clamped = min(max(progress, 0), 1)
         seek(to: clamped * state.duration)
     }
 
     func seek(to time: TimeInterval) {
+        guard canControl else { return }
         let clamped = state.duration > 0 ? min(max(time, 0), state.duration) : max(time, 0)
-        baseElapsed = clamped
-        infoTimestamp = Date()
         state.elapsedTime = clamped
+        deck.update(state)
         if sendMusic("set player position to \(clamped)") { return }
         setElapsedTimeFn?(clamped)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in

@@ -222,6 +222,7 @@ final class ActivityBar: NSObject {
         compact = effectiveState
         var description: [String] = []
         if effectiveState.showMusic { description.append(effectiveState.title) }
+        if effectiveState.playerCount > 1 { description.append("\(effectiveState.playerCount) media players") }
         if let timer = effectiveState.timer { description.append("Timer \(timer)") }
         if let battery = effectiveState.batteryBanner {
             description.append(battery.isConnected ? "Power connected \(battery.percentage)%" : "Power disconnected \(battery.percentage)%")
@@ -576,7 +577,7 @@ final class ActivityBar: NSObject {
     private var skipProgress: CGFloat = 0
 
     private func skip(_ direction: TrackSwipe.Action) {
-        guard model.media.state.hasMedia else { return }
+        guard model.media.state.hasMedia, model.media.canControl else { return }
         outgoing = nil
         transitionProgress = 1
         skipReveal = SkipReveal(direction: direction, start: CACurrentMediaTime())

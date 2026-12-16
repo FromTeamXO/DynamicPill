@@ -389,6 +389,49 @@ private struct PlayerSection: View {
     private var state: NowPlayingState { mediaController.state }
 
     var body: some View {
+        VStack(spacing: -14) {
+            frontCard.zIndex(1)
+            if !mediaController.otherPlayers.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(mediaController.otherPlayers.prefix(2), id: \.sourceBundleID) { player in
+                        Button { mediaController.selectPlayer(player.sourceBundleID) } label: {
+                            HStack(spacing: 8) {
+                                CoverTile(face: CoverFace(art: player.artwork ?? player.sourceAppIcon),
+                                          side: 23, radius: 6, tint: .white)
+                                Text(player.title).font(.system(size: 12, weight: .semibold))
+                                    .lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 2)
+                                if player.sourceAppName != player.title {
+                                    Text(player.sourceAppName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Image(systemName: "arrow.up.to.line.compact").font(.caption)
+                            }.padding(.horizontal, 12).frame(height: 37).contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .help("Bring " + player.sourceAppName + " to the front")
+                    }
+                    if mediaController.otherPlayers.count > 2 {
+                        Menu("More players (\(mediaController.otherPlayers.count - 2))") {
+                            ForEach(mediaController.otherPlayers.dropFirst(2), id: \.sourceBundleID) { player in
+                                Button(player.sourceAppName + " · " + player.title) {
+                                    mediaController.selectPlayer(player.sourceBundleID)
+                                }
+                            }
+                        }.padding(.horizontal, 12).padding(.bottom, 6)
+                    }
+                }
+                .padding(.top, 16).padding(.bottom, 3)
+                .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, 8)
+                .disabled(mediaController.isScrubbing)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28),
+                   value: mediaController.otherPlayers.map(\.sourceBundleID))
+    }
+
+    private var frontCard: some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
                 Button { mediaController.openMusicApp() } label: {
@@ -429,31 +472,38 @@ private struct PlayerSection: View {
                     }.buttonStyle(.plain).help("Refresh Music")
                 }
             }
-            if state.duration > 0 {
-                HStack(spacing: 9) {
-                    Text(formatTime(displayedElapsed)).fixedSize()
-                    scrubberBar
-                    Text("−" + formatTime(displayedRemaining)).fixedSize()
+            if !mediaController.canControl {
+                Label("Open " + state.sourceAppName, systemImage: "arrow.up.forward.app")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.white.opacity(0.07), in: Capsule())
+            } else {
+                if state.duration > 0 {
+                    HStack(spacing: 9) {
+                        Text(formatTime(displayedElapsed)).fixedSize()
+                        scrubberBar
+                        Text("−" + formatTime(displayedRemaining)).fixedSize()
+                    }
+                    .foregroundStyle(.white.opacity(0.7))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
                 }
-                .foregroundStyle(.white.opacity(0.7))
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-            }
-            HStack(spacing: preview ? 40 : 19) {
-                controlButton(systemName: "backward.fill", size: preview ? 23 : 17) {
-                    mediaController.previousTrack()
-                }.help("Previous track")
-                if !preview {
-                    controlButton(systemName: "gobackward.10", size: 18) { mediaController.skipBackward(10) }
+                HStack(spacing: preview ? 40 : 19) {
+                    controlButton(systemName: "backward.fill", size: preview ? 23 : 17) {
+                        mediaController.previousTrack()
+                    }.help("Previous track")
+                    if !preview {
+                        controlButton(systemName: "gobackward.10", size: 18) { mediaController.skipBackward(10) }
+                    }
+                    controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
+                        mediaController.togglePlayPause()
+                    }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
+                    if !preview {
+                        controlButton(systemName: "goforward.10", size: 18) { mediaController.skipForward(10) }
+                    }
+                    controlButton(systemName: "forward.fill", size: preview ? 23 : 17) {
+                        mediaController.nextTrack()
+                    }.help("Next track")
                 }
-                controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
-                    mediaController.togglePlayPause()
-                }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-                if !preview {
-                    controlButton(systemName: "goforward.10", size: 18) { mediaController.skipForward(10) }
-                }
-                controlButton(systemName: "forward.fill", size: preview ? 23 : 17) {
-                    mediaController.nextTrack()
-                }.help("Next track")
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: state.title)
@@ -461,7 +511,13 @@ private struct PlayerSection: View {
         .padding(preview ? 16 : 12)
         .background {
             RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous)
-                .fill(preview ? Color.white.opacity(0.025) : .white.opacity(0.055))
+                .fill(mediaController.otherPlayers.isEmpty
+                      ? Color.white.opacity(preview ? 0.025 : 0.055)
+                      : Color(red: 0.15, green: 0.19, blue: 0.23))
+        }
+        .onChange(of: state.sourceBundleID) { _, _ in
+            dragProgress = nil
+            mediaController.cancelScrubbing()
         }
         .background(TrackSwipeRegion(media: mediaController))
         .contentShape(RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous))
@@ -529,8 +585,9 @@ private struct PlayerSection: View {
 
     private var mediaSubtitle: String {
         guard state.hasMedia else { return "Start music or browser media" }
+        if state.artist == "Audio output" { return state.artist }
         let detail = state.artist.isEmpty ? state.album : state.artist
-        if !detail.isEmpty && !state.sourceAppName.isEmpty && state.sourceBundleID != "com.apple.Music" {
+        if !detail.isEmpty && !state.sourceAppName.isEmpty && (state.sourceBundleID != "com.apple.Music" || !mediaController.otherPlayers.isEmpty) {
             return "\(detail) · \(state.sourceAppName)"
         }
         return detail.isEmpty ? (state.sourceAppName.isEmpty ? "Playing" : state.sourceAppName) : detail
@@ -594,9 +651,7 @@ private struct RollingTrackTitle: View {
             }
         }
         .frame(height: 20)
-        .onAppear {
-            triggerIntroRoll()
-        }
+        .onAppear { rollStart = Date() }
         .onChange(of: text) { _, _ in
             triggerIntroRoll()
         }
@@ -604,7 +659,7 @@ private struct RollingTrackTitle: View {
             guard isHovered, !reduceMotion else { return }
             rollStart = Date()
             if naturalWidth <= 190 {
-                introOffset = -8
+                introOffset = 5
                 withAnimation(.spring(duration: 0.34, bounce: 0.12)) {
                     introOffset = 0
                 }
@@ -615,7 +670,7 @@ private struct RollingTrackTitle: View {
     private func triggerIntroRoll() {
         rollStart = Date()
         guard !reduceMotion else { introOffset = 0; return }
-        introOffset = -12
+        introOffset = 7
         withAnimation(.spring(duration: 0.36, bounce: 0.08)) {
             introOffset = 0
         }

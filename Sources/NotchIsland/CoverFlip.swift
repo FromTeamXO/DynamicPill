@@ -24,7 +24,7 @@ final class CoverAnimator: ObservableObject {
     private var waiting = false
 
     func observe(_ state: NowPlayingState, reduced: Bool, now: Double = CACurrentMediaTime()) {
-        let next = state.hasMedia ? [state.title, state.artist] : []
+        let next = state.hasMedia ? [state.sourceBundleID, state.title, state.artist] : []
         let resolvedArtwork = state.artwork ?? state.sourceAppIcon
         let changed = track != next
         guard changed || incoming !== resolvedArtwork || (running && reduced) else { return }

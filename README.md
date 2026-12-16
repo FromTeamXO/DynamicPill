@@ -10,7 +10,7 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 ![Dynamic Pill showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
 
-**Version 3.9** · macOS 14+ · Swift 6 · SwiftUI and AppKit
+**Source 3.10** · **Published download 3.9** · macOS 14+ · Swift 6 · SwiftUI and AppKit
 
 ## Screenshots
 
@@ -75,6 +75,10 @@ Select **Always show battery % when idle** from the pill settings to keep the ch
 
 ## Using the pill
 
+When several apps play at once, a number on the artwork shows how many are active. Click the pill, then choose a card below the player to bring it forward. The selection stays put until that source pauses or stops. Tabs in the same browser share one card.
+
+Apps that only expose audio output may show an app icon and name instead of track details. Output activity can include silent streams. When macOS cannot target the selected player, use **Open** to control it in the source app.
+
 | Activity | What to try |
 | --- | --- |
 | Music | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. The bars use a gentle fallback when playback audio is unavailable. |
@@ -97,4 +101,4 @@ If import fails, create **Clock Minutes** manually. Accept files as input, read 
 
 Dynamic Pill uses private macOS interfaces for media and brightness, and reads Clock’s local data format. OS updates can affect these features. Clock button automation also depends on the language and layout of Clock. Streaming services may supply silent audio. System audio analysis requires macOS 14.2 or later.
 
-Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.9 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.
+Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.10 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.
