@@ -117,14 +117,14 @@ private enum ClockAppBridge {
             if let app = clockApp {
                 let appAX = AXUIElementCreateApplication(app.processIdentifier)
                 AXUIElementSetAttributeValue(appAX, kAXHiddenAttribute as CFString, kCFBooleanTrue)
-                for _ in 0..<20 where windows(of: appAX).isEmpty {
-                    try? await Task.sleep(for: .milliseconds(15))
+                for _ in 0..<40 where windows(of: appAX).isEmpty {
+                    try? await Task.sleep(for: .milliseconds(40))
                 }
                 if windows(of: appAX).isEmpty, let timerURL = URL(string: "clock-timer://") {
                     _ = try? await NSWorkspace.shared.open(timerURL, configuration: hiddenConfig)
                     AXUIElementSetAttributeValue(appAX, kAXHiddenAttribute as CFString, kCFBooleanTrue)
-                    for _ in 0..<20 where windows(of: appAX).isEmpty {
-                        try? await Task.sleep(for: .milliseconds(15))
+                    for _ in 0..<40 where windows(of: appAX).isEmpty {
+                        try? await Task.sleep(for: .milliseconds(40))
                     }
                 }
             }
@@ -148,38 +148,42 @@ private enum ClockAppBridge {
             restoreFocusIfNeeded(previousApp: previousApp, clockBundleID: clockBundleID)
         }
 
-        var cancelButton = findButton(in: window, identifier: "CancelButton")
-        var pauseResumeButton = findButton(in: window, identifier: "PauseResumeButton")
-        if cancelButton == nil || pauseResumeButton == nil {
-            if let timersTab = findRadioButton(in: window, description: "Timers") {
-                AXUIElementPerformAction(timersTab, kAXPressAction as CFString)
+        // Clock can expose disabled placeholders until its timer list finishes loading.
+        var selectedTab = false
+        var buttons: (AXUIElement, AXUIElement)?
+        for attempt in 0..<30 {
+            // Some versions of Clock don't populate their controls while hidden.
+            // Reveal only a window we opened, and only before any button press.
+            if attempt == 12 && !hadWindow {
+                clockApp.unhide()
+                selectedTab = false
             }
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .milliseconds(25))
-                cancelButton = findButton(in: window, identifier: "CancelButton")
-                pauseResumeButton = findButton(in: window, identifier: "PauseResumeButton")
-                if cancelButton != nil && pauseResumeButton != nil { break }
+            if let cancel = findButton(in: window, identifier: "CancelButton"),
+               let toggle = findButton(in: window, identifier: "PauseResumeButton"),
+               isEnabled(cancel), (command == .reset || isEnabled(toggle)) {
+                buttons = (cancel, toggle)
+                break
             }
+            if !selectedTab, let tab = findRadioButton(in: window, description: "Timers")
+                ?? findRadioButton(in: window, description: "Timer") {
+                selectedTab = AXUIElementPerformAction(tab, kAXPressAction as CFString) == .success
+            }
+            try? await Task.sleep(for: .milliseconds(70))
         }
+        guard let (cancelButton, pauseResumeButton) = buttons else { return .failed }
 
-        guard let cancelButton, let pauseResumeButton else {
-            return .failed
-        }
-
-        // CancelButton is only enabled when Clock currently has an active timer.
-        guard isEnabled(cancelButton) else {
-            return command == .reset ? .sent : .failed
-        }
-
+        let label = [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
+            .compactMap { stringAttribute(pauseResumeButton, $0 as CFString) }
+            .joined(separator: " ").lowercased().split(whereSeparator: { !$0.isLetter })
         let targetButton: AXUIElement
         switch command {
         case .pause:
-            if stringAttribute(pauseResumeButton, kAXDescriptionAttribute as CFString) == "Resume" {
+            if label.contains("resume") && !label.contains("pause") {
                 return .sent
             }
             targetButton = pauseResumeButton
         case .resume:
-            if stringAttribute(pauseResumeButton, kAXDescriptionAttribute as CFString) == "Pause" {
+            if label.contains("pause") && !label.contains("resume") {
                 return .sent
             }
             targetButton = pauseResumeButton
@@ -192,7 +196,7 @@ private enum ClockAppBridge {
         guard AXUIElementPerformAction(targetButton, kAXPressAction as CFString) == .success else {
             return .failed
         }
-        try? await Task.sleep(for: .milliseconds(25))
+        try? await Task.sleep(for: .milliseconds(350))
         return .sent
     }
 
@@ -273,40 +277,41 @@ private enum ClockAppBridge {
     @Published var needsShortcut = false
     @Published var needsAccessibility = false
 
+    private let deliver: @MainActor (ClockCommand) async -> ClockCommand.Result
+
+    init(deliver: @escaping @MainActor (ClockCommand) async -> ClockCommand.Result = { await $0.sendAsync() }) {
+        self.deliver = deliver
+    }
+
     func perform(_ command: ClockCommand, clock: ClockActivity) {
+        guard !command.confirmed(clock.current) else { return }
         guard !busy else { return }
         busy = true
         activeCommand = command
         message = nil
         needsShortcut = false
         needsAccessibility = false
-        // Update Clock UI immediately while Clock/Shortcuts confirms in the background.
-        clock.applyOptimistic(command, minutes: minutes)
         Task {
             defer {
                 busy = false
                 activeCommand = nil
             }
-            let result = await command.sendAsync()
+            let result = await deliver(command)
             switch result {
             case .missing:
-                clock.clearOptimistic()
                 needsShortcut = true
                 message = "Add Clock Minutes in Shortcuts, then try again."
             case .needsAccessibility:
-                clock.clearOptimistic()
                 needsAccessibility = true
                 message = "Allow Accessibility for Dynamic Pill in System Settings (or add Pause Timer / Cancel Timer shortcuts)."
-            case .failed:
-                clock.clearOptimistic()
-                message = command == .start(minutes)
-                    ? "Clock didn’t respond. Check Clock Minutes in Shortcuts."
-                    : "Clock didn’t respond. Try opening Clock."
-            case .sent:
-                clock.burstRefresh()
-                for _ in 0..<30 {
-                    if command.confirmed(clock.current) { return }
-                    try? await Task.sleep(for: .milliseconds(60))
+            case .failed, .sent:
+                // A timeout can follow a successful press. Never retry a toggle.
+                if await clock.waitForConfirmation(command, attempts: result == .sent ? 70 : 16) { return }
+                switch command {
+                case .start: message = "Couldn’t confirm the timer. Check Clock Minutes in Shortcuts."
+                case .pause: message = "Pause unconfirmed. Check the Timers tab in Clock."
+                case .resume: message = "Resume unconfirmed. Check the Timers tab in Clock."
+                case .reset: message = "Reset unconfirmed. Check the Timers tab in Clock."
                 }
             }
         }

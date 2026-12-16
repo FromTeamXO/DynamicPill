@@ -231,6 +231,15 @@ extension ActivityTests {
 }
 
 extension ActivityTests {
+    @Test func unconfirmedStartNeverShowsAFakeCountdown() async throws {
+        let clock = ClockActivity(home: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let controls = ClockControls { _ in .failed }
+        controls.perform(.start(25), clock: clock)
+        #expect(clock.current == nil)
+        for _ in 0..<100 where controls.busy { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(!controls.busy && controls.message != nil && clock.current == nil)
+    }
+
     @Test func clockWakeup() async throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -252,7 +261,36 @@ extension ActivityTests {
         for _ in 0..<90 where clock.current == nil { try await Task.sleep(for: .milliseconds(10)) }
         print("Clock test latency ms", Int(Date().timeIntervalSince(start) * 1000))
         #expect(ClockCommand.start(5).confirmed(clock.current))
+        var sent: [ClockCommand] = []
+        let controls = ClockControls { command in
+            sent.append(command)
+            return .sent
+        }
+        func waitUntilReady() async throws {
+            for _ in 0..<100 where controls.busy { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(!controls.busy && controls.message == nil)
+        }
+        controls.perform(.pause, clock: clock)
+        controls.perform(.resume, clock: clock)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(controls.busy && clock.current?.paused == false)
+        let data = try PropertyListSerialization.data(fromPropertyList: ["$objects": [["MTTimerTimeInterval": 295]]], format: .binary, options: 0)
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        run("UPDATE ZMTCDTIMER SET ZSTATE=2,ZFIRETIME=X'\(hex)'")
+        try await waitUntilReady()
+        #expect(clock.current?.paused == true)
+        controls.perform(.resume, clock: clock)
+        run("UPDATE ZMTCDTIMER SET ZSTATE=3,ZFIRETIME=NULL")
+        try await waitUntilReady()
+        #expect(clock.current?.paused == false)
+        controls.perform(.reset, clock: clock)
+        run("ALTER TABLE ZMTCDTIMER RENAME TO TEMP_TIMER")
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(controls.busy && clock.current != nil)
+        run("ALTER TABLE TEMP_TIMER RENAME TO ZMTCDTIMER")
         run("DELETE FROM ZMTCDTIMER")
+        try await waitUntilReady()
+        #expect(sent == [.pause, .resume, .reset])
         for _ in 0..<90 where clock.current != nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(clock.current == nil)
     }

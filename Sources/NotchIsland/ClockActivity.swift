@@ -36,15 +36,25 @@ struct ClockReading: Equatable, Sendable {
     // Clock's private storage format can change. Read only timer fields and
     // parse property lists as data, without instantiating archived classes.
     static func read(path: String, now: Date = Date()) -> ClockReading? {
+        try? snapshot(path: path, now: now)
+    }
+
+    enum ReadError: Error { case unavailable }
+
+    // An unreadable database is not evidence that a timer was cancelled.
+    static func snapshot(path: String, now: Date = Date()) throws -> ClockReading? {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw ReadError.unavailable }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         let sql = "SELECT ZSTATE,ZFIRETIME,ZLASTMODIFIEDDATE,ZDURATION FROM ZMTCDTIMER WHERE ZSTATE IN (3,2) AND ZDISMISSEDDATE IS NULL ORDER BY ZSTATE DESC"
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw ReadError.unavailable }
         var best: ClockReading?
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { break }
+            guard result == SQLITE_ROW else { throw ReadError.unavailable }
             let paused = sqlite3_column_int(statement, 0) == 2
             if paused && best?.paused == false { break }
             var interval: Double?
@@ -61,7 +71,8 @@ struct ClockReading: Equatable, Sendable {
             if interval == nil && !paused {
                 interval = sqlite3_column_double(statement, 2) + sqlite3_column_double(statement, 3) - now.timeIntervalSinceReferenceDate
             }
-            guard let left = interval, left > 0, left <= 604800 else { continue }
+            guard let left = interval, left.isFinite else { throw ReadError.unavailable }
+            guard left > 0, left <= 604800 else { continue }
             let value = ClockReading(seconds: Int(ceil(left)), paused: paused, duration: sqlite3_column_double(statement, 3))
             if value.seconds < (best?.seconds ?? Int.max) { best = value }
         }
@@ -86,7 +97,8 @@ final class ClockActivity: ObservableObject {
     @Published private(set) var current: ClockReading?
     private var realReading: ClockReading?
     private var optimistic: OptimisticOverride?
-    private var burstTask: Task<Void, Never>?
+    private var issued = 0
+    private var completed = 0
     private let worker = DispatchQueue(label: "NotchIsland.Clock", qos: .userInitiated)
     nonisolated(unsafe) private var sources: [DispatchSourceFileSystemObject] = []
     nonisolated(unsafe) private var poll: DispatchSourceTimer?
@@ -146,21 +158,19 @@ final class ClockActivity: ObservableObject {
 
     func clearOptimistic() {
         optimistic = nil
-        burstTask?.cancel()
-        burstTask = nil
         syncCurrent()
     }
 
-    func burstRefresh() {
-        burstTask?.cancel()
-        refresh()
-        burstTask = Task { @MainActor [weak self] in
-            for _ in 0..<24 {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled, let self, self.optimistic != nil else { return }
-                self.refresh()
-            }
+    // Reject in-flight reads that started before the command was delivered.
+    func waitForConfirmation(_ command: ClockCommand, attempts: Int = 70) async -> Bool {
+        let baseline = issued
+        for i in 0..<attempts {
+            if completed > baseline && command.confirmed(realReading) { return true }
+            if i < 20 { refresh() }
+            do { try await Task.sleep(for: .milliseconds(75)) }
+            catch { return false }
         }
+        return completed > baseline && command.confirmed(realReading)
     }
 
     private func syncCurrent(now: Date = Date()) {
@@ -202,12 +212,20 @@ final class ClockActivity: ObservableObject {
     func refresh() {
         guard !reading else { pending = true; return }
         reading = true
+        issued += 1
+        let request = issued
         worker.async { [weak self, path, preferences] in
-            let value = ClockReading.read(path: path) ?? ClockReading.stopwatchReading(url: preferences)
+            let result = Result { try ClockReading.snapshot(path: path) }
+            let watch = ClockReading.stopwatchReading(url: preferences)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 reading = false
-                realReading = value
+                if case .success(let timer) = result {
+                    completed = request
+                    realReading = timer ?? watch
+                } else if realReading?.stopwatch != false {
+                    realReading = watch
+                }
                 syncCurrent()
                 if pending { pending = false; refresh() }
             }
@@ -215,7 +233,6 @@ final class ClockActivity: ObservableObject {
     }
 
     deinit {
-        burstTask?.cancel()
         poll?.cancel()
         sources.forEach { $0.cancel() }
     }

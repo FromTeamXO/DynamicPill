@@ -716,7 +716,14 @@ private struct ClockSection: View {
     }
 
     private func statusText(for timer: ClockReading?) -> String {
-        timer.map { $0.paused ? "Clock · Paused" : "Clock · Running" } ?? "Clock timer"
+        switch controls.activeCommand {
+        case .start: return "Starting…"
+        case .pause: return "Pausing…"
+        case .resume: return "Resuming…"
+        case .reset: return "Resetting…"
+        case nil: break
+        }
+        return timer.map { $0.paused ? "Clock · Paused" : "Clock · Running" } ?? "Clock timer"
     }
 }
 
