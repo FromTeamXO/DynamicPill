@@ -178,6 +178,9 @@ private struct ActivitySettings: View {
                 Text("Checks transfer metadata on new files in Downloads.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
+            Divider()
+            GestureSettings()
+            Divider()
             HStack {
                 Text("Dynamic Pill " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).foregroundStyle(.secondary)
                 Spacer()
@@ -189,6 +192,43 @@ private struct ActivitySettings: View {
         .controlSize(.small)
         .padding(12)
         .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+private struct GestureSettings: View {
+    @AppStorage(GesturePreferences.tracksKey) private var tracks = true
+    @AppStorage(GesturePreferences.volumeKey) private var volume = true
+    @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
+    @AppStorage(GesturePreferences.reverseVolumeKey) private var reverseVolume = false
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+            GridRow {
+                Text("Two-finger swipes").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Enable")
+                Text("Invert")
+            }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            row("Tracks", symbol: "arrow.left.arrow.right", enabled: $tracks, inverted: $reverseTracks,
+                hint: reverseTracks ? "Left skips forward" : "Right skips forward")
+            row("Volume", symbol: "arrow.up.arrow.down", enabled: $volume, inverted: $reverseVolume,
+                hint: reverseVolume ? "Down raises volume" : "Up raises volume")
+        }
+    }
+
+    private func row(_ name: String, symbol: String, enabled: Binding<Bool>,
+                     inverted: Binding<Bool>, hint: String) -> some View {
+        GridRow {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).foregroundStyle(.mint).frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.system(size: 12, weight: .medium))
+                    Text(enabled.wrappedValue ? hint : "Off").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Toggle("Enable " + name + " swipes", isOn: enabled).labelsHidden().gridColumnAlignment(.center)
+            Toggle("Invert " + name + " swipes", isOn: inverted).labelsHidden().gridColumnAlignment(.center)
+                .disabled(!enabled.wrappedValue)
+        }
     }
 }
 

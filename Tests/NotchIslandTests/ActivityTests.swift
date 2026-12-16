@@ -967,3 +967,26 @@ extension ActivityTests {
         }
     }
 }
+
+extension ActivityTests {
+    @Test func independentGesturePreferences() throws {
+        let suite = UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        func read() -> GesturePreferences { GesturePreferences(store) }
+        #expect(read().resolve(.next) == .next)
+        #expect(read().resolve(.volume(0.02)) == .volume(0.02))
+        store.set(true, forKey: GesturePreferences.reverseTracksKey)
+        #expect(read().resolve(.next) == .previous)
+        #expect(read().resolve(.previous) == .next)
+        #expect(read().resolve(.volume(0.02)) == .volume(0.02))
+        store.set(false, forKey: GesturePreferences.tracksKey)
+        store.set(true, forKey: GesturePreferences.reverseVolumeKey)
+        #expect(read().resolve(.next) == nil)
+        #expect(read().resolve(.volume(-0.02)) == .volume(0.02))
+        store.set(false, forKey: GesturePreferences.volumeKey)
+        store.set(true, forKey: GesturePreferences.tracksKey)
+        #expect(read().resolve(.volume(0.02)) == nil)
+        #expect(read().resolve(.next) == .previous)
+    }
+}

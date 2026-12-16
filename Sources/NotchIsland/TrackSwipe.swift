@@ -1,5 +1,32 @@
 import SwiftUI
 
+struct GesturePreferences {
+    static let tracksKey = "trackSwipesEnabled"
+    static let volumeKey = "volumeSwipesEnabled"
+    static let reverseTracksKey = "reverseTrackSwipes"
+    static let reverseVolumeKey = "reverseVolumeSwipes"
+
+    let tracks: Bool
+    let volume: Bool
+    let reverseTracks: Bool
+    let reverseVolume: Bool
+
+    init(_ store: UserDefaults = .standard) {
+        tracks = store.object(forKey: Self.tracksKey) as? Bool ?? true
+        volume = store.object(forKey: Self.volumeKey) as? Bool ?? true
+        reverseTracks = store.bool(forKey: Self.reverseTracksKey)
+        reverseVolume = store.bool(forKey: Self.reverseVolumeKey)
+    }
+
+    func resolve(_ action: PillSwipe.Action) -> PillSwipe.Action? {
+        switch action {
+        case .next: return tracks ? (reverseTracks ? .previous : .next) : nil
+        case .previous: return tracks ? (reverseTracks ? .next : .previous) : nil
+        case .volume(let delta): return volume ? .volume(reverseVolume ? -delta : delta) : nil
+        }
+    }
+}
+
 struct TrackSwipe {
     enum Action { case next, previous }
     private var x: CGFloat = 0
@@ -66,9 +93,11 @@ final class TrackSwipeSurface: NSView {
         defer { if event.phase.contains(.ended) { swipe.end() } }
         guard let action = swipe.move(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                                       natural: event.isDirectionInvertedFromDevice) else { return false }
-        switch action {
+        guard let resolved = GesturePreferences().resolve(action == .next ? .next : .previous) else { return false }
+        switch resolved {
         case .next: media.nextTrack()
         case .previous: media.previousTrack()
+        case .volume: return false
         }
         return true
     }

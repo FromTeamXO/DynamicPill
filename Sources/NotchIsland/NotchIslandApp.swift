@@ -580,6 +580,8 @@ final class ActivityBar: NSObject {
     // Listen for its scroll events only while the cursor is inside this item.
     private func watchHostedScroll(_ inside: Bool) {
         if inside && hostedScroll == nil {
+            let preferences = GesturePreferences()
+            guard preferences.tracks || preferences.volume else { return }
             hostedScroll = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 _ = self?.handlePillScroll(event)
             }
@@ -599,7 +601,8 @@ final class ActivityBar: NSObject {
         guard let action = pillSwipe.sample(time: event.timestamp, phase: event.phase,
             momentum: !event.momentumPhase.isEmpty, dx: event.scrollingDeltaX,
             dy: event.scrollingDeltaY, natural: event.isDirectionInvertedFromDevice) else { return false }
-        switch action {
+        guard let resolved = GesturePreferences().resolve(action) else { return false }
+        switch resolved {
         case .volume(let delta): model.hud.adjustVolume(by: delta)
         case .next where model.media.state.hasMedia: model.media.nextTrack()
         case .previous where model.media.state.hasMedia: model.media.previousTrack()
