@@ -990,3 +990,27 @@ extension ActivityTests {
         #expect(read().resolve(.next) == .previous)
     }
 }
+
+extension ActivityTests {
+    @Test func skipRevealExpandsAndRetracts() throws {
+        let state = PillState(title: "Night Drive")
+        let base = try #require(ActivityPill(state: state, height: 26).image())
+        var frames: [NSImage] = []
+        for direction in [TrackSwipe.Action.previous, .next] {
+            let cue = SkipReveal(direction: direction, start: 0)
+            let widths = try [0.0, 0.1, 0.25, 0.7, 0.9].map { t in
+                let pill = ActivityPill(state: state, height: 26, skipDirection: direction,
+                                        skipProgress: cue.progress(at: t, reduced: false))
+                let image = try #require(pill.image())
+                if t == 0.25 { frames.append(image) }
+                return image.size.width
+            }
+            #expect(widths[0] == base.size.width && widths[4] == widths[0])
+            #expect(widths[0] < widths[1] && widths[1] < widths[2])
+            #expect(widths[2] > widths[3] && widths[3] > widths[4])
+            #expect(cue.progress(at: 0.05, reduced: true) == 1)
+            #expect(cue.progress(at: 0.6, reduced: true) == 0)
+        }
+        #expect(frames.first?.tiffRepresentation != frames.last?.tiffRepresentation)
+    }
+}

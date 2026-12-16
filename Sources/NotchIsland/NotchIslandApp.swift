@@ -212,7 +212,7 @@ final class ActivityBar: NSObject {
         if model.media.cover.running {
             outgoing = nil
             transitionProgress = 1
-        } else if !reducedMotion, effectiveState.changesPresentation(from: compact),
+        } else if skipReveal == nil, !reducedMotion, effectiveState.changesPresentation(from: compact),
            let image = artwork.image, let button = item.button {
             outgoing = image
             transitionStart = CACurrentMediaTime()
@@ -360,7 +360,8 @@ final class ActivityBar: NSObject {
                                 hoverPadding: !compact.showMusic && compact.idleCharge == nil && !compact.isCharging && compression == 0 && fitted.timer == nil ? 4 : 0,
                                 animationTime: reducedMotion ? 0 : ProcessInfo.processInfo.systemUptime,
                                 titleExpandTime: reducedMotion ? 0 : titleExpandStart,
-                                powerHover: powerHover, coverFace: model.media.cover.face)
+                                powerHover: powerHover, coverFace: model.media.cover.face,
+                                skipDirection: skipReveal?.direction, skipProgress: skipProgress)
         if let image = pill.image(scale: max(2, button.window?.backingScaleFactor ?? 2)) {
             // A small optical adjustment keeps all five symbols and digits legible.
             if image.size.width > lastBudget {
@@ -481,7 +482,7 @@ final class ActivityBar: NSObject {
         let dropSettled = force || abs(dropReveal - dropTarget) < 0.0015 && abs(dropVelocity) < 0.035
         if dropSettled { dropReveal = dropTarget; dropVelocity = 0 }
         if force && model.media.cover.running { model.media.cover.finish() }
-        if !model.media.cover.running && powerSettled && dropSettled && titleSettled && batterySettled && compression == compressionTarget && compressionVelocity == 0 && outgoing == nil {
+        if skipReveal == nil && !model.media.cover.running && powerSettled && dropSettled && titleSettled && batterySettled && compression == compressionTarget && compressionVelocity == 0 && outgoing == nil {
             frameFallback = nil
             motion?.invalidate()
             motion = nil
@@ -495,6 +496,10 @@ final class ActivityBar: NSObject {
         let dt = min(0.08, now - previousFrame)
         previousFrame = now
         renderedFrames &+= 1
+        if let cue = skipReveal {
+            skipProgress = cue.progress(at: now, reduced: reducedMotion)
+            if skipProgress == 0 { skipReveal = nil }
+        }
         model.media.cover.advance(at: now)
         if outgoing != nil {
             let t = min(1, max(0, (now - transitionStart) / 0.34))
@@ -567,6 +572,21 @@ final class ActivityBar: NSObject {
 
     private var testBoltDistance: CGFloat?
 
+    private var skipReveal: SkipReveal?
+    private var skipProgress: CGFloat = 0
+
+    private func skip(_ direction: TrackSwipe.Action) {
+        guard model.media.state.hasMedia else { return }
+        outgoing = nil
+        transitionProgress = 1
+        skipReveal = SkipReveal(direction: direction, start: CACurrentMediaTime())
+        if let button = item.button { startDisplayLink(with: button) }
+        switch direction {
+        case .next: model.media.nextTrack()
+        case .previous: model.media.previousTrack()
+        }
+    }
+
     private var pillSwipe = PillSwipe()
     nonisolated(unsafe) private var localScroll: Any?
     nonisolated(unsafe) private var hostedScroll: Any?
@@ -604,8 +624,8 @@ final class ActivityBar: NSObject {
         guard let resolved = GesturePreferences().resolve(action) else { return false }
         switch resolved {
         case .volume(let delta): model.hud.adjustVolume(by: delta)
-        case .next where model.media.state.hasMedia: model.media.nextTrack()
-        case .previous where model.media.state.hasMedia: model.media.previousTrack()
+        case .next where model.media.state.hasMedia: skip(.next)
+        case .previous where model.media.state.hasMedia: skip(.previous)
         default: return false
         }
         return true
@@ -678,6 +698,14 @@ final class ActivityBar: NSObject {
             paste.target = self
             paste.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
+        } else if let cue = skipReveal, skipProgress > 0.85,
+                  let window = artwork.window, let image = artwork.image,
+                  NSApp.currentEvent?.type == .leftMouseUp,
+                  GesturePreferences().tracks,
+                  cue.direction == .next
+                    ? window.frame.maxX - 8 - NSEvent.mouseLocation.x < lastHeight
+                    : NSEvent.mouseLocation.x - (window.frame.maxX - 8 - image.size.width) < lastHeight {
+            skip(cue.direction)
         } else if popup.isShown && !autoOpened {
             hover.suppressUntilExit()
             popup.performClose(nil)

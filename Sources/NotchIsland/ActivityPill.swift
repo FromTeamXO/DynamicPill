@@ -114,6 +114,19 @@ struct AirDropMark: View {
     }
 }
 
+struct SkipReveal {
+    let direction: TrackSwipe.Action
+    let start: TimeInterval
+
+    func progress(at now: TimeInterval, reduced: Bool) -> CGFloat {
+        let elapsed = now - start
+        guard elapsed >= 0, elapsed < 0.86 else { return 0 }
+        if reduced { return elapsed < 0.48 ? 1 : 0 }
+        let t = min(1, elapsed / 0.19, (0.86 - elapsed) / 0.29)
+        return t * t * (3 - 2 * t)
+    }
+}
+
 struct ActivityPill: View {
     var state: PillState
     var bars: [CGFloat] = [0,0,0,0,0]
@@ -133,6 +146,8 @@ struct ActivityPill: View {
     var titleExpandTime: TimeInterval = 0
     var powerHover: CGFloat = 0
     var coverFace: CoverFace?
+    var skipDirection: TrackSwipe.Action?
+    var skipProgress: CGFloat = 0
     private var chargeReveal: CGFloat {
         max(state.isCharging ? powerHover : 0, state.batteryBanner == nil ? 0 : smoothBatteryReveal)
     }
@@ -330,9 +345,27 @@ struct ActivityPill: View {
         }
     }
 
+    private func skipButton(_ direction: TrackSwipe.Action) -> some View {
+        let diameter = max(14, height - 6)
+        return Image(systemName: direction == .next ? "forward.fill" : "backward.fill")
+            .font(.system(size: diameter * 0.48, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: diameter, height: diameter)
+            .background(.white.opacity(0.95), in: Circle())
+            .scaleEffect(0.68 + 0.32 * skipProgress)
+            .opacity(skipProgress)
+            .frame(width: (diameter + 5) * skipProgress)
+            .clipped()
+    }
+
     var body: some View {
-        changingContents
-            .padding(.horizontal, hoverPadding * smoothReveal)
+        HStack(spacing: 0) {
+            if skipDirection == .previous && skipProgress > 0 { skipButton(.previous) }
+            changingContents
+                .padding(.horizontal, hoverPadding * smoothReveal)
+            if skipDirection == .next && skipProgress > 0 { skipButton(.next) }
+        }
+        .fixedSize()
             .background {
                 let colors = pillColors
                 Capsule().fill(colors.base
