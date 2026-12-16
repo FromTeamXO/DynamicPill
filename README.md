@@ -2,15 +2,15 @@
 
 # Dynamic Pill
 
-[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.9/Dynamic-Pill-3.9-arm64.dmg)
+[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.10.1/Dynamic-Pill-3.10.1-arm64.dmg)
 
-**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.9)
+**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.10.1)
 
 A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to reveal the track title. Click to open playback controls, adjust a timer or share files without switching apps.
 
 ![Dynamic Pill showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
 
-**Source 3.10** · **Published download 3.9** · macOS 14+ · Swift 6 · SwiftUI and AppKit
+**Version 3.10.1** · macOS 14+ · Swift 6 · SwiftUI and AppKit
 
 ## Screenshots
 
@@ -35,7 +35,7 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 ## Install and launch
 
-1. [Download the 3.9 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.9/Dynamic-Pill-3.9-arm64.dmg) and open it.
+1. [Download the 3.10.1 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.10.1/Dynamic-Pill-3.10.1-arm64.dmg) and open it.
 2. Quit any older copy, drag **Dynamic Pill** into **Applications**, then eject the disk image.
 3. Open **Dynamic Pill** from Applications. Choose your permissions and look for the pill in the menu bar.
 
@@ -75,9 +75,23 @@ Select **Always show battery % when idle** from the pill settings to keep the ch
 
 ## Using the pill
 
+### Switch players
+
+<img src="docs/cards.png" width="320" alt="Sample Safari stream with a selectable Music card behind it">
+
+Pause Music while another app plays and the pill follows the active player.
+
 When several apps play at once, a number on the artwork shows how many are active. Click the pill, then choose a card below the player to bring it forward. The selection stays put until that source pauses or stops. Tabs in the same browser share one card.
 
 Apps that only expose audio output may show an app icon and name instead of track details. Output activity can include silent streams. When macOS cannot target the selected player, use **Open** to control it in the source app.
+
+**YouTube in Safari** — Start a video with sound and allow a few seconds for detection. On macOS 14.2 and later, Dynamic Pill can associate WebKit audio with Safari even when the video title is missing. Look for **Safari** or **Audio output**. If the card is missing, check that the tab is playing audio and that you launched version 3.10.1. The optional equalizer permission is separate from player detection.
+
+### Two-finger swipes
+
+Hover over the pill and swipe right for the next track or left for the previous one. The pill expands to reveal the direction. Swipe up to raise system volume or down to lower it. In **Two-finger swipes**, enable or invert **Tracks** and **Volume** independently. Track changes require a controllable player.
+
+### Activities
 
 | Activity | What to try |
 | --- | --- |
@@ -95,10 +109,12 @@ Apps that only expose audio output may show an app icon and name instead of trac
 2. Choose a duration in Dynamic Pill and press Play. Check that the timer appears in Clock.
 3. Pause, resume and reset use matching installed shortcuts first, then try Clock through Accessibility. Review existing shortcuts with [these names](PRIVACY.md) before using the controls.
 
+Wait for Clock to confirm a change before pressing another control. If a change fails, check the timer in Clock and review the shortcut names and Accessibility access.
+
 If import fails, create **Clock Minutes** manually. Accept files as input, read the text from Shortcut Input, extract its number and pass that number to Clock’s **Start Timer** action in minutes. You can still start timers directly in Clock without the shortcut.
 
 ## Compatibility and privacy
 
 Dynamic Pill uses private macOS interfaces for media and brightness, and reads Clock’s local data format. OS updates can affect these features. Clock button automation also depends on the language and layout of Clock. Streaming services may supply silent audio. System audio analysis requires macOS 14.2 or later.
 
-Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.10 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.
+Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for the 3.10.1 feature overview and [development notes](CONTRIBUTING.md) for testing and packaging.

@@ -1,10 +1,20 @@
 # Release notes
 
+## 3.10.1
+
+- Detect Safari playback routed through the WebKit GPU process. This helps YouTube appear when Music is paused or another app is playing.
+- The audio activity fallback requires macOS 14.2 or later. It groups tabs by browser and may show only the app name and icon.
+
 ## 3.10
 
 - Show the active player when Music pauses. A badge counts simultaneous players. Click another card in the panel to switch sources.
 - Show an app icon and name when a supported browser or player reports audio output without track information. Where direct control is unavailable, open the source app.
-- Includes the 3.9.x timer confirmation and configurable swipe updates.
+
+## 3.9.x
+
+- Swipe horizontally over the pill or player to change tracks. The pill expands to show the previous or next button.
+- Swipe vertically over the pill to adjust system volume. Enable and invert each gesture independently.
+- Wait for Clock controls to become available and check fresh timer readings after pause, resume or reset.
 
 ## 3.9
 
