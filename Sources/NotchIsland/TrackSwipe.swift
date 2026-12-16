@@ -80,27 +80,45 @@ struct TrackSwipeRegion: NSViewRepresentable {
     func updateNSView(_ view: TrackSwipeSurface, context: Context) { view.media = media }
 }
 
-// Hosted status items can omit the first phase or forward unphased deltas.
-// Keep the lock after a skip until lift-off or a gap in unphased input.
+// Hosted status items may forward unphased deltas. Lock the axis until
+// lift-off so a volume sweep cannot also change the track.
 struct PillSwipe {
-    private var gesture = TrackSwipe()
+    enum Action: Equatable { case next, previous, volume(Float) }
+    private enum Axis { case horizontal, vertical }
+    private var axis: Axis?
     private var last: TimeInterval?
     private var fired = false
+    private var x: CGFloat = 0
+    private var y: CGFloat = 0
 
     mutating func sample(time: TimeInterval, phase: NSEvent.Phase, momentum: Bool,
-                         dx: CGFloat, dy: CGFloat, natural: Bool) -> TrackSwipe.Action? {
+                         dx: CGFloat, dy: CGFloat, natural: Bool) -> Action? {
         if momentum || !phase.intersection([.cancelled, .ended, .mayBegin]).isEmpty {
             self = PillSwipe()
             return nil
         }
-        if last == nil || phase.contains(.began) || (phase.isEmpty && time - (last ?? time) > 0.32) {
-            gesture.begin()
-            fired = false
+        if phase.contains(.began) || (phase.isEmpty && time - (last ?? time) > 0.32) {
+            self = PillSwipe()
         }
         last = time
         guard !fired else { return nil }
-        let action = gesture.move(dx: dx, dy: dy, natural: natural)
-        fired = action != nil
-        return action
+        x += natural ? dx : -dx
+        // Positive wheel deltas move content down with natural scrolling.
+        y += natural ? -dy : dy
+        if axis == nil {
+            if abs(x) >= 12 && abs(x) > abs(y) * 1.6 { axis = .horizontal }
+            if abs(y) >= 12 && abs(y) > abs(x) * 1.6 { axis = .vertical }
+        }
+        switch axis {
+        case .horizontal where abs(x) >= 38:
+            fired = true
+            return x > 0 ? .next : .previous
+        case .vertical where abs(y) >= 12:
+            // Two percentage points per step, with a cap on accelerated deltas.
+            let steps = min(3, max(-3, (y / 12).rounded(.towardZero)))
+            y = y.truncatingRemainder(dividingBy: 12)
+            return .volume(Float(steps) * 0.02)
+        default: return nil
+        }
     }
 }

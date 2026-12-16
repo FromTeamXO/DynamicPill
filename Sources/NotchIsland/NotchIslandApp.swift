@@ -590,7 +590,7 @@ final class ActivityBar: NSObject {
     }
 
     private func handlePillScroll(_ event: NSEvent) -> Bool {
-        guard insideButton, !simulatedPointer, !dragHover, model.media.state.hasMedia,
+        guard insideButton, !simulatedPointer, !dragHover,
               NSEvent.pressedMouseButtons == 0, !model.media.isScrubbing,
               event.hasPreciseScrollingDeltas, !event.modifierFlags.contains(.control) else {
             pillSwipe = PillSwipe()
@@ -600,8 +600,10 @@ final class ActivityBar: NSObject {
             momentum: !event.momentumPhase.isEmpty, dx: event.scrollingDeltaX,
             dy: event.scrollingDeltaY, natural: event.isDirectionInvertedFromDevice) else { return false }
         switch action {
-        case .next: model.media.nextTrack()
-        case .previous: model.media.previousTrack()
+        case .volume(let delta): model.hud.adjustVolume(by: delta)
+        case .next where model.media.state.hasMedia: model.media.nextTrack()
+        case .previous where model.media.state.hasMedia: model.media.previousTrack()
+        default: return false
         }
         return true
     }
@@ -615,7 +617,7 @@ final class ActivityBar: NSObject {
             refitIfNeeded()
         }
         let inside = insideButton
-        watchHostedScroll(inside && !simulatedPointer && model.media.state.hasMedia)
+        watchHostedScroll(inside && !simulatedPointer)
         let onBolt = !dragHover && overPower(inside: inside)
         if onBolt && powerTarget == 0 {
             if testInside == nil && NSEvent.pressedMouseButtons == 0 {

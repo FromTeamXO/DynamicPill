@@ -931,7 +931,7 @@ extension ActivityTests {
 extension ActivityTests {
     @Test func hostedMenuBarSwipe() {
         var pill = PillSwipe()
-        func move(_ t: Double, _ phase: NSEvent.Phase, _ x: CGFloat, momentum: Bool = false) -> TrackSwipe.Action? {
+        func move(_ t: Double, _ phase: NSEvent.Phase, _ x: CGFloat, momentum: Bool = false) -> PillSwipe.Action? {
             pill.sample(time: t, phase: phase, momentum: momentum, dx: x, dy: 0, natural: true)
         }
         #expect(move(0, .changed, 22) == nil)
@@ -943,5 +943,27 @@ extension ActivityTests {
         #expect(move(1.02, [], -20) == .previous)
         #expect(move(1.1, [], -60) == nil)
         #expect(move(2, [], 50) == .next)
+    }
+}
+
+extension ActivityTests {
+    @Test func volumeSwipeLocksDirectionAndIgnoresMomentum() {
+        for natural in [true, false] {
+            var pill = PillSwipe()
+            func move(_ t: Double, _ dx: CGFloat, _ up: CGFloat, momentum: Bool = false) -> PillSwipe.Action? {
+                pill.sample(time: t, phase: [], momentum: momentum, dx: dx,
+                            dy: natural ? -up : up, natural: natural)
+            }
+            #expect(move(0, 0, 7) == nil)
+            #expect(move(0.01, 1, 5) == .volume(0.02))
+            #expect(move(0.02, 0, 24) == .volume(0.04))
+            #expect(move(0.03, 80, 0) == nil)
+            #expect(move(0.04, 0, -12) == .volume(-0.02))
+            #expect(move(0.05, 0, 80, momentum: true) == nil)
+            #expect(move(1, 24, 24) == nil)
+            #expect(move(2, 52, 0) != nil)
+            #expect(move(2.01, 0, 100) == nil)
+            #expect(move(3, 0, -400) == .volume(-0.06))
+        }
     }
 }

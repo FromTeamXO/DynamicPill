@@ -84,7 +84,7 @@ final class SystemHUDMonitor: ObservableObject {
         )
         if status == noErr {
             volume = next
-            showHUD(.volume(next, muted: next <= 0.001))
+            showHUD(.volume(next, muted: isMuted || next <= 0.001))
         }
     }
 
