@@ -56,6 +56,12 @@ enum MicrophoneActivity {
 // Output flags are independent of microphone activity. No audio capture or
 // browser history is needed to discover an additional playing application.
 extension MicrophoneActivity {
+    private static let responsiblePID: (@convention(c) (pid_t) -> pid_t)? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                 "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(symbol, to: (@convention(c) (pid_t) -> pid_t).self)
+    }()
+
     @MainActor static func playbackApps() -> [String: NSRunningApplication]? {
         guard #available(macOS 14.2, *),
               let processes = ids(kAudioHardwarePropertyProcessObjectList) else { return nil }
@@ -70,6 +76,15 @@ extension MicrophoneActivity {
                 var buffer = [CChar](repeating: 0, count: 4096)
                 let length = proc_pidpath(pid_t(bitPattern: pid), &buffer, UInt32(buffer.count))
                 if length > 0 { path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+            }
+            // Safari sends audio through a separate WebKit XPC process.
+            // Resolve its responsible app, since other apps use WebKit too.
+            if bundle.hasPrefix("com.apple.WebKit.") || path.contains("/WebKit.framework/"),
+               let owner = responsiblePID?(pid_t(bitPattern: pid)),
+               let browser = candidates.first(where: { $0.processIdentifier == owner }),
+               browser.bundleIdentifier == "com.apple.Safari" {
+                result["com.apple.Safari"] = browser
+                continue
             }
             // Chromium runs audio in a nested helper process. Only associate
             // helpers with their owning app, never with an arbitrary browser.
