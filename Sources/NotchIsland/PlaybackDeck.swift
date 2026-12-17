@@ -32,13 +32,28 @@ struct PlaybackDeck {
         let active = playing
         return selected ?? active.first { sessions[$0]?.outputOnly == false } ?? active.first ?? order.first
     }
+    private(set) var held: String?
+    var cards: [String] { order.filter { sessions[$0]?.state.isPlaying == true || $0 == held } }
+
+    mutating func hold(_ id: String) {
+        guard sessions[id] != nil else { return }
+        held = id
+        selected = playing.first { $0 != id } ?? id
+    }
+
+    mutating func cycle(forward: Bool) {
+        let ids = cards
+        guard ids.count > 1, let front, let index = ids.firstIndex(of: front) else { return }
+        select(ids[(index + (forward ? 1 : ids.count - 1)) % ids.count])
+    }
+
     var others: [NowPlayingState] {
         let current = front
-        return playing.filter { $0 != current }.compactMap { sessions[$0]?.state }
+        return cards.filter { $0 != current }.compactMap { sessions[$0]?.state }
     }
 
     mutating func select(_ id: String) {
-        if sessions[id]?.state.isPlaying == true { selected = id }
+        if cards.contains(id) { selected = id }
     }
 
     mutating func update(_ value: NowPlayingState, at date: Date = Date(), outputOnly: Bool = false) {
@@ -51,11 +66,14 @@ struct PlaybackDeck {
         } else if sessions[id] == nil {
             order.append(id)
         }
-        if !value.isPlaying && selected == id { selected = nil }
+        if value.isPlaying && !wasPlaying && selected == held && held != id { selected = nil }
+        if value.isPlaying && held == id { held = nil }
+        if !value.isPlaying && selected == id && held != id { selected = nil }
         sessions[id] = Session(state: value, date: date, outputOnly: outputOnly)
     }
 
     mutating func remove(_ id: String) {
+        if held == id { held = nil }
         sessions[id] = nil
         order.removeAll { $0 == id }
         if selected == id { selected = nil }

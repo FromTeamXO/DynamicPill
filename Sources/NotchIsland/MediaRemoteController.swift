@@ -74,6 +74,7 @@ final class MediaRemoteController: ObservableObject {
     private var deck = PlaybackDeck()
     @Published private(set) var otherPlayers: [NowPlayingState] = []
     private var previousOutputs = Set<String>()
+    private var waitingForSilence = Set<String>()
     private var outputIDs = Set<String>()
     private var independent = Set<String>()
     private var remoteRevision = 0
@@ -202,6 +203,12 @@ final class MediaRemoteController: ObservableObject {
         deck.sessions[id]?.state.sourceAppIcon ?? NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon
     }
 
+    func cyclePlayer(forward: Bool) {
+        guard !isScrubbing else { return }
+        deck.cycle(forward: forward)
+        publish()
+    }
+
     func selectPlayer(_ id: String) {
         guard !isScrubbing else { return }
         deck.select(id)
@@ -229,6 +236,7 @@ final class MediaRemoteController: ObservableObject {
             state.artist != next.artist || state.sourceBundleID != next.sourceBundleID) {
             trackChangeToken += 1
         }
+        if state.sourceBundleID != next.sourceBundleID { toggleHint = nil }
         if state != next { state = next }
     }
 
@@ -244,9 +252,19 @@ final class MediaRemoteController: ObservableObject {
         let sustained = active.intersection(previousOutputs)
         outputIDs = active.union(previousOutputs)
         previousOutputs = active
+        if apps != nil {
+            waitingForSilence.formIntersection(active)
+            if let id = deck.held, !waitingForSilence.contains(id), sustained.contains(id),
+               let session = deck.sessions[id], session.outputOnly {
+                var resumed = session.state
+                resumed.isPlaying = true
+                resumed.playbackRate = 1
+                deck.update(resumed, outputOnly: true)
+            }
+        }
         for id in Array(deck.sessions.keys) where id != PlaybackDeck.anonymous {
             let exited = NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-            if (exited && id != remoteBundleID) || (!independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
+            if (exited && id != remoteBundleID) || (deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
                 deck.remove(id)
                 independent.remove(id)
                 if id == PlaybackDeck.music { musicArtworkKey = "" }
@@ -420,7 +438,7 @@ final class MediaRemoteController: ObservableObject {
         remoteAppName = appName
         remotePlaying = playing
         remoteTitle = title
-        if !prior.isEmpty && prior != remoteBundleID && !independent.contains(prior) && !outputIDs.contains(prior) {
+        if !prior.isEmpty && prior != remoteBundleID && prior != deck.held && !independent.contains(prior) && !outputIDs.contains(prior) {
             deck.remove(prior)
         }
         if !title.isEmpty { apply(info: info) }
@@ -553,7 +571,43 @@ final class MediaRemoteController: ObservableObject {
         state.elapsedTime = session.reading(at: Date()).elapsedTime
     }
 
+    @Published private(set) var sendingToggle = false
+    @Published private(set) var toggleHint: String?
+    var hasDirectToggle: Bool {
+        PlayerCommand.script(id: state.sourceBundleID, pause: state.isPlaying) != nil
+    }
+
     func togglePlayPause() {
+        if !canControl {
+            let id = state.sourceBundleID
+            let pause = state.isPlaying
+            guard !sendingToggle, let script = PlayerCommand.script(id: id, pause: pause),
+                  !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
+            sendingToggle = true
+            toggleHint = nil
+            Task {
+                let ok = await Task.detached { PlayerCommand.run(script) }.value
+                sendingToggle = false
+                guard ok, let session = deck.sessions[id] else {
+                    if state.sourceBundleID == id {
+                        toggleHint = id == "com.apple.Safari"
+                          ? "Select the video tab in Safari. Check Automation access and Safari’s Allow JavaScript from Apple Events setting."
+                          : "Check Automation access for this player."
+                    }
+                    return
+                }
+                var player = session.reading(at: Date())
+                player.isPlaying = !pause
+                player.playbackRate = pause ? 0 : 1
+                if pause && state.sourceBundleID == id {
+                    deck.hold(id)
+                    waitingForSilence.insert(id)
+                }
+                deck.update(player, outputOnly: session.outputOnly)
+                publish()
+            }
+            return
+        }
         guard canControl else { return }
         if sendMusic("playpause") { return }
         _ = sendCommandFn?(MRCommand.togglePlayPause.rawValue, nil)

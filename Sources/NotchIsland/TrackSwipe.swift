@@ -62,6 +62,7 @@ struct TrackSwipe {
 final class TrackSwipeSurface: NSView {
     weak var media: MediaRemoteController?
     private var swipe = TrackSwipe()
+    private var vertical = TrackSwipe()
     nonisolated(unsafe) private var token: Any?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -86,13 +87,22 @@ final class TrackSwipeSurface: NSView {
               visibleRect.contains(convert(event.locationInWindow, from: nil)),
               NSEvent.pressedMouseButtons == 0, let media, media.state.hasMedia,
               !media.isScrubbing, !event.phase.contains(.cancelled) else {
-            swipe.end()
+            swipe.end(); vertical.end()
             return false
         }
-        if event.phase.contains(.began) { swipe.begin() }
+        if event.phase.contains(.began) { swipe.begin(); vertical.begin() }
+        defer { if event.phase.contains(.ended) { vertical.end() } }
+        if !media.otherPlayers.isEmpty,
+           let direction = vertical.move(dx: -event.scrollingDeltaY, dy: event.scrollingDeltaX,
+                                         natural: event.isDirectionInvertedFromDevice) {
+            swipe.end()
+            media.cyclePlayer(forward: direction == .next)
+            return true
+        }
         defer { if event.phase.contains(.ended) { swipe.end() } }
         guard let action = swipe.move(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                                       natural: event.isDirectionInvertedFromDevice) else { return false }
+        vertical.end()
         guard let resolved = GesturePreferences().resolve(action == .next ? .next : .previous) else { return false }
         switch resolved {
         case .next: media.nextTrack()

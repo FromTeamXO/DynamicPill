@@ -120,3 +120,25 @@ extension PlaybackTests {
         #expect(media.otherPlayers.isEmpty)
     }
 }
+
+extension PlaybackTests {
+    @Test func cycleCardsAndResume() {
+        var deck = PlaybackDeck()
+        for id in ["a","b","c"] {
+            deck.update(NowPlayingState(title: id, sourceBundleID: id, isPlaying: true))
+        }
+        deck.cycle(forward: true)
+        #expect(deck.front == "b")
+        deck.cycle(forward: false)
+        #expect(deck.front == "c")
+        deck.cycle(forward: false)
+        #expect(deck.front == "a")
+        deck.hold("a")
+        deck.update(NowPlayingState(title: "a", sourceBundleID: "a", isPlaying: false))
+        #expect(deck.front == "c")
+        deck.cycle(forward: false)
+        #expect(deck.front == "a")
+        deck.update(NowPlayingState(title: "a", sourceBundleID: "a", isPlaying: true))
+        #expect(deck.held == nil)
+    }
+}

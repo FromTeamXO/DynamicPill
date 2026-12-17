@@ -356,13 +356,12 @@ private struct SensorLabelStyle: LabelStyle {
 }
 
 struct MusicPreview: View {
-    let media: MediaRemoteController
+    @ObservedObject var media: MediaRemoteController
     let levels: MusicLevels
     var body: some View {
         PlayerSection(mediaController: media, levels: levels, preview: true)
             .frame(width: 288)
-            .background { FrostedSurface() }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .background { if media.otherPlayers.isEmpty { FrostedSurface() } }
             .environment(\.colorScheme, .dark)
     }
 }
@@ -389,10 +388,16 @@ private struct PlayerSection: View {
     private var state: NowPlayingState { mediaController.state }
 
     var body: some View {
-        VStack(spacing: -14) {
-            frontCard.zIndex(1)
+        VStack(spacing: -12) {
+            frontCard
+                .id(state.sourceBundleID)
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .offset(y: 20).combined(with: .opacity),
+                    removal: .scale(scale: 0.96).combined(with: .opacity)))
+                .shadow(color: .black.opacity(0.22), radius: 5, y: 3)
+                .zIndex(3)
             if !mediaController.otherPlayers.isEmpty {
-                VStack(spacing: 0) {
+                VStack(spacing: -12) {
                     ForEach(mediaController.otherPlayers.prefix(2), id: \.sourceBundleID) { player in
                         Button { mediaController.selectPlayer(player.sourceBundleID) } label: {
                             HStack(spacing: 8) {
@@ -404,10 +409,15 @@ private struct PlayerSection: View {
                                 if player.sourceAppName != player.title {
                                     Text(player.sourceAppName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
-                                Image(systemName: "arrow.up.to.line.compact").font(.caption)
+
                             }.padding(.horizontal, 12).frame(height: 37).contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
+                        .padding(.top, 14).padding(.bottom, 3)
+                        .background(Color(red: 0.24, green: 0.31, blue: 0.37), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                        .padding(.horizontal, player.sourceBundleID == mediaController.otherPlayers.first?.sourceBundleID ? 0 : 8)
+                        .zIndex(player.sourceBundleID == mediaController.otherPlayers.first?.sourceBundleID ? 2 : 1)
                         .help("Bring " + player.sourceAppName + " to the front")
                     }
                     if mediaController.otherPlayers.count > 2 {
@@ -417,17 +427,17 @@ private struct PlayerSection: View {
                                     mediaController.selectPlayer(player.sourceBundleID)
                                 }
                             }
-                        }.padding(.horizontal, 12).padding(.bottom, 6)
+                        }.padding(.horizontal, 12).padding(.top, 17).padding(.bottom, 6)
                     }
                 }
-                .padding(.top, 16).padding(.bottom, 3)
-                .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 18))
+
                 .padding(.horizontal, 8)
                 .disabled(mediaController.isScrubbing)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.28),
+        .background(TrackSwipeRegion(media: mediaController))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.32),
                    value: mediaController.otherPlayers.map(\.sourceBundleID))
     }
 
@@ -472,7 +482,15 @@ private struct PlayerSection: View {
                     }.buttonStyle(.plain).help("Refresh Music")
                 }
             }
-            if !mediaController.canControl {
+            if !mediaController.canControl && mediaController.hasDirectToggle {
+                controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
+                    mediaController.togglePlayPause()
+                }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
+                .disabled(mediaController.sendingToggle)
+                if let message = mediaController.toggleHint {
+                    Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
+            } else if !mediaController.canControl {
                 Label("Open " + state.sourceAppName, systemImage: "arrow.up.forward.app")
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).padding(.vertical, 5)
@@ -519,7 +537,6 @@ private struct PlayerSection: View {
             dragProgress = nil
             mediaController.cancelScrubbing()
         }
-        .background(TrackSwipeRegion(media: mediaController))
         .contentShape(RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous))
         .onTapGesture {
             mediaController.openMusicApp()
