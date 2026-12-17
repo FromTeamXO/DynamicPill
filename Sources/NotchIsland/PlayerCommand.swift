@@ -2,10 +2,33 @@ import Foundation
 import ApplicationServices
 
 enum PlayerCommand {
-    // This call can block while the user responds. Run it off the main actor.
+    // Use the same fixed-script runner as Music. macOS attributes the
+    // permission request to Dynamic Pill. No tab contents are requested.
     static func permission(for id: String) -> OSStatus {
-        let target = NSAppleEventDescriptor(bundleIdentifier: id)
-        return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true)
+        guard id == "com.apple.Safari" else { return -50 }
+        return run("""
+        if application id "com.apple.Safari" is not running then return false
+        tell application id "com.apple.Safari" to count windows
+        return true
+        """)
+    }
+
+    private static func run(_ source: String) -> OSStatus {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = ["-e", source]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = pipe
+        do { try task.run() } catch { return -1 }
+        let result = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        task.waitUntilExit()
+        if task.terminationStatus == 0 { return result == "true" ? 0 : -600 }
+        if let start = result.lastIndex(of: "("), result.hasSuffix(")") {
+            return Int32(result[result.index(after: start)...].dropLast()) ?? -1
+        }
+        return -1
     }
 
     static func script(id: String, pause: Bool) -> String? {
@@ -56,15 +79,13 @@ enum PlayerCommand {
     }
 
     static func failure(_ source: String, id: String) -> String? {
-        var error: NSDictionary?
-        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if error == nil && result?.booleanValue == true { return nil }
-        let code = error?[NSAppleScript.errorNumber] as? Int
+        let code = run(source)
+        if code == 0 { return nil }
         if code == -1743 { return "Allow Dynamic Pill in Privacy & Security → Automation." }
         if code == 8 && id == "com.apple.Safari" {
             return "Safari blocked playback. Check Settings → Developer → Allow JavaScript from Apple Events."
         }
-        if let code { return "Player command failed (\(code)). Check app automation permissions." }
+        if code != -600 { return "Player command failed (\(code)). Check app automation permissions." }
         return "Select the original media tab with one player and try again."
     }
 }

@@ -604,14 +604,7 @@ final class MediaRemoteController: ObservableObject {
             toggleHint = nil
             pendingPlayer = id
             Task {
-                let status = await Task.detached { PlayerCommand.permission(for: id) }.value
-                if id == "com.apple.Safari" { safariStatus = status }
-                let failure: String?
-                if status == noErr {
-                    failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
-                } else {
-                    failure = status == -1743 ? "Automation access denied. Check Dynamic Pill in Automation." : "Could not contact the player (\(status))."
-                }
+                let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
                 sendingToggle = false
                 pendingPlayer = nil
                 guard failure == nil, let session = deck.sessions[id] else {
