@@ -331,6 +331,22 @@ final class MediaRemoteController: ObservableObject {
     private var musicRevision = 0
     private var retryAfter = Date.distantPast
 
+    @Published private(set) var safariStatus: OSStatus?
+    @Published private(set) var requestingSafari = false
+
+    func requestSafariAccess() {
+        guard !requestingSafari else { return }
+        requestingSafari = true
+        Task {
+            let status = await Task.detached { PlayerCommand.permission(for: "com.apple.Safari") }.value
+            safariStatus = status
+            requestingSafari = false
+            if CommandLine.arguments.contains("--request-safari") {
+                FileHandle.standardOutput.write(Data("Safari Automation result \(status)\n".utf8))
+            }
+        }
+    }
+
     func openAutomationSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
             NSWorkspace.shared.open(url)
@@ -588,7 +604,14 @@ final class MediaRemoteController: ObservableObject {
             toggleHint = nil
             pendingPlayer = id
             Task {
-                let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
+                let status = await Task.detached { PlayerCommand.permission(for: id) }.value
+                if id == "com.apple.Safari" { safariStatus = status }
+                let failure: String?
+                if status == noErr {
+                    failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
+                } else {
+                    failure = status == -1743 ? "Automation access denied. Check Dynamic Pill in Automation." : "Could not contact the player (\(status))."
+                }
                 sendingToggle = false
                 pendingPlayer = nil
                 guard failure == nil, let session = deck.sessions[id] else {

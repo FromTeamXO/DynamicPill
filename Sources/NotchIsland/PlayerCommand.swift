@@ -1,6 +1,13 @@
 import Foundation
+import ApplicationServices
 
 enum PlayerCommand {
+    // This call can block while the user responds. Run it off the main actor.
+    static func permission(for id: String) -> OSStatus {
+        let target = NSAppleEventDescriptor(bundleIdentifier: id)
+        return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true)
+    }
+
     static func script(id: String, pause: Bool) -> String? {
         switch id {
         case "com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser":

@@ -80,6 +80,15 @@ struct WelcomeView: View {
                         .onChange(of: music) { _, value in media.automationChanged(enabled: value) }
                 }
                 Divider()
+                row("safari", .blue, "Safari playback", safariDetail) {
+                    if media.safariStatus == -1743 {
+                        Button("Settings") { media.openAutomationSettings() }
+                    }
+                    Button(media.requestingSafari ? "Waiting…" : media.safariStatus == nil ? "Request" : "Check") {
+                        media.requestSafariAccess()
+                    }.disabled(media.requestingSafari)
+                }
+                Divider()
                 if #available(macOS 14.2, *) {
                     row("waveform", .mint, "Audio-reactive bars", "Analyze all system playback locally, including calls. No mic.") {
                         choice("Audio-reactive bars", $audio)
@@ -129,6 +138,16 @@ struct WelcomeView: View {
         .onAppear { withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) { appeared = true } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             trusted = AXIsProcessTrusted()
+        }
+    }
+
+    private var safariDetail: String {
+        switch media.safariStatus {
+        case 0: return "Automation allowed. Safari also needs JavaScript from Apple Events."
+        case -1743: return "macOS denied Safari access. Check Automation settings."
+        case -600: return "Open Safari, then click Check."
+        case nil: return "Open Safari and request access to control the active video tab."
+        case let status?: return "Safari access check failed (\(status)). Reopen Safari and retry."
         }
     }
 

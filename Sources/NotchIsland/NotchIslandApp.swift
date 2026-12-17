@@ -24,7 +24,10 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
                                   trayDirectory: checking ? fixture.appendingPathComponent("Tray") : nil)
         let controller = ActivityBar(model: model)
         bar = controller
-        if !checking && !CommandLine.arguments.contains("--check-clock") && !UserDefaults.standard.bool(forKey: "welcomeCompleted") {
+        if CommandLine.arguments.contains("--request-safari") {
+            WelcomeWindow.shared.show(model)
+            model.media.requestSafariAccess()
+        } else if !checking && !CommandLine.arguments.contains("--check-clock") && !UserDefaults.standard.bool(forKey: "welcomeCompleted") {
             WelcomeWindow.shared.show(model)
         }
         if checking && CommandLine.arguments.contains("--check-pointer") {
