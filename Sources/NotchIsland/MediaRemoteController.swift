@@ -74,6 +74,7 @@ final class MediaRemoteController: ObservableObject {
     private var deck = PlaybackDeck()
     @Published private(set) var otherPlayers: [NowPlayingState] = []
     private var previousOutputs = Set<String>()
+    private var pendingPlayer: String?
     private var waitingForSilence = Set<String>()
     private var outputIDs = Set<String>()
     private var independent = Set<String>()
@@ -264,7 +265,7 @@ final class MediaRemoteController: ObservableObject {
         }
         for id in Array(deck.sessions.keys) where id != PlaybackDeck.anonymous {
             let exited = NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-            if (exited && id != remoteBundleID) || (deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
+            if (exited && id != remoteBundleID) || (pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
                 deck.remove(id)
                 independent.remove(id)
                 if id == PlaybackDeck.music { musicArtworkKey = "" }
@@ -585,15 +586,13 @@ final class MediaRemoteController: ObservableObject {
                   !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
             sendingToggle = true
             toggleHint = nil
+            pendingPlayer = id
             Task {
-                let ok = await Task.detached { PlayerCommand.run(script) }.value
+                let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
                 sendingToggle = false
-                guard ok, let session = deck.sessions[id] else {
-                    if state.sourceBundleID == id {
-                        toggleHint = id == "com.apple.Safari"
-                          ? "Select the video tab in Safari. Check Automation access and Safari’s Allow JavaScript from Apple Events setting."
-                          : "Check Automation access for this player."
-                    }
+                pendingPlayer = nil
+                guard failure == nil, let session = deck.sessions[id] else {
+                    if state.sourceBundleID == id { toggleHint = failure }
                     return
                 }
                 var player = session.reading(at: Date())

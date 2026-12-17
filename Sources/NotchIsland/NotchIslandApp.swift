@@ -1095,9 +1095,9 @@ private final class FloatingActivityPanel {
             panel.contentViewController = newValue
             guard let view = newValue?.view else { return }
             view.wantsLayer = true
-            view.layer?.cornerRadius = 28
+            view.layer?.cornerRadius = newValue is NSHostingController<MusicPreview> ? 0 : 28
             view.layer?.cornerCurve = .continuous
-            view.layer?.masksToBounds = true
+            view.layer?.masksToBounds = !(newValue is NSHostingController<MusicPreview>)
             view.postsFrameChangedNotifications = true
             frameObserver = NotificationCenter.default.addObserver(
                 forName: NSView.frameDidChangeNotification,
@@ -1121,7 +1121,7 @@ private final class FloatingActivityPanel {
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.level = .popUpMenu
         panel.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle]
         panel.isMovableByWindowBackground = false

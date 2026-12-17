@@ -394,7 +394,6 @@ private struct PlayerSection: View {
                 .transition(reduceMotion ? .opacity : .asymmetric(
                     insertion: .offset(y: 20).combined(with: .opacity),
                     removal: .scale(scale: 0.96).combined(with: .opacity)))
-                .shadow(color: .black.opacity(0.22), radius: 5, y: 3)
                 .zIndex(3)
             if !mediaController.otherPlayers.isEmpty {
                 VStack(spacing: -12) {
@@ -415,7 +414,6 @@ private struct PlayerSection: View {
                         .buttonStyle(PressStyle())
                         .padding(.top, 14).padding(.bottom, 3)
                         .background(Color(red: 0.24, green: 0.31, blue: 0.37), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
                         .padding(.horizontal, player.sourceBundleID == mediaController.otherPlayers.first?.sourceBundleID ? 0 : 8)
                         .zIndex(player.sourceBundleID == mediaController.otherPlayers.first?.sourceBundleID ? 2 : 1)
                         .help("Bring " + player.sourceAppName + " to the front")
