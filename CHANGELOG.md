@@ -1,5 +1,25 @@
 # Release notes
 
+## 3.10.5
+
+- Keep recent Apple Music covers across repeats and brief stop/start events. Retry missing artwork and use a matching system cover when available.
+- Expand the player and full panel from the pill’s position. Reverse the animation on a second click and skip it with Reduce Motion.
+- Avoid overlapping window resize animations and retire the backup frame timer safely.
+
+## 3.10.4
+
+- Add a Safari access request and status check to Welcome & Permissions. Use the same macOS script runner as Music for direct player commands.
+
+## 3.10.3
+
+- Remove the dark outline around floating cards and verify playback state after direct controls.
+- Add active-tab playback commands for Chrome, Edge and Brave. Distinguish browser scripting errors from denied Automation access.
+
+## 3.10.2
+
+- Stack players as floating cards. Swipe vertically on the stack to switch apps while keeping volume gestures on the menu bar pill.
+- Add direct play/pause controls for Safari, Spotify and VLC. Keep the last directly paused player available for resuming.
+
 ## 3.10.1
 
 - Detect Safari playback routed through the WebKit GPU process. This helps YouTube appear when Music is paused or another app is playing.
