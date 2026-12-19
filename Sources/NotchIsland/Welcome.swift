@@ -113,11 +113,11 @@ struct WelcomeView: View {
                 row("airdrop", .cyan, "Incoming AirDrops", receipts.unavailable
                     ? "Allow Downloads in Privacy & Security → Files & Folders."
                     : "Check new files in Downloads for AirDrop metadata.") {
-                    choice("Incoming AirDrops", Binding(get: { receipts.enabled }, set: receipts.setEnabled))
+                    choice("Incoming AirDrops", Binding(get: { receipts.enabled }, set: { receipts.setEnabled($0) }))
                 }
                 Divider()
                 row("battery.75percent", .green, "Always show battery percentage", "Show the charge level even when idle and unplugged.") {
-                    choice("Always show battery percentage", Binding(get: { model.alwaysShowBattery }, set: model.setIdleBattery))
+                    choice("Always show battery percentage", Binding(get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
                 }
             }
             .padding(.horizontal, 16)

@@ -159,7 +159,7 @@ private struct ActivitySettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Always show battery % when idle", isOn: Binding(
-                get: { model.alwaysShowBattery }, set: model.setIdleBattery))
+                get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
             Button("Welcome & Permissions…") {
                 model.showSettings = false
                 WelcomeWindow.shared.show(model)

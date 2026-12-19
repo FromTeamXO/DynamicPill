@@ -47,7 +47,7 @@ This Apple Silicon build is ad hoc signed and has not been notarized by Apple. m
 
 ### Build from source
 
-With Xcode 16 or newer selected, open Terminal. For a fresh checkout, run the following commands. GitHub may ask you to sign in.
+The release build uses Xcode 27.3 with Swift 6.4.4. For source builds, use the main branch and open Terminal. For a fresh checkout, run the following commands. GitHub may ask you to sign in.
 
 ```sh
 git clone https://github.com/FromTeamXO/DynamicPill.git "$HOME/DynamicPill" &&
