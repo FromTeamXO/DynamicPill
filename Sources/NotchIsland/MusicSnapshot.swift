@@ -10,7 +10,7 @@ struct MusicSnapshot: Sendable {
     let date: Date
     var bpm: Double = 0
     var art: Data?
-    var key: String { "\(title)|\(artist)" }
+    var key: MusicCovers.Key { .init(title: title, artist: artist, album: album) }
 
     private static func run(_ body: String, binary: Bool = false) -> String? {
         let task = Process()
@@ -40,7 +40,7 @@ struct MusicSnapshot: Sendable {
         return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
     }
 
-    static func read(cachedKey: String) -> Result {
+    static func read(skippingArtwork: Set<MusicCovers.Key>) -> Result {
         guard let result = run("""
             set modeNow to player state
             if modeNow is stopped then return ""
@@ -82,7 +82,7 @@ struct MusicSnapshot: Sendable {
         }
         var track = MusicSnapshot(title: f[0], artist: f[1], album: f[2],
             duration: seconds(f[3]), position: seconds(f[4]), playing: f[5] == "1", date: Date(), bpm: seconds(f[6]))
-        if cachedKey != track.key,
+        if !skippingArtwork.contains(track.key),
            let raw = run("return raw data of artwork 1 of current track", binary: true),
            raw.hasPrefix("«data "), raw.hasSuffix("»") {
             // osascript prints a four-character type followed by hex bytes.

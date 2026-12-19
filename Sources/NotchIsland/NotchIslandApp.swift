@@ -165,6 +165,10 @@ final class ActivityBar: NSObject {
             self?.model.tray.addFiles(urls: urls)
         }
         surface.addSubview(receiver)
+        popup.requestFrames = { [weak self] in
+            guard let self, let button = self.item.button else { return }
+            self.startDisplayLink(with: button)
+        }
         popup.onPaste = { [weak self] in self?.pasteToTray() }
         // The hosted status item may never receive NSTrackingArea events.
         // Sampling just the cursor position needs no input-monitoring access.
@@ -384,7 +388,7 @@ final class ActivityBar: NSObject {
 
     private var hover = PillHover()
     private var motion: CADisplayLink?
-    private var frameFallback: AnyCancellable?
+    private var frameFallback: Timer?
     private var outgoing: NSImage?
     private var transitionStart = 0.0
     private var transitionProgress: CGFloat = 1
@@ -446,12 +450,19 @@ final class ActivityBar: NSObject {
         link.add(to: .main, forMode: .common)
         // Older menu hosts and background Spaces can throttle callbacks.
         // Keep the timer alive only for the duration of a transition.
-        frameFallback = Timer.publish(every: 1.0 / 60, tolerance: 0.001, on: .main, in: .common)
-            .autoconnect().sink { [weak self] _ in
-                guard let self, let motion = self.motion,
-                      CACurrentMediaTime() - self.previousFrame >= 0.024 else { return }
-                self.frame(motion)
-            }
+        let fallback = Timer(timeInterval: 1.0 / 60, target: self,
+                             selector: #selector(fallbackFrame(_:)), userInfo: nil, repeats: true)
+        fallback.tolerance = 0.001
+        frameFallback = fallback
+        RunLoop.main.add(fallback, forMode: .common)
+    }
+
+    // Use the main run loop directly. The last frame can retire its own
+    // timer without cancelling a Combine subscription during delivery.
+    @objc private func fallbackFrame(_ timer: Timer) {
+        guard timer === frameFallback, let motion,
+              CACurrentMediaTime() - previousFrame >= 0.024 else { return }
+        frame(motion)
     }
 
     private func finishTitleMotion() {
@@ -486,7 +497,9 @@ final class ActivityBar: NSObject {
         let dropSettled = force || abs(dropReveal - dropTarget) < 0.0015 && abs(dropVelocity) < 0.035
         if dropSettled { dropReveal = dropTarget; dropVelocity = 0 }
         if force && model.media.cover.running { model.media.cover.finish() }
-        if skipReveal == nil && !model.media.cover.running && powerSettled && dropSettled && titleSettled && batterySettled && compression == compressionTarget && compressionVelocity == 0 && outgoing == nil {
+        if force { popup.advance(at: CACurrentMediaTime(), finish: true) }
+        if !popup.reveal.running && skipReveal == nil && !model.media.cover.running && powerSettled && dropSettled && titleSettled && batterySettled && compression == compressionTarget && compressionVelocity == 0 && outgoing == nil {
+            frameFallback?.invalidate()
             frameFallback = nil
             motion?.invalidate()
             motion = nil
@@ -504,6 +517,7 @@ final class ActivityBar: NSObject {
             skipProgress = cue.progress(at: now, reduced: reducedMotion)
             if skipProgress == 0 { skipReveal = nil }
         }
+        popup.advance(at: now, finish: reducedMotion)
         model.media.cover.advance(at: now)
         if outgoing != nil {
             let t = min(1, max(0, (now - transitionStart) / 0.34))
@@ -689,7 +703,7 @@ final class ActivityBar: NSObject {
         autoOpened = false
         if !popup.isShown {
             show()
-        } else if popup.contentViewController is NSHostingController<MusicPreview> {
+        } else if popup.contentViewController is PanelHost<MusicPreview> {
             fullPanel()
         }
         popup.bringForward()
@@ -719,7 +733,8 @@ final class ActivityBar: NSObject {
     }
 
     private func fullPanel() {
-        let host = NSHostingController(rootView: ActivityPanel(model: model, levels: levels, pinTray: { [weak self] in self?.pinTray() }))
+        let content = ActivityPanel(model: model, levels: levels, pinTray: { [weak self] in self?.pinTray() })
+        let host = NSHostingController(rootView: PanelSurface(reveal: popup.reveal, content: content))
         host.sizingOptions = [.preferredContentSize]
         popup.contentViewController = host
     }
@@ -728,10 +743,11 @@ final class ActivityBar: NSObject {
         guard let button = item.button, !popup.isShown else { return }
         if !autoOpened { animateTitle(true) }
         if autoOpened && compact.showMusic && compact.timer == nil && !compact.transfer {
-            let host = NSHostingController(rootView: MusicPreview(media: model.media, levels: levels))
+            let content = MusicPreview(media: model.media, levels: levels)
+            let host = NSHostingController(rootView: PanelSurface(reveal: popup.reveal, content: content))
             host.sizingOptions = [.preferredContentSize]
             popup.contentViewController = host
-        } else if popup.contentViewController is NSHostingController<MusicPreview> {
+        } else if popup.contentViewController is PanelHost<MusicPreview> {
             fullPanel()
         }
         popup.animates = !reducedMotion
@@ -747,7 +763,7 @@ final class ActivityBar: NSObject {
 
     func handlePanelDidClose() {
         model.collapseSubpanels()
-        if popup.contentViewController is NSHostingController<MusicPreview> { fullPanel() }
+        if popup.contentViewController is PanelHost<MusicPreview> { fullPanel() }
     }
 
     // Log outcomes only. No injection of tracking events or hover state.
@@ -769,7 +785,7 @@ final class ActivityBar: NSObject {
             }
             if checkPin && tick == 34 {
                 print("Pinned after exit", !insideButton && !autoOpened && popup.isShown &&
-                      popup.contentViewController is NSHostingController<ActivityPanel>)
+                      popup.contentViewController is PanelHost<ActivityPanel>)
                 if popup.isShown { item.button?.performClick(nil) }
             }
             print("pointer", insideButton, "width", item.length, "reveal", Int(reveal*100),
@@ -900,12 +916,12 @@ final class ActivityBar: NSObject {
             try? await Task.sleep(for: .milliseconds(450))
             testInside = true
             try? await Task.sleep(for: .milliseconds(1200))
-            let preview = popup.contentViewController is NSHostingController<MusicPreview>
+            let preview = popup.contentViewController is PanelHost<MusicPreview>
             let hovered = popup.isShown && autoOpened && preview == musicOnly
             button.performClick(nil)
             testInside = false
             try? await Task.sleep(for: .milliseconds(650))
-            let host = popup.contentViewController as? NSHostingController<ActivityPanel>
+            let host = popup.contentViewController as? PanelHost<ActivityPanel>
             let frame = host?.view.window?.frame ?? .zero
             let pinned = popup.isShown && !autoOpened && frame.width == 358 && frame.height > 260
             if musicOnly && model.clock.current == nil && pinned {
@@ -940,7 +956,7 @@ final class ActivityBar: NSObject {
         update(PillState(title: "Autumn Leaves"))
         testInside = true
         try? await Task.sleep(for: .milliseconds(1200))
-        let preview = popup.contentViewController is NSHostingController<MusicPreview>
+        let preview = popup.contentViewController is PanelHost<MusicPreview>
         receiver.onHover?(true)
         try? await Task.sleep(for: .milliseconds(250))
         let highlighted = dropReveal > 0.8 && receiver.bounds.height == surface.bounds.height
@@ -948,7 +964,7 @@ final class ActivityBar: NSObject {
         receiver.onHover?(false)
         testInside = false
         try? await Task.sleep(for: .milliseconds(850))
-        let pinned = popup.isShown && !autoOpened && popup.contentViewController is NSHostingController<ActivityPanel>
+        let pinned = popup.isShown && !autoOpened && popup.contentViewController is PanelHost<ActivityPanel>
         let ready = model.tray.items.first?.fileName == url.lastPathComponent && !model.airDrop.isPresenting
         print("Tray drop", preview, highlighted, accepted, pinned, ready, dropReveal)
         popup.performClose(nil)
@@ -965,13 +981,14 @@ final class ActivityBar: NSObject {
         toggle()
         try? await Task.sleep(for: .milliseconds(135))
         let progress = reveal
+        let panelProgress = popup.reveal.progress
         let openingWidth = artwork.image?.size.width ?? 0
         toggle()
-        let continuous = abs(reveal - progress) < 0.01
+        let continuous = abs(reveal - progress) < 0.01 && popup.reveal.progress == panelProgress
         try? await Task.sleep(for: .milliseconds(650))
-        let closed = !popup.isShown && reveal == 0 && artwork.image?.size.width == compactWidth
-        print("Click reversal", compactWidth, openingWidth, "progress", progress, "continuous", continuous, "closed", closed)
-        return continuous && closed && progress > 0 && progress < 1 && openingWidth > compactWidth
+        let closed = !popup.isShown && popup.reveal.progress == 0 && reveal == 0 && artwork.image?.size.width == compactWidth
+        print("Click reversal", compactWidth, openingWidth, "progress", progress, "panel", panelProgress, "continuous", continuous, "closed", closed)
+        return continuous && closed && panelProgress > 0 && panelProgress < 1 && progress > 0 && progress < 1 && openingWidth > compactWidth
     }
 
     func checkHover() async -> Bool {
@@ -1071,7 +1088,8 @@ private final class FloatingActivityPanel {
     nonisolated(unsafe) private var globalMouseMonitor: Any?
     nonisolated(unsafe) private var localKeyMonitor: Any?
     nonisolated(unsafe) private var frameObserver: NSObjectProtocol?
-    private var openGeneration = 0
+    let reveal = PanelReveal()
+    var requestFrames: (() -> Void)?
 
     var containsPointer: Bool {
         panel.isVisible && panel.frame.insetBy(dx: -5, dy: -10).contains(NSEvent.mouseLocation)
@@ -1095,12 +1113,15 @@ private final class FloatingActivityPanel {
                 NotificationCenter.default.removeObserver(frameObserver)
                 self.frameObserver = nil
             }
+            let promoting = isShown && panel.contentViewController is PanelHost<MusicPreview>
+                && newValue is PanelHost<ActivityPanel>
+            let previousWidth = panel.frame.width
             panel.contentViewController = newValue
             guard let view = newValue?.view else { return }
             view.wantsLayer = true
-            view.layer?.cornerRadius = newValue is NSHostingController<MusicPreview> ? 0 : 28
+            view.layer?.cornerRadius = newValue is PanelHost<MusicPreview> ? 0 : 28
             view.layer?.cornerCurve = .continuous
-            view.layer?.masksToBounds = !(newValue is NSHostingController<MusicPreview>)
+            view.layer?.masksToBounds = !(newValue is PanelHost<MusicPreview>)
             view.postsFrameChangedNotifications = true
             frameObserver = NotificationCenter.default.addObserver(
                 forName: NSView.frameDidChangeNotification,
@@ -1112,6 +1133,10 @@ private final class FloatingActivityPanel {
                 }
             }
             if isShown { resizeKeepingTopEdge() }
+            if promoting && animates && panel.frame.width > previousWidth {
+                reveal.expand(fromWidth: previousWidth, toWidth: panel.frame.width)
+                requestFrames?()
+            }
         }
     }
 
@@ -1143,7 +1168,6 @@ private final class FloatingActivityPanel {
         // original anchor so timer updates never move controls under the mouse.
         anchorCenter = window.convertToScreen(view.convert(rect, to: nil)).midX
         topEdge = window.frame.minY - 4
-        openGeneration &+= 1
         guard let targetFrame = targetFrame(for: view) else { return }
 
         isShown = true
@@ -1153,23 +1177,12 @@ private final class FloatingActivityPanel {
             installMonitors()
         }
 
-        if animates {
-            if !panel.isVisible {
-                panel.alphaValue = 0
-                panel.setFrame(targetFrame.offsetBy(dx: 0, dy: 5), display: true)
-            }
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.33
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.72, 0.25, 1.0)
-                panel.animator().alphaValue = 1
-                panel.animator().setFrame(targetFrame, display: true)
-            }
-        } else {
-            panel.alphaValue = 1
-            panel.setFrame(targetFrame, display: true)
-            panel.orderFrontRegardless()
-        }
+        panel.setFrame(targetFrame, display: false)
+        reveal.align(center: anchorCenter, frame: targetFrame)
+        reveal.begin(open: true, animated: animates)
+        panel.ignoresMouseEvents = false
+        panel.orderFrontRegardless()
+        if reveal.running { requestFrames?() }
     }
 
     func bringForward() {
@@ -1179,47 +1192,34 @@ private final class FloatingActivityPanel {
     }
 
     func performClose(_ sender: Any?) {
-        let animated = animates
         guard isShown else { return }
         isShown = false
+        panel.ignoresMouseEvents = true
         removeMonitors()
         onWillClose?()
+        reveal.begin(open: false, animated: animates && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        if reveal.running { requestFrames?() } else { finishClosing() }
+    }
 
-        openGeneration &+= 1
-        let generation = openGeneration
+    func advance(at now: Double, finish: Bool) {
+        guard reveal.running else { return }
+        reveal.advance(at: now, finish: finish)
+        if !isShown && !reveal.running { finishClosing() }
+    }
 
-        if animated {
-            let current = panel.frame
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.24
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.0, 0.38, 1.0)
-                panel.animator().alphaValue = 0
-                panel.animator().setFrame(current.offsetBy(dx: 0, dy: 4), display: false)
-            }, completionHandler: { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self, self.openGeneration == generation, !self.isShown else { return }
-                    self.panel.orderOut(nil)
-                    self.onDidClose?()
-                }
-            })
-        } else {
-            panel.orderOut(nil)
-            onDidClose?()
-        }
+    private func finishClosing() {
+        panel.orderOut(nil)
+        onDidClose?()
     }
 
     private func resizeKeepingTopEdge() {
         guard isShown, let anchorView, let nextFrame = targetFrame(for: anchorView) else { return }
         guard panel.frame != nextFrame else { return }
-        if animates {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.31
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.72, 0.25, 1.0)
-                panel.animator().setFrame(nextFrame, display: true)
-            }
-        } else {
-            panel.setFrame(nextFrame, display: true)
-        }
+        reveal.align(center: anchorCenter, frame: nextFrame)
+        // SwiftUI already animates content size. Animating the window as
+        // well would feed every intermediate frame back into this observer
+        // and start overlapping live-resize passes in NSHostingView.
+        panel.setFrame(nextFrame, display: true)
     }
 
     private func targetFrame(for view: NSView) -> NSRect? {

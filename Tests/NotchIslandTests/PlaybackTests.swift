@@ -142,3 +142,83 @@ extension PlaybackTests {
         #expect(deck.held == nil)
     }
 }
+
+extension PlaybackTests {
+    private func sampleArt() throws -> Data {
+        let image = NSImage(size: CGSize(width: 16, height: 16), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        return try #require(image.tiffRepresentation)
+    }
+
+    @Test func repeatedTrackKeepsArtworkThroughIncompleteUpdates() throws {
+        let media = MediaRemoteController(observeSystem: false)
+        var track = MusicSnapshot(title: "Loop", artist: "Band", album: "Record", duration: 120,
+                                  position: 119, playing: true, date: Date(), art: try sampleArt())
+        media.receiveMusicSnapshot(.track(track))
+        let art = try #require(media.state.artwork)
+        media.receiveMusicEvent(status: "Playing", title: "Loop", artist: "", duration: 120)
+        #expect(media.state.artwork === art)
+        media.receiveMusicSnapshot(.stopped)
+        media.receiveMusicEvent(status: "Playing", title: "Loop", artist: "Band", duration: 120)
+        #expect(media.state.artwork === art)
+        track = MusicSnapshot(title: "Loop", artist: "Band", album: "Record", duration: 120, position: 0, playing: true, date: Date())
+        track.art = Data()
+        media.receiveMusicSnapshot(.track(track))
+        #expect(media.state.artwork === art)
+        #expect(media.state.elapsedTime < 1)
+        music(media)
+        #expect(media.state.artwork == nil)
+        media.receiveMusicSnapshot(.track(track))
+        #expect(media.state.artwork === art)
+    }
+
+    @Test func missingCoverRetriesAndDifferentAlbumsStaySeparate() throws {
+        var covers = MusicCovers()
+        let now = Date()
+        let key = MusicCovers.Key(title: "Song", artist: "Band", album: "Original")
+        #expect(covers.resolve(key, data: nil, now: now) == nil)
+        #expect(covers.skipReads(at: now).contains(key))
+        #expect(!covers.skipReads(at: now.addingTimeInterval(2)).contains(key))
+        let entry = try #require(covers.resolve(key, data: try sampleArt()))
+        #expect(covers.skipReads(at: now.addingTimeInterval(60)).contains(key))
+        let live = MusicCovers.Key(title: "Song", artist: "Band", album: "Live")
+        #expect(covers.lookup(live) == nil)
+        _ = covers.resolve(live, data: try sampleArt())
+        #expect(covers.lookup(.init(title: "Song", artist: "Band", album: "")) == nil)
+        #expect(covers.lookup(key)?.image === entry.image)
+    }
+
+    @Test func remoteCoverSurvivesMusicPoll() throws {
+        let media = MediaRemoteController(observeSystem: false)
+        music(media)
+        media.handleMediaRemoteUpdate(bundleID: PlaybackDeck.music, appName: "Music", playing: true,
+            info: ["kMRMediaRemoteNowPlayingInfoTitle": "After the Rain",
+                   "kMRMediaRemoteNowPlayingInfoArtist": "Violet Harbor",
+                   "kMRMediaRemoteNowPlayingInfoArtworkData": try sampleArt()])
+        let cover = try #require(media.state.artwork)
+        music(media)
+        #expect(media.state.artwork === cover)
+    }
+
+    @Test func panelRevealReversesAndRespectsReduceMotion() {
+        let reveal = PanelReveal()
+        reveal.align(center: 280, frame: CGRect(x: 40, y: 0, width: 300, height: 160))
+        #expect(reveal.anchor == UnitPoint(x: 0.8, y: 0))
+        reveal.begin(open: true, animated: true, now: 0)
+        reveal.advance(at: 0.08)
+        let partial = reveal.progress
+        #expect(partial > 0.5 && partial < 0.7)
+        reveal.begin(open: false, animated: true, now: 0.08)
+        #expect(reveal.progress == partial)
+        reveal.advance(at: 0.18)
+        #expect(reveal.progress > 0 && reveal.progress < partial)
+        reveal.begin(open: true, animated: true, now: 0.18)
+        reveal.advance(at: 0.7)
+        #expect(reveal.progress == 1 && !reveal.running)
+        reveal.begin(open: false, animated: false)
+        #expect(reveal.progress == 0 && !reveal.running)
+    }
+}
