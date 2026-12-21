@@ -3,19 +3,61 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private struct FrostedSurface: View {
+    var tint: Color? = nil
+    var cornerRadius: CGFloat = 28
     @Environment(\.accessibilityReduceTransparency) private var reduce
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let rim = LinearGradient(
+            colors: [.white.opacity(0.30), .white.opacity(0.10), .white.opacity(0.18)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
         if reduce {
-            shape.fill(Color(white: 0.10))
-                .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.9))
+            shape.fill(Color(white: 0.12))
+                .overlay {
+                    if let tint {
+                        shape.fill(
+                            LinearGradient(
+                                colors: [tint.opacity(0.24), Color.black.opacity(0.18)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
+                }
+                .overlay(shape.strokeBorder(rim, lineWidth: 0.9))
         } else {
             shape.fill(.ultraThinMaterial)
+                // Keep the backdrop luminous and genuinely glassy rather than dark/opaque.
                 .overlay(
-                    shape.fill(LinearGradient(colors: [Color(red: 0.04, green: 0.12, blue: 0.17).opacity(0.42),
-                                                      .black.opacity(0.32)], startPoint: .top, endPoint: .bottom))
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(tint == nil ? 0.05 : 0.06),
+                                Color(red: 0.06, green: 0.10, blue: 0.14).opacity(tint == nil ? 0.24 : 0.28),
+                                Color.black.opacity(tint == nil ? 0.26 : 0.34),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                 )
-                .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.9))
+                .overlay {
+                    if let tint {
+                        shape.fill(
+                            RadialGradient(
+                                colors: [tint.opacity(0.34), tint.opacity(0.14), .clear],
+                                center: UnitPoint(x: 0.5, y: 0.14),
+                                startRadius: 12,
+                                endRadius: 420
+                            )
+                        )
+                    }
+                }
+                .overlay(
+                    shape.strokeBorder(rim, lineWidth: 0.9)
+                )
         }
     }
 }
@@ -25,7 +67,15 @@ struct ActivityPanel: View {
     @ObservedObject var sensors: SensorActivityMonitor
     @ObservedObject var battery: BatteryMonitor
     @ObservedObject var receipts: AirDropReceipts
+    @ObservedObject var lyrics: LyricsController
+    @ObservedObject var media: MediaRemoteController
+    @ObservedObject var clock: ClockActivity
+    @ObservedObject var tray: DropTrayManager
+    @ObservedObject var airDrop: AirDropController
     @State private var targeted = false
+    @State private var tabSlideForward = true
+    @State private var tabDragPosition: CGFloat?
+    @State private var lastDragTab: ActivityTab?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let levels: MusicLevels
@@ -37,6 +87,46 @@ struct ActivityPanel: View {
         sensors = model.sensors
         battery = model.battery
         receipts = model.receipts
+        lyrics = model.lyrics
+        media = model.media
+        clock = model.clock
+        tray = model.tray
+        airDrop = model.airDrop
+    }
+
+    private var showingLyrics: Bool {
+        model.selectedTab == .music && model.lyricsEnabled && lyrics.isPanelOpen
+    }
+
+    private var drawerAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.50, dampingFraction: 0.72)
+    }
+
+    private var tabSlideAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.84)
+    }
+
+    private var panelWidth: CGFloat { showingLyrics ? 378 : 358 }
+    private var panelCornerRadius: CGFloat { showingLyrics ? 32 : 28 }
+
+    private var tabTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .move(edge: tabSlideForward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: tabSlideForward ? .leading : .trailing).combined(with: .opacity)
+        )
+    }
+
+    private func switchTab(to tab: ActivityTab) {
+        guard model.selectedTab != tab else { return }
+        let tabs = ActivityTab.allCases
+        let oldIndex = tabs.firstIndex(of: model.selectedTab) ?? 0
+        let newIndex = tabs.firstIndex(of: tab) ?? 0
+        tabSlideForward = newIndex >= oldIndex
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+        withAnimation(tabSlideAnimation) {
+            model.selectTab(tab)
+        }
     }
 
     var body: some View {
@@ -46,10 +136,11 @@ struct ActivityPanel: View {
                 Spacer()
                 if battery.hasBattery {
                     Button {
-                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+                        withAnimation(drawerAnimation) {
                             model.showBattery.toggle()
                             if model.showBattery {
                                 model.showSettings = false
+                                model.closeLyrics()
                                 battery.refreshEnergyDetails()
                             }
                         }
@@ -65,9 +156,12 @@ struct ActivityPanel: View {
                     .accessibilityLabel("Battery controls")
                 }
                 Button {
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+                    withAnimation(drawerAnimation) {
                         model.showSettings.toggle()
-                        if model.showSettings { model.showBattery = false }
+                        if model.showSettings {
+                            model.showBattery = false
+                            model.closeLyrics()
+                        }
                     }
                 } label: {
                     Image(systemName: model.showSettings ? "xmark" : "ellipsis")
@@ -94,11 +188,59 @@ struct ActivityPanel: View {
                     .transition(.opacity)
             }
 
-            PlayerSection(mediaController: model.media, levels: levels)
-            separator
-            ClockSection(clock: model.clock, controls: model.clockControls)
-            separator
-            FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
+            tabBar
+                .padding(.bottom, 12)
+
+            ZStack(alignment: .top) {
+                switch model.selectedTab {
+                case .music:
+                    VStack(spacing: 0) {
+                        PlayerSection(
+                            mediaController: model.media,
+                            levels: levels,
+                            lyrics: model.lyrics,
+                            lyricsEnabled: model.lyricsEnabled,
+                            onToggleLyrics: {
+                                withAnimation(drawerAnimation) {
+                                    model.toggleLyrics()
+                                }
+                            }
+                        )
+                        if showingLyrics {
+                            separator
+                            InlineLyricsSection(
+                                media: model.media,
+                                lyrics: model.lyrics,
+                                onTogglePin: { model.toggleLyricsPin() },
+                                onClose: {
+                                    withAnimation(drawerAnimation) {
+                                        model.closeLyrics()
+                                    }
+                                }
+                            )
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))
+                        }
+                    }
+                    .id("tab-music")
+                    .transition(tabTransition)
+
+                case .timer:
+                    ClockSection(clock: model.clock, controls: model.clockControls)
+                        .padding(14)
+                        .background { tabCardBackground }
+                        .id("tab-timer")
+                        .transition(tabTransition)
+
+                case .fileTray:
+                    FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
+                        .padding(14)
+                        .background { tabCardBackground }
+                        .id("tab-fileTray")
+                        .transition(tabTransition)
+                }
+            }
+            .clipped()
+
             if sensors.hasActiveSensor {
                 separator
                 HStack(spacing: 14) {
@@ -120,21 +262,30 @@ struct ActivityPanel: View {
                 .foregroundStyle(.white.opacity(0.84))
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(width: 358)
-        .background { FrostedSurface() }
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(.horizontal, showingLyrics ? 20 : 18)
+        .padding(.vertical, showingLyrics ? 18 : 16)
+        .frame(width: panelWidth)
+        .background {
+            FrostedSurface(
+                tint: showingLyrics && media.state.hasMedia ? media.state.accentColor : nil,
+                cornerRadius: panelCornerRadius
+            )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: panelCornerRadius, style: .continuous))
         .overlay {
             if targeted {
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                RoundedRectangle(cornerRadius: panelCornerRadius, style: .continuous)
                     .strokeBorder(.cyan.opacity(0.8), lineWidth: 2).allowsHitTesting(false)
             }
         }
+        .animation(tabSlideAnimation, value: model.selectedTab)
+        .animation(drawerAnimation, value: showingLyrics)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: media.state.accentColor)
         .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: sensors.hasActiveSensor)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: targeted)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             pinTray()
+            switchTab(to: .fileTray)
             for provider in providers {
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
                     guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
@@ -146,6 +297,126 @@ struct ActivityPanel: View {
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()
         .transaction { if reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
+    }
+
+    private var tabCardBackground: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return cardShape
+            .fill(Color.white.opacity(0.065))
+            .overlay(cardShape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6))
+    }
+
+    private var tabBar: some View {
+        let tabs = ActivityTab.allCases
+        let count = CGFloat(tabs.count)
+        let selectedIndex = CGFloat(tabs.firstIndex(of: model.selectedTab) ?? 0)
+
+        return GeometryReader { geo in
+            let inset: CGFloat = 3.5
+            let innerWidth = max(geo.size.width - inset * 2, 1)
+            let segmentWidth = innerWidth / count
+            let restingX = inset + selectedIndex * segmentWidth
+            let maxX = inset + (count - 1) * segmentWidth
+            let thumbX: CGFloat = {
+                guard let drag = tabDragPosition else { return restingX }
+                if drag < inset { return inset - (inset - drag) * 0.16 }
+                if drag > maxX { return maxX + (drag - maxX) * 0.16 }
+                return drag
+            }()
+            let previewTab: ActivityTab = {
+                guard let drag = tabDragPosition else { return model.selectedTab }
+                let idx = min(max(Int(((drag - inset) / segmentWidth).rounded()), 0), tabs.count - 1)
+                return tabs[idx]
+            }()
+
+            ZStack(alignment: .leading) {
+                // Sliding frosted glass pill thumb.
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(tabDragPosition != nil ? 0.22 : 0.16))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(.white.opacity(tabDragPosition != nil ? 0.34 : 0.24), lineWidth: 0.7)
+                    )
+                    .shadow(color: .black.opacity(0.18), radius: tabDragPosition != nil ? 6 : 2, y: 1)
+                    .frame(width: segmentWidth, height: max(geo.size.height - inset * 2, 1))
+                    .offset(x: thumbX)
+                    .scaleEffect(x: tabDragPosition != nil ? 1.03 : 1.0, y: tabDragPosition != nil ? 1.04 : 1.0)
+                    .animation(tabDragPosition == nil ? tabSlideAnimation : nil, value: restingX)
+                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.75), value: tabDragPosition != nil)
+
+                HStack(spacing: 0) {
+                    ForEach(tabs) { tab in
+                        let isSelected = previewTab == tab
+                        Button {
+                            switchTab(to: tab)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: tab.symbol)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(tab.title)
+                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                if let dotColor = tabIndicatorColor(for: tab), !isSelected {
+                                    Circle()
+                                        .fill(dotColor)
+                                        .frame(width: 5, height: 5)
+                                }
+                            }
+                            .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.62))
+                            .frame(width: segmentWidth, height: geo.size.height)
+                            .contentShape(Capsule(style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .accessibilityLabel(tab.title)
+                        .accessibilityAddTraits(model.selectedTab == tab ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, inset)
+            }
+            .contentShape(Capsule(style: .continuous))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        let proposed = value.location.x - segmentWidth / 2
+                        tabDragPosition = proposed
+                        let clampedIndex = min(max(Int(((proposed - inset) / segmentWidth).rounded()), 0), tabs.count - 1)
+                        let hovered = tabs[clampedIndex]
+                        if lastDragTab != hovered {
+                            lastDragTab = hovered
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                        }
+                    }
+                    .onEnded { value in
+                        let proposed = value.predictedEndLocation.x - segmentWidth / 2
+                        let targetIndex = min(max(Int(((proposed - inset) / segmentWidth).rounded()), 0), tabs.count - 1)
+                        let target = tabs[targetIndex]
+                        tabDragPosition = nil
+                        lastDragTab = nil
+                        switchTab(to: target)
+                    }
+            )
+        }
+        .frame(height: 33)
+        .background {
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(.white.opacity(0.12), lineWidth: 0.6)
+                )
+        }
+    }
+
+    private func tabIndicatorColor(for tab: ActivityTab) -> Color? {
+        switch tab {
+        case .music:
+            return media.state.isPlaying && media.state.hasMedia ? media.state.accentColor : nil
+        case .timer:
+            return clock.current != nil ? .orange : nil
+        case .fileTray:
+            return (!tray.items.isEmpty || airDrop.status != nil) ? .cyan : nil
+        }
     }
 
     private var separator: some View {
@@ -160,6 +431,8 @@ private struct ActivitySettings: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Always show battery % when idle", isOn: Binding(
                 get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
+            Toggle("Synchronized lyrics button", isOn: Binding(
+                get: { model.lyricsEnabled }, set: { model.setLyricsEnabled($0) }))
             Button("Welcome & Permissions…") {
                 model.showSettings = false
                 WelcomeWindow.shared.show(model)
@@ -369,10 +642,23 @@ struct MusicPreview: View {
 private struct PlayerSection: View {
     @ObservedObject var levels: MusicLevels
     let preview: Bool
-    init(mediaController: MediaRemoteController, levels: MusicLevels, preview: Bool = false) {
+    let lyrics: LyricsController?
+    let lyricsEnabled: Bool
+    let onToggleLyrics: (() -> Void)?
+    init(
+        mediaController: MediaRemoteController,
+        levels: MusicLevels,
+        preview: Bool = false,
+        lyrics: LyricsController? = nil,
+        lyricsEnabled: Bool = false,
+        onToggleLyrics: (() -> Void)? = nil
+    ) {
         self.mediaController = mediaController
         self.levels = levels
         self.preview = preview
+        self.lyrics = lyrics
+        self.lyricsEnabled = lyricsEnabled
+        self.onToggleLyrics = onToggleLyrics
     }
     @ObservedObject var mediaController: MediaRemoteController
     @State private var dragProgress: Double?
@@ -481,18 +767,36 @@ private struct PlayerSection: View {
                 }
             }
             if !mediaController.canControl && mediaController.hasDirectToggle {
-                controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
-                    mediaController.togglePlayPause()
-                }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-                .disabled(mediaController.sendingToggle)
+                ZStack {
+                    controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
+                        mediaController.togglePlayPause()
+                    }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
+                    .disabled(mediaController.sendingToggle)
+                    if !preview && lyricsEnabled && state.hasMedia {
+                        HStack {
+                            Spacer()
+                            lyricsButton
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
                 if let message = mediaController.toggleHint {
                     Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
             } else if !mediaController.canControl {
-                Label("Open " + state.sourceAppName, systemImage: "arrow.up.forward.app")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(.white.opacity(0.07), in: Capsule())
+                ZStack {
+                    Label("Open " + state.sourceAppName, systemImage: "arrow.up.forward.app")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.white.opacity(0.07), in: Capsule())
+                    if !preview && lyricsEnabled && state.hasMedia {
+                        HStack {
+                            Spacer()
+                            lyricsButton
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
             } else {
                 if state.duration > 0 {
                     HStack(spacing: 9) {
@@ -503,33 +807,47 @@ private struct PlayerSection: View {
                     .foregroundStyle(.white.opacity(0.7))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                 }
-                HStack(spacing: preview ? 40 : 19) {
-                    controlButton(systemName: "backward.fill", size: preview ? 23 : 17) {
-                        mediaController.previousTrack()
-                    }.help("Previous track")
-                    if !preview {
-                        controlButton(systemName: "gobackward.10", size: 18) { mediaController.skipBackward(10) }
+                ZStack {
+                    // Keep the 5 transport buttons dead-centered inside the card.
+                    HStack(spacing: preview ? 40 : (lyricsEnabled ? 10 : 19)) {
+                        controlButton(systemName: "backward.fill", size: preview ? 23 : 17) {
+                            mediaController.previousTrack()
+                        }.help("Previous track")
+                        if !preview {
+                            controlButton(systemName: "gobackward.10", size: 18) { mediaController.skipBackward(10) }
+                        }
+                        controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
+                            mediaController.togglePlayPause()
+                        }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
+                        if !preview {
+                            controlButton(systemName: "goforward.10", size: 18) { mediaController.skipForward(10) }
+                        }
+                        controlButton(systemName: "forward.fill", size: preview ? 23 : 17) {
+                            mediaController.nextTrack()
+                        }.help("Next track")
                     }
-                    controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
-                        mediaController.togglePlayPause()
-                    }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-                    if !preview {
-                        controlButton(systemName: "goforward.10", size: 18) { mediaController.skipForward(10) }
+                    if !preview && lyricsEnabled {
+                        HStack {
+                            Spacer()
+                            lyricsButton
+                        }
                     }
-                    controlButton(systemName: "forward.fill", size: preview ? 23 : 17) {
-                        mediaController.nextTrack()
-                    }.help("Next track")
                 }
+                .frame(maxWidth: .infinity)
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: state.title)
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: state.isPlaying)
         .padding(preview ? 16 : 12)
         .background {
-            RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous)
+            let cardShape = RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous)
+            cardShape
                 .fill(mediaController.otherPlayers.isEmpty
-                      ? Color.white.opacity(preview ? 0.025 : 0.055)
-                      : Color(red: 0.15, green: 0.19, blue: 0.23))
+                      ? Color.white.opacity(preview ? 0.04 : 0.075)
+                      : Color(red: 0.15, green: 0.19, blue: 0.23).opacity(0.88))
+                .overlay(
+                    cardShape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6)
+                )
         }
         .onChange(of: state.sourceBundleID) { _, _ in
             dragProgress = nil
@@ -582,6 +900,13 @@ private struct PlayerSection: View {
             )
         }
         .frame(height: 16)
+    }
+
+    @ViewBuilder
+    private var lyricsButton: some View {
+        if let lyrics {
+            LyricsToggleButton(lyrics: lyrics, accentColor: state.accentColor, onToggle: onToggleLyrics)
+        }
     }
 
     private func controlButton(systemName: String, size: CGFloat, action: @escaping () -> Void) -> some View {
@@ -974,6 +1299,38 @@ private struct FileSection: View {
     }
 
 }
+private struct LyricsToggleButton: View {
+    @ObservedObject var lyrics: LyricsController
+    let accentColor: Color
+    let onToggle: (() -> Void)?
+
+    var body: some View {
+        Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+            onToggle?()
+        } label: {
+            Image(systemName: lyrics.isPanelOpen ? "quote.bubble.fill" : "quote.bubble")
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(lyrics.isPanelOpen ? .white : .white.opacity(0.84))
+                .frame(width: 30, height: 30)
+                .background {
+                    Circle()
+                        .fill(lyrics.isPanelOpen ? accentColor.opacity(0.55) : Color.white.opacity(0.08))
+                        .overlay(
+                            Circle().strokeBorder(
+                                lyrics.isPanelOpen ? .white.opacity(0.35) : .white.opacity(0.12),
+                                lineWidth: 0.7
+                            )
+                        )
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .help(lyrics.isPanelOpen ? "Hide synchronized lyrics" : "Show synchronized lyrics")
+        .accessibilityLabel(lyrics.isPanelOpen ? "Hide lyrics" : "Show lyrics")
+    }
+}
+
 private struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Response(label: configuration.label, pressed: configuration.isPressed)

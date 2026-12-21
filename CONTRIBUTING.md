@@ -29,3 +29,17 @@ Look for `Status item and shared popover true`. Check that clicking during expan
 Update both version keys in `Packaging/Info.plist` and add release notes. Test the built app on a Mac with a fresh permissions profile. Keep signing credentials and compiled apps out of Git. For public binary distribution, use Developer ID signing, hardened runtime with the required entitlements, notarization and stapling. The local build script does not perform those distribution steps.
 
 Before tagging, compare the app version with the README links. Stage the app and an Applications symlink, create a compressed disk image and mount it read-only. Verify the bundled signature and architecture. Generate the checksum with `shasum -a 256` from the DMG directory so the file contains only the basename. Attach the DMG and its .sha256 file to the release, then verify a fresh download. Disclose signing and notarization status in the release notes.
+
+## Source map
+
+Within `Sources/NotchIsland`, start with the folder that owns the behavior you want to change.
+
+| Folder | Responsibilities |
+| --- | --- |
+| App | Launch, app model, panels and onboarding |
+| MenuBar | Pill layout, gestures, hover and reveal animations |
+| Media | Playback, artwork and audio levels |
+| Media/Lyrics | Lyrics lookup, caching, parsing and display |
+| Clock | System timer integration |
+| FileTray | File handling and AirDrop |
+| System | Power, sensor activity and system indicators |

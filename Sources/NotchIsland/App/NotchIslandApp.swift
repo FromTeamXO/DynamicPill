@@ -161,6 +161,7 @@ final class ActivityBar: NSObject {
         receiver.autoresizingMask = [.width, .height]
         receiver.onHover = { [weak self] in self?.highlightDrop($0) }
         receiver.onFiles = { [weak self] urls in
+            self?.model.selectTab(.fileTray)
             self?.pinTray()
             self?.model.tray.addFiles(urls: urls)
         }
@@ -177,6 +178,13 @@ final class ActivityBar: NSObject {
         popup.appearance = NSAppearance(named: .darkAqua)
         popup.onWillClose = { [weak self] in self?.handlePanelWillClose() }
         popup.onDidClose = { [weak self] in self?.handlePanelDidClose() }
+        popup.shouldStayOpen = { [weak self] in
+            guard let self else { return false }
+            return self.model.lyrics.isPanelOpen && self.model.lyrics.isPinned
+        }
+        model.onLyricsPinChanged = { [weak self] pinned in
+            self?.popup.setPinned(pinned)
+        }
         fullPanel()
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
                      NSWindow.didChangeScreenNotification, NSWindow.didChangeOcclusionStateNotification] {
@@ -763,6 +771,7 @@ final class ActivityBar: NSObject {
 
     func handlePanelDidClose() {
         model.collapseSubpanels()
+        popup.setPinned(false)
         if popup.contentViewController is PanelHost<MusicPreview> { fullPanel() }
     }
 
@@ -1100,6 +1109,14 @@ private final class FloatingActivityPanel {
     var onPaste: (() -> Void)?
     var onWillClose: (() -> Void)?
     var onDidClose: (() -> Void)?
+    var shouldStayOpen: (() -> Bool)?
+
+    func setPinned(_ pinned: Bool) {
+        panel.level = pinned ? .floating : .popUpMenu
+        panel.collectionBehavior = pinned
+            ? [.moveToActiveSpace, .ignoresCycle]
+            : [.transient, .moveToActiveSpace, .ignoresCycle]
+    }
 
     var appearance: NSAppearance? {
         get { panel.appearance }
@@ -1244,6 +1261,7 @@ private final class FloatingActivityPanel {
             Task { @MainActor [weak self] in
                 guard let self, self.isShown else { return }
                 let point = NSEvent.mouseLocation
+                if self.shouldStayOpen?() == true { return }
                 if !self.panel.frame.contains(point) && !self.anchorContainsCursor() {
                     self.performClose(nil)
                 }

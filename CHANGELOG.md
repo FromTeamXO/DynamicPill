@@ -1,5 +1,11 @@
 # Release notes
 
+## 3.11.0
+
+- Follow timed lyrics from LRCLIB, seek by line on supported players and read plain lyrics when timing is unavailable.
+- Switch between Music, Timer and File Tray tabs and pin the panel.
+- Group Swift sources by feature and add lyrics tests.
+
 ## 3.10.5
 
 - Keep recent Apple Music covers across repeats and brief stop/start events. Retry missing artwork and use a matching system cover when available.

@@ -2,23 +2,23 @@
 
 # Dynamic Pill
 
-[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.10.5/Dynamic-Pill-3.10.5-arm64.dmg)
+[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.11.0/Dynamic-Pill-3.11.0-arm64.dmg)
 
-**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.10.5)
+**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.11.0)
 
 A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to reveal the track title. Click to open playback controls, adjust a timer or share files without switching apps.
 
 ![Dynamic Pill showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
 
-**New in 3.10.5** · The panel expands from the menu bar and retracts faster when dismissed. Click again mid-animation to reverse it. Reduce Motion skips the effect. Apple Music reuses recent covers when songs repeat and retries missing artwork.
+**New in 3.11.0** · Follow synced lyrics and jump to a line during playback. Music, Timer and File Tray now have separate tabs.
 
 [Install the app](#install-and-launch) · [Set up Safari](#safari-playback) · [Learn the gestures](#two-finger-swipes) · [Build from source](#build-from-source)
 
 ## Screenshots
 
-| Live Activities | File Tray |
+| Synced lyrics | Timer and File Tray |
 | --- | --- |
-| [![Playback controls and a running 25-minute Clock timer](docs/live.png)](docs/live.png) | [![Paused timer and two files ready to share with AirDrop](docs/tray.png)](docs/tray.png) |
+| ![Music with sample synced lyrics](docs/live.png) | <img src="docs/timer.png" width="320" alt="Clock timer"><br><img src="docs/tray.png" width="320" alt="File Tray"> |
 
 <details>
 <summary>View the music player, welcome screen, settings and battery controls</summary>
@@ -37,13 +37,13 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 ## Install and launch
 
-1. [Download the 3.10.5 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.10.5/Dynamic-Pill-3.10.5-arm64.dmg) and open it.
+1. [Download the 3.11.0 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.11.0/Dynamic-Pill-3.11.0-arm64.dmg) and open it.
 2. Quit any older copy, drag **Dynamic Pill** into **Applications**, then eject the disk image.
 3. Open **Dynamic Pill** from Applications. Choose your permissions and look for the pill in the menu bar.
 
 This Apple Silicon build is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch. No Terminal or Xcode is required for the DMG.
 
-**Optional download check** — Download the [checksum file](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.10.5/Dynamic-Pill-3.10.5-arm64.dmg.sha256) alongside the DMG. From the folder containing both files, run `shasum -a 256 -c Dynamic-Pill-3.10.5-arm64.dmg.sha256`. If verification fails, discard the download.
+**Optional download check** — Download the [checksum file](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.11.0/Dynamic-Pill-3.11.0-arm64.dmg.sha256) alongside the DMG. From the folder containing both files, run `shasum -a 256 -c Dynamic-Pill-3.11.0-arm64.dmg.sha256`. If verification fails, discard the download.
 
 ### Build from source
 
@@ -80,6 +80,12 @@ Choose the integrations you want and click **Continue to menu bar**. Music autom
 Select **Always show battery % when idle** from the pill settings to keep the charge level visible on battery power. The default shows it only on external power.
 
 ## Using the pill
+
+### Synced lyrics
+
+Open the Music tab and click the speech bubble. Timed lyrics follow playback. Click a line to seek in supported players, or pin the panel to keep it visible. Some tracks have plain text only, are instrumental or have no lyrics available.
+
+The lyrics button is enabled by default. You can hide it from the ••• menu. See [privacy details](PRIVACY.md) for the track information sent to LRCLIB.
 
 ### Switch players
 
@@ -140,4 +146,4 @@ If import fails, create **Clock Minutes** manually. Accept files as input, read 
 
 Dynamic Pill uses private macOS interfaces for media and brightness, and reads Clock’s local data format. OS updates can affect these features. Clock button automation also depends on the language and layout of Clock. Streaming services may supply silent audio. System audio analysis requires macOS 14.2 or later.
 
-Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) for changes since 3.10.1 and [development notes](CONTRIBUTING.md) for testing and packaging.
+Read [Permissions and local data](PRIVACY.md) before enabling integrations. See [the release notes](CHANGELOG.md) and [development notes](CONTRIBUTING.md) for testing and packaging.

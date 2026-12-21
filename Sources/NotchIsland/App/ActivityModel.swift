@@ -2,9 +2,34 @@ import AppKit
 import Combine
 import SwiftUI
 
+enum ActivityTab: String, CaseIterable, Identifiable {
+    case music
+    case timer
+    case fileTray
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .music: return "Music"
+        case .timer: return "Timer"
+        case .fileTray: return "File Tray"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .music: return "music.note"
+        case .timer: return "timer"
+        case .fileTray: return "tray.and.arrow.down"
+        }
+    }
+}
+
 @MainActor
 final class ActivityModel: ObservableObject {
     let media: MediaRemoteController
+    let lyrics: LyricsController
     let sensors = SensorActivityMonitor()
     let airDrop = AirDropController()
     let receipts: AirDropReceipts
@@ -14,6 +39,7 @@ final class ActivityModel: ObservableObject {
     let clockControls = ClockControls()
     let hud = SystemHUDMonitor()
     @Published private(set) var compact = PillState()
+    @Published var selectedTab: ActivityTab = .music
     @Published var showSettings = false
     @Published var showBattery = false
     private var cancellables = Set<AnyCancellable>()
@@ -22,6 +48,8 @@ final class ActivityModel: ObservableObject {
     private var batteryBanner: BatteryBanner?
     private var dismissBatteryBanner: Task<Void, Never>?
     @Published private(set) var alwaysShowBattery = false
+    @Published private(set) var lyricsEnabled = true
+    var onLyricsPinChanged: ((Bool) -> Void)?
     private var iconsOnly: Bool
     private let defaults: UserDefaults?
     private var queued = false
@@ -30,8 +58,14 @@ final class ActivityModel: ObservableObject {
         self.tray = DropTrayManager(directory: trayDirectory)
         self.defaults = defaults
         self.media = media
+        self.lyrics = LyricsController(media: media)
         self.receipts = AirDropReceipts(defaults: defaults)
         alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? false
+        if let defaults, defaults.object(forKey: "lyricsEnabled") != nil {
+            lyricsEnabled = defaults.bool(forKey: "lyricsEnabled")
+        } else {
+            lyricsEnabled = true
+        }
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
 
         for updates in [clock.objectWillChange, media.objectWillChange, sensors.objectWillChange,
@@ -74,12 +108,60 @@ final class ActivityModel: ObservableObject {
     func collapseSubpanels() {
         showSettings = false
         showBattery = false
+        if lyrics.isPanelOpen { lyrics.isPanelOpen = false }
+        if lyrics.isPinned {
+            lyrics.isPinned = false
+            onLyricsPinChanged?(false)
+        }
     }
 
     func setIdleBattery(_ enabled: Bool) {
         alwaysShowBattery = enabled
         defaults?.set(enabled, forKey: "alwaysShowBattery")
         refresh()
+    }
+
+    func setLyricsEnabled(_ enabled: Bool) {
+        lyricsEnabled = enabled
+        defaults?.set(enabled, forKey: "lyricsEnabled")
+        if !enabled {
+            closeLyrics()
+        }
+        refresh()
+    }
+
+    func selectTab(_ tab: ActivityTab) {
+        selectedTab = tab
+        if tab != .music {
+            closeLyrics()
+        }
+        showSettings = false
+        showBattery = false
+    }
+
+    func toggleLyrics() {
+        guard lyricsEnabled else { return }
+        if lyrics.isPanelOpen {
+            closeLyrics()
+        } else {
+            selectedTab = .music
+            showSettings = false
+            showBattery = false
+            lyrics.isPanelOpen = true
+        }
+    }
+
+    func closeLyrics() {
+        lyrics.isPanelOpen = false
+        if lyrics.isPinned {
+            lyrics.isPinned = false
+            onLyricsPinChanged?(false)
+        }
+    }
+
+    func toggleLyricsPin() {
+        lyrics.isPinned.toggle()
+        onLyricsPinChanged?(lyrics.isPinned)
     }
 
     func setIconsOnly(_ enabled: Bool) {
