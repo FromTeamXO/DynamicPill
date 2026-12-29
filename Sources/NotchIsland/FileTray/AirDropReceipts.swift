@@ -30,9 +30,12 @@ final class AirDropReceipts: ObservableObject {
     private var folder: URL?
     private var known = Set<URL>()
     private var rescan: Task<Void, Never>?
+    private var firstPendingEventAt: ContinuousClock.Instant?
     private var retry: Task<Void, Never>?
     private var expires: Task<Void, Never>?
     private var pending = Set<URL>()
+    private static let scanDebounce: Duration = .milliseconds(350)
+    private static let scanMaxWait: Duration = .seconds(1)
     private static let preference = "showIncomingAirDrop"
     private let defaults: UserDefaults?
 
@@ -51,9 +54,14 @@ final class AirDropReceipts: ObservableObject {
     }
 
     func start(in directory: URL) {
-        guard watch == nil, let names = listing(directory) else { unavailable = true; return }
-        let fd = open(directory.path, O_EVTONLY | O_CLOEXEC)
+        guard watch == nil else { return }
+        let fd = open(directory.path, O_EVTONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)
         guard fd >= 0 else { unavailable = true; return }
+        guard let names = listing(directory) else {
+            close(fd)
+            unavailable = true
+            return
+        }
         folder = directory
         known = names
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
@@ -74,22 +82,39 @@ final class AirDropReceipts: ObservableObject {
     }
 
     private func scheduleScan() {
+        let now = ContinuousClock.now
+        let first = firstPendingEventAt ?? now
+        firstPendingEventAt = first
+        let remainingMax = Self.scanMaxWait - first.duration(to: now)
+        if remainingMax <= .zero {
+            rescan?.cancel()
+            performScan()
+            return
+        }
+        let delay = min(Self.scanDebounce, remainingMax)
         rescan?.cancel()
         rescan = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, let self, let folder else { return }
-            guard let entries = listing(folder) else { stop(); unavailable = true; return }
-            pending.formUnion(entries.subtracting(known))
-            known = entries
-            checkPending()
-            // Finder can finish writing metadata just after the final rename.
-            retry?.cancel()
-            retry = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                self?.checkPending()
-                self?.pending.removeAll()
-            }
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.performScan()
+        }
+    }
+
+    private func performScan() {
+        rescan = nil
+        firstPendingEventAt = nil
+        guard let folder else { return }
+        guard let entries = listing(folder) else { stop(); unavailable = true; return }
+        pending.formUnion(entries.subtracting(known))
+        known = entries
+        checkPending()
+        // Finder can finish writing metadata just after the final rename.
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.checkPending()
+            self?.pending.removeAll()
         }
     }
 
@@ -112,8 +137,12 @@ final class AirDropReceipts: ObservableObject {
         known.removeAll()
         pending.removeAll()
         rescan?.cancel()
+        rescan = nil
+        firstPendingEventAt = nil
         retry?.cancel()
+        retry = nil
         expires?.cancel()
+        expires = nil
         latest = nil
         enabled = false
     }
