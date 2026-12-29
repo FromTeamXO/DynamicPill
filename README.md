@@ -25,7 +25,24 @@ Hover over the pill to reveal the song title. Move away to return to the compact
 | Click the card underneath to bring its controls forward, or swipe vertically with two fingers. | Click the speech bubble to follow the highlighted line. Click again to close the drawer. |
 | <img src="docs/cards.gif" width="356" alt="The pointer selects Music behind Spotify, then switches back to Spotify."> | <img src="docs/lyrics.gif" width="356" alt="The lyrics drawer slides open, highlights successive lines in time with playback and retracts."> |
 
-*These loops use sample playback and a simulated pointer. [View still screenshots](#screenshots).*
+### Two-finger gestures
+
+Rest the pointer on the menu bar pill and swipe with two fingers. The dots show which way to move.
+
+| Change tracks | Adjust system volume |
+| --- | --- |
+| <img src="docs/track-swipe.gif" width="356" alt="Two fingers swipe right for the next track and left for the previous one."> | <img src="docs/volume-swipe.gif" width="356" alt="Two fingers swipe up and down while the pill displays the volume percentage."> |
+| Swipe right for the next track or left for the previous one. | Swipe up to raise the volume or down to lower it. |
+
+These are the default directions. [Customize the gestures](#two-finger-swipes) or swipe vertically over the card stack to switch players.
+
+### Drag files onto the pill for AirDrop
+
+Drag a file onto the pill and release when the outline turns blue. This adds the file to the File Tray. To send it, click **AirDrop** and choose a recipient in the macOS sharing window.
+
+<img src="docs/airdrop.gif" width="356" alt="A cover image is dragged onto the pill. The File Tray opens with the file ready and the AirDrop button highlighted.">
+
+*The demos use sample tracks and files with simulated pointer and trackpad gestures. [View still screenshots](#screenshots).*
 
 ## Screenshots
 
