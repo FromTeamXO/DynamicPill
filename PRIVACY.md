@@ -14,6 +14,7 @@ Dynamic Pill 3.11.0 has no analytics service or account requirement. The followi
 | Clock | The app reads the local mobiletimerd database and stopwatch preferences. Starting a timer passes minutes through a temporary text file to Shortcuts. Accessibility grants broad UI control and is used for Clock buttons when no matching shortcut is found. |
 | AirDrop | The optional **Show incoming AirDrops** setting watches Downloads for new files and inspects transfer metadata. Sending files uses the system sharing service. |
 | Battery | The app checks system power and CPU usage. CPU usage is an estimate of energy impact. Changing Energy Mode runs pmset for all power sources and may require administrator authorization. |
+| Updates | Optional automatic daily checks or manual checks query `api.github.com` and `github.com` for the latest release metadata, checksum, and DMG using a standard `User-Agent` and local version comparison. No analytics or personal data is sent. |
 
 ## Browser control
 
