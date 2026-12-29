@@ -162,3 +162,58 @@ struct LyricsTests {
         #expect(controller.activeIndex == nil)
     }
 }
+
+@Test func lyricsProviderSmokeTest() async throws {
+    guard ProcessInfo.processInfo.environment["TEST_LRCLIB"] == "1" else { return }
+    let track = try await LRCLIBClient().fetch(title: "Chains", artist: "Nick Jonas", album: "Nick Jonas", duration: 203)
+    #expect(track?.isSynced == true)
+}
+
+private final class LyricsStub: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        let exact = url.lastPathComponent == "get"
+        let plain = url.absoluteString.contains("Acoustic")
+        let success = plain == exact
+        let body = exact ? #"{"plainLyrics":"Sample"}"# : #"[{"syncedLyrics":"[00:01]Sample"}]"#
+        let response = HTTPURLResponse(url: url, statusCode: success ? 200 : 503, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@Test func lyricsRecoverFromProviderErrors() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [LyricsStub.self]
+    let client = LRCLIBClient(session: URLSession(configuration: config))
+    let timed = try await client.fetch(title: "Song", artist: "Artist", album: "", duration: 120)
+    #expect(timed?.isSynced == true)
+    let plain = try await client.fetch(title: "Acoustic", artist: "Artist", album: "", duration: 120)
+    #expect(plain?.plainLyrics == "Sample")
+    let terms = LRCLIBClient.searchTerms(title: "Song (Live) [feat. Guest]", artist: "Artist & Guest")
+    #expect(terms.0 == "Song (Live)")
+    #expect(terms.1 == "Artist")
+    #expect(ActivityTab.allCases == [.music, .fileTray])
+}
+
+@MainActor
+@Test func lyricsReverseAtCurrentHeight() {
+    let lyrics = LyricsController(media: MediaRemoteController(observeSystem: false))
+    lyrics.isPanelOpen = true
+    lyrics.advanceDrawer(seconds: 0.1)
+    let first = lyrics.drawerProgress
+    lyrics.advanceDrawer(seconds: 0.1)
+    #expect(lyrics.drawerProgress > first)
+    lyrics.isPanelOpen = false
+    lyrics.advanceDrawer(seconds: 0.1)
+    #expect(abs(lyrics.drawerProgress - first) < 0.00001)
+    lyrics.advanceDrawer(seconds: 0.2)
+    #expect(lyrics.drawerProgress == 0 && !lyrics.drawerMoving)
+    lyrics.isPanelOpen = true
+    lyrics.advanceDrawer(seconds: 0, finish: true)
+    #expect(lyrics.drawerProgress == 1 && !lyrics.drawerMoving)
+}

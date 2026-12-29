@@ -66,9 +66,11 @@ extension MicrophoneActivity {
         guard #available(macOS 14.2, *),
               let processes = ids(kAudioHardwarePropertyProcessObjectList) else { return nil }
         var result: [String: NSRunningApplication] = [:]
-        let candidates = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        // Resolving activationPolicy for every running app incurs a separate
+        // Launch Services query per process. Only inspect actual output owners.
+        var resolved = Set<UInt32>()
         for process in processes where read(process, kAudioProcessPropertyIsRunningOutput) == 1 {
-            guard let pid = read(process, kAudioProcessPropertyPID) else { continue }
+            guard let pid = read(process, kAudioProcessPropertyPID), pid > 0, resolved.insert(pid).inserted else { continue }
             let client = NSRunningApplication(processIdentifier: pid_t(bitPattern: pid))
             let bundle = client?.bundleIdentifier ?? ""
             var path = client?.bundleURL?.path ?? ""
@@ -81,17 +83,26 @@ extension MicrophoneActivity {
             // Resolve its responsible app, since other apps use WebKit too.
             if bundle.hasPrefix("com.apple.WebKit.") || path.contains("/WebKit.framework/"),
                let owner = responsiblePID?(pid_t(bitPattern: pid)),
-               let browser = candidates.first(where: { $0.processIdentifier == owner }),
+               let browser = NSRunningApplication(processIdentifier: owner),
                browser.bundleIdentifier == "com.apple.Safari" {
                 result["com.apple.Safari"] = browser
                 continue
             }
             // Chromium runs audio in a nested helper process. Only associate
             // helpers with their owning app, never with an arbitrary browser.
-            guard let app = candidates.first(where: {
-                guard let id = $0.bundleIdentifier, let url = $0.bundleURL else { return false }
-                return id == bundle || bundle.hasPrefix(id + ".helper") || path.hasPrefix(url.path + "/Contents/")
-            }), let id = app.bundleIdentifier else { continue }
+            let app: NSRunningApplication
+            if let client, client.activationPolicy == .regular {
+                app = client
+            } else {
+                // Resolve nested helpers by their owning .app, without
+                // enumerating unrelated applications on every poll.
+                guard let range = path.range(of: ".app/Contents/"),
+                      let ownerID = Bundle(path: String(path[..<range.lowerBound]) + ".app")?.bundleIdentifier,
+                      let owner = NSRunningApplication.runningApplications(withBundleIdentifier: ownerID)
+                        .first(where: { $0.activationPolicy == .regular }) else { continue }
+                app = owner
+            }
+            guard let id = app.bundleIdentifier else { continue }
             let category = app.bundleURL.flatMap { Bundle(url: $0) }?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String
             if ["public.app-category.music", "public.app-category.video", "public.app-category.entertainment"].contains(category)
                 || ["com.apple.Music", "com.apple.TV", "com.apple.podcasts", "com.spotify.client",

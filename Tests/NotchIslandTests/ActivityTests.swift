@@ -683,6 +683,20 @@ extension ActivityTests {
 }
 
 extension ActivityTests {
+    @Test func waveformInterpolatesBetweenCollapsedPlayerUpdates() {
+        let sparse = MusicLevels()
+        let frequent = MusicLevels()
+        var track = NowPlayingState(title: "Test", duration: 120, elapsedTime: 1, isPlaying: true)
+        let initial = track
+        for tick in 0..<30 {
+            let t = Double(tick) / 30
+            track.elapsedTime = 1 + t
+            frequent.tick(track, tempo: 112, now: 10 + t)
+            sparse.tick(initial, tempo: 112, now: 10 + t)
+        }
+        #expect(zip(sparse.bars, frequent.bars).allSatisfy { abs($0 - $1) < 0.001 })
+    }
+
     @Test func waveformIsStableAtDifferentRefreshRates() {
         func response(_ rate: Int) -> [CGFloat] {
             let levels = MusicLevels()

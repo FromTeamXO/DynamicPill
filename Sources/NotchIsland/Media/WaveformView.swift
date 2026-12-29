@@ -55,7 +55,9 @@ import SwiftUI
             }
         }
 
-        let position = samplePosition + min(0.25, max(0, now - sampleDate))
+        // In the collapsed pill, playback position can arrive only once per second.
+        let rate = state.playbackRate > 0 ? state.playbackRate : 1
+        let position = samplePosition + min(1.2, max(0, now - sampleDate)) * rate
         let bpm = (35...250).contains(tempo) ? tempo : 112
         let beat = position * (bpm / 120)
 
@@ -96,7 +98,17 @@ import SwiftUI
     }
 }
 
+struct LiveWaveform: View {
+    @ObservedObject var levels: MusicLevels
+    var body: some View { WaveformView(bars: levels.bars) }
+}
+
 struct WaveformView: View {
+    static func barHeight(_ index: Int, factor: CGFloat, width: CGFloat, height: CGFloat) -> CGFloat {
+        let shape: [CGFloat] = [0.76, 0.92, 1.0, 0.92, 0.78]
+        return width + (height - width) * shape[index] * (0.14 + 0.86 * factor)
+    }
+
     let bars: [CGFloat]
     var height: CGFloat = 21
     var width: CGFloat = 2.6
@@ -105,9 +117,8 @@ struct WaveformView: View {
         HStack(spacing: width * 0.65) {
             ForEach(0..<5) { i in
                 let factor = reduce ? 0.65 : bars[i]
-                let shape: [CGFloat] = [0.76, 0.92, 1.0, 0.92, 0.78]
                 Capsule().fill(.white.opacity(0.76))
-                    .frame(width: width, height: width + (height - width) * shape[i] * (0.14 + 0.86 * factor))
+                    .frame(width: width, height: Self.barHeight(i, factor: factor, width: width, height: height))
             }
         }.frame(height: height).accessibilityHidden(true)
     }

@@ -4,7 +4,6 @@ import SwiftUI
 
 enum ActivityTab: String, CaseIterable, Identifiable {
     case music
-    case timer
     case fileTray
 
     var id: String { rawValue }
@@ -12,7 +11,6 @@ enum ActivityTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .music: return "Music"
-        case .timer: return "Timer"
         case .fileTray: return "File Tray"
         }
     }
@@ -20,7 +18,6 @@ enum ActivityTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .music: return "music.note"
-        case .timer: return "timer"
         case .fileTray: return "tray.and.arrow.down"
         }
     }
@@ -36,7 +33,6 @@ final class ActivityModel: ObservableObject {
     let tray: DropTrayManager
     let battery = BatteryMonitor()
     let clock = ClockActivity()
-    let clockControls = ClockControls()
     let hud = SystemHUDMonitor()
     @Published private(set) var compact = PillState()
     @Published var selectedTab: ActivityTab = .music

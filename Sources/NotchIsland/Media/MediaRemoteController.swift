@@ -87,6 +87,7 @@ final class MediaRemoteController: ObservableObject {
 
     private(set) var isScrubbing = false
     private var tickCount = 0
+    var panelVisible = false
     nonisolated(unsafe) private var tickTimer: Timer?
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
 
@@ -309,10 +310,15 @@ final class MediaRemoteController: ObservableObject {
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.updateLiveElapsed()
                 self.tickCount += 1
+                // The closed pill interpolates beats locally. Publish elapsed
+                // time at full resolution only for visible playback controls.
+                if self.panelVisible || self.tickCount % 10 == 0 { self.updateLiveElapsed() }
                 if self.tickCount % 8 == 0 { self.refreshOutputs() }
-                if self.tickCount % 15 == 0 {
+                // Track changes still trigger immediate notifications. Back off
+                // the AppleScript watchdog when the panel is closed.
+                let watchdog = self.panelVisible || self.musicFailures > 0 ? 15 : 30
+                if self.tickCount % watchdog == 0 {
                     self.refreshNowPlaying()
                 }
             }

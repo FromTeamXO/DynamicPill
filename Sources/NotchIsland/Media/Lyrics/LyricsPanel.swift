@@ -151,14 +151,12 @@ struct InlineLyricsSection: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
-    @State private var displayElapsed: TimeInterval = 0
     @State private var manualScrollUntil: Date = .distantPast
     @State private var pendingScrollTask: Task<Void, Never>?
 
-    private let syncTimer = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
     private var state: NowPlayingState { media.state }
 
-    private var drawerHeight: CGFloat {
+    static var drawerHeight: CGFloat {
         let visible = NSScreen.main?.visibleFrame.height ?? 900
         return min(max(round(visible - 320), 340), 470)
     }
@@ -209,31 +207,17 @@ struct InlineLyricsSection: View {
                 .transition(.opacity)
             }
         }
-        .frame(height: drawerHeight)
+        .frame(height: Self.drawerHeight)
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
                 isHovering = hovering
             }
         }
         .onAppear {
-            displayElapsed = lyrics.interpolatedElapsed()
-            lyrics.updateActiveLine(at: displayElapsed)
-        }
-        .onReceive(syncTimer) { _ in
-            guard lyrics.isPanelOpen else { return }
-            let nowElapsed = lyrics.interpolatedElapsed()
-            if abs(nowElapsed - displayElapsed) > 0.04 || state.isPlaying {
-                displayElapsed = nowElapsed
-            }
-            lyrics.updateActiveLine(at: nowElapsed)
-        }
-        .onChange(of: state.elapsedTime) { _, newValue in
-            displayElapsed = newValue
-            lyrics.updateActiveLine(at: newValue)
+            lyrics.updateActiveLine(at: lyrics.interpolatedElapsed())
         }
         .onChange(of: media.trackChangeToken) { _, _ in
             manualScrollUntil = .distantPast
-            displayElapsed = state.elapsedTime
         }
     }
 
@@ -303,7 +287,6 @@ struct InlineLyricsSection: View {
                             reduceMotion: reduceMotion
                         ) {
                             manualScrollUntil = .distantPast
-                            displayElapsed = line.time
                             lyrics.seek(to: line)
                             scrollToLine(line.id, proxy: proxy, animated: !reduceMotion)
                         }

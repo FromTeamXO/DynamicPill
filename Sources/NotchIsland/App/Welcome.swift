@@ -38,8 +38,6 @@ struct WelcomeView: View {
     let finish: () -> Void
     @AppStorage("allowMusicAutomation") private var music = false
     @AppStorage("allowPlaybackAnalysis") private var audio = false
-    @State private var trusted = AXIsProcessTrusted()
-    @State private var requested = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
 
@@ -95,21 +93,6 @@ struct WelcomeView: View {
                     }
                     Divider()
                 }
-                row("timer", .orange, "Clock controls", "Use Accessibility to pause, resume or reset timers.") {
-                    if trusted {
-                        Label("Allowed", systemImage: "checkmark").foregroundStyle(.mint)
-                    } else {
-                        Button(requested ? "Settings" : "Request") {
-                            if requested {
-                                model.clockControls.openAccessibilitySettings()
-                            } else {
-                                requested = true
-                                trusted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-                            }
-                        }
-                    }
-                }
-                Divider()
                 row("airdrop", .cyan, "Incoming AirDrops", receipts.unavailable
                     ? "Allow Downloads in Privacy & Security → Files & Folders."
                     : "Check new files in Downloads for AirDrop metadata.") {
@@ -136,9 +119,6 @@ struct WelcomeView: View {
         .background(RadialGradient(colors: [Color(red: 0.09, green: 0.27, blue: 0.31),
             Color(red: 0.075, green: 0.085, blue: 0.115)], center: .top, startRadius: 0, endRadius: 310))
         .onAppear { withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) { appeared = true } }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            trusted = AXIsProcessTrusted()
-        }
     }
 
     private var safariDetail: String {

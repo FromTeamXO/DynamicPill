@@ -216,7 +216,7 @@ final class LyricsCache: @unchecked Sendable {
     init(
         directory: URL? = nil,
         positiveTTL: TimeInterval = 60 * 60 * 24 * 30,
-        negativeTTL: TimeInterval = 60 * 60 * 24
+        negativeTTL: TimeInterval = 300
     ) {
         if let directory {
             self.directory = directory
@@ -334,7 +334,8 @@ struct LRCLIBClient: Sendable {
             let config = URLSessionConfiguration.default
             config.timeoutIntervalForRequest = 10
             config.timeoutIntervalForResource = 15
-            config.requestCachePolicy = .returnCacheDataElseLoad
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.urlCache = nil
             self.session = URLSession(configuration: config)
         }
     }
@@ -345,26 +346,43 @@ struct LRCLIBClient: Sendable {
         let trimmedAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return nil }
 
-        // Prefer exact /api/get when artist is known.
-        if !trimmedArtist.isEmpty,
-           let exact = try await fetchExact(title: trimmedTitle, artist: trimmedArtist, album: trimmedAlbum, duration: duration),
-           exact.isSynced || exact.instrumental {
-            return exact
+        var exact: LyricsTrack?
+        var exactFailure: Error?
+        if !trimmedArtist.isEmpty {
+            do {
+                exact = try await fetchExact(title: trimmedTitle, artist: trimmedArtist, album: trimmedAlbum, duration: duration)
+                if exact?.isSynced == true || exact?.instrumental == true { return exact }
+            } catch {
+                try Task.checkCancellation()
+                exactFailure = error
+            }
         }
 
-        // Fall back to /api/search so slight title/album differences still find synced lyrics.
-        if let searched = try await fetchSearch(title: trimmedTitle, artist: trimmedArtist, album: trimmedAlbum, duration: duration) {
-            return searched
+        do {
+            if let result = try await fetchSearch(title: trimmedTitle, artist: trimmedArtist, album: trimmedAlbum, duration: duration) {
+                return result.isSynced ? result : (exact ?? result)
+            }
+            let simpler = Self.searchTerms(title: trimmedTitle, artist: trimmedArtist)
+            if simpler != (trimmedTitle, trimmedArtist),
+               let result = try await fetchSearch(title: simpler.0, artist: simpler.1, album: trimmedAlbum, duration: duration) {
+                return result.isSynced ? result : (exact ?? result)
+            }
+        } catch {
+            try Task.checkCancellation()
+            if let exact { return exact }
+            throw error
         }
+        if let exactFailure { throw exactFailure }
+        return exact
+    }
 
-        // If search yielded nothing better, retry exact for plain lyrics.
-        if !trimmedArtist.isEmpty,
-           let exact = try await fetchExact(title: trimmedTitle, artist: trimmedArtist, album: trimmedAlbum, duration: duration),
-           !exact.isEmpty {
-            return exact
-        }
-
-        return nil
+    static func searchTerms(title: String, artist: String) -> (String, String) {
+        let clean = title.replacingOccurrences(
+            of: #"(?i)\s*[\[(](?:feat\.?|ft\.?|featuring)\s+[^\])]+[\])]"#,
+            with: "", options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let primary = artist.components(separatedBy: " & ").first ?? artist
+        return (clean.isEmpty ? title : clean, primary.isEmpty ? artist : primary)
     }
 
     private func fetchExact(title: String, artist: String, album: String, duration: TimeInterval) async throws -> LyricsTrack? {
@@ -379,12 +397,15 @@ struct LRCLIBClient: Sendable {
         if duration > 0 {
             items.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
         }
+        try Task.checkCancellation()
         components.queryItems = items
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { return nil }
 
         var request = URLRequest(url: url)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
 
+        request.timeoutInterval = 6
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { return nil }
         if http.statusCode == 404 { return nil }
@@ -403,7 +424,9 @@ struct LRCLIBClient: Sendable {
         if !artist.isEmpty {
             items.append(URLQueryItem(name: "artist_name", value: artist))
         }
+        try Task.checkCancellation()
         components.queryItems = items
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { return nil }
 
         var request = URLRequest(url: url)
@@ -457,6 +480,11 @@ struct LRCLIBClient: Sendable {
 }
 
 @MainActor
+final class LyricsDrawerMotion: ObservableObject {
+    @Published fileprivate(set) var progress = 0.0
+}
+
+@MainActor
 final class LyricsController: ObservableObject {
     enum Phase: Equatable {
         case idle
@@ -469,10 +497,31 @@ final class LyricsController: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var activeIndex: Int?
     @Published private(set) var currentTrackKey: LyricsTrackKey?
+    // Run one reversible timeline. Keep the lyrics mounted until the last frame.
+    let drawer = LyricsDrawerMotion()
+    var drawerProgress: Double { drawer.progress }
+    private var drawerTime: Double = 0
+    var requestDrawerFrames: (() -> Void)?
+    var drawerMoving: Bool { drawerTime != (isPanelOpen ? 1 : 0) }
+
+    func advanceDrawer(seconds: Double, finish: Bool = false) {
+        guard drawerMoving else { return }
+        let step = finish ? 1 : seconds / 0.42
+        drawerTime = min(1, max(0, drawerTime + (isPanelOpen ? step : -step)))
+        // Quintic easing starts and stops with zero velocity and acceleration.
+        let t = drawerTime
+        drawer.progress = t * t * t * (10 + t * (6 * t - 15))
+    }
+
     @Published var isPanelOpen = false {
         didSet {
-            if isPanelOpen && !oldValue {
-                refreshForCurrentState(force: false)
+            guard oldValue != isPanelOpen else { return }
+            requestDrawerFrames?()
+            if isPanelOpen {
+                switch phase {
+                case .error, .notFound: retry()
+                default: refreshForCurrentState(force: false)
+                }
             }
         }
     }

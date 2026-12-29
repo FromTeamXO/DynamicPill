@@ -149,6 +149,11 @@ struct ActivityPill: View {
     var coverFace: CoverFace?
     var skipDirection: TrackSwipe.Action?
     var skipProgress: CGFloat = 0
+    var separateBars = false
+    private var barPadding: CGFloat { state.tight ? 4 : (state.hasPrivacy || state.transfer ? 6 : 10) }
+    private var coverSide: CGFloat { min(state.tight ? 14 : 18, height - 4) }
+    var restingBarsX: CGFloat { (state.tight ? 5 : 8) + coverSide + barPadding }
+
     private var chargeReveal: CGFloat {
         max(state.isCharging ? powerHover : 0, state.batteryBanner == nil ? 0 : smoothBatteryReveal)
     }
@@ -198,7 +203,7 @@ struct ActivityPill: View {
                 }
                 if state.showMusic {
                     HStack(spacing: 0) {
-                        let side = min(state.tight ? 14 : 18, height - 4)
+                        let side = coverSide
                         CoverTile(face: coverFace ?? CoverFace(art: state.art), side: side,
                                   radius: min(6, side * 0.34), tint: state.accent)
                             .overlay(alignment: .bottomTrailing) {
@@ -239,7 +244,8 @@ struct ActivityPill: View {
                         }
                         if state.showBars {
                             WaveformView(bars: bars, height: 15, width: 2.15)
-                                .padding(.leading, state.tight ? 4 : (state.hasPrivacy || state.transfer ? 6 : 10))
+                                .opacity(separateBars ? 0 : 1)
+                                .padding(.leading, barPadding)
                         }
                     }
                 }

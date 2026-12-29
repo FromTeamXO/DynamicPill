@@ -111,7 +111,7 @@ final class ClockActivity: ObservableObject {
         preferences = home.appendingPathComponent("Library/Preferences/com.apple.mobiletimerd.plist")
         watchFiles()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(20))
+        timer.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(50))
         timer.setEventHandler { [weak self] in self?.refresh() }
         timer.resume()
         poll = timer
@@ -175,6 +175,11 @@ final class ClockActivity: ObservableObject {
 
     private func syncCurrent(now: Date = Date()) {
         let next = resolveCurrent(now: now)
+        // File notifications still trigger immediate reads between fallback polls.
+        if (current == nil) != (next == nil) {
+            let interval: DispatchTimeInterval = next == nil ? .seconds(1) : .milliseconds(250)
+            poll?.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(20))
+        }
         if current != next { current = next }
     }
 
