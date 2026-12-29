@@ -77,8 +77,8 @@ struct ProcessRunnerTests {
         let start = Date()
         do {
             _ = try ProcessRunner.run(
-                "/usr/bin/python3",
-                arguments: ["-c", "import sys; sys.stdout.buffer.write(b'A' * 65536)"],
+                "/bin/dd",
+                arguments: ["if=/dev/zero", "bs=65536", "count=1"],
                 timeout: 5,
                 maxOutputBytes: 4096
             )
@@ -198,16 +198,34 @@ struct ProcessRunnerTests {
 
     @Test func runAsyncExecutesConcurrentlyWithoutBlockingCooperativePool() async throws {
         let count = max(12, ProcessInfo.processInfo.activeProcessorCount * 2)
-        let sleepSeconds = 0.25
-        let start = Date()
+        let barrierDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notchisland-concurrency-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: barrierDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: barrierDirectory) }
+
+        // Every child must reach the barrier before any child can finish. A runner
+        // that blocks the cooperative pool cannot start all children and times out.
+        // The timeout is only a hang guard, not a process-startup benchmark.
+        let script = """
+        directory=$1
+        count=$2
+        index=$3
+        /usr/bin/touch "$directory/$index" || exit 1
+        while :; do
+            set -- "$directory"/*
+            [ "$#" -ge "$count" ] && break
+            /bin/sleep 0.05
+        done
+        printf 'task-%s' "$index"
+        """
 
         let results = try await withThrowingTaskGroup(of: (Int, String).self) { group in
             for i in 0..<count {
                 group.addTask {
                     let output = try await ProcessRunner.runAsync(
                         "/bin/sh",
-                        arguments: ["-c", "sleep \(sleepSeconds); printf 'task-\(i)'"],
-                        timeout: 5
+                        arguments: ["-c", script, "barrier", barrierDirectory.path, String(count), String(i)],
+                        timeout: 15
                     )
                     #expect(output.exitCode == 0)
                     return (i, String(decoding: output.stdout, as: UTF8.self))
@@ -220,13 +238,10 @@ struct ProcessRunnerTests {
             return collected
         }
 
-        let elapsed = Date().timeIntervalSince(start)
         #expect(results.count == count)
         for i in 0..<count {
             #expect(results[i] == "task-\(i)")
         }
-        // Running serially or limited strictly to activeProcessorCount would take multiple waves.
-        #expect(elapsed < Double(count) * sleepSeconds * 0.5)
     }
 
     @Test func runAsyncDoesNotHangWhenGrandchildInheritsPipes() async throws {
