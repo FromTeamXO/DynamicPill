@@ -107,8 +107,10 @@ final class ActivityBar: NSObject {
     private var lastHeight: CGFloat = 0
     private var observations = Set<AnyCancellable>()
     private var compactUpdates: AnyCancellable?
+    private var pointerTimer: AnyCancellable?
     private var visualizer: AnyCancellable?
     private var visualizerRate = 0
+    private var powerLifecycle: SystemPowerLifecycle?
     private let levels = MusicLevels(liveAudio: !CommandLine.arguments.contains("--check-activities"))
     private var outlinePhase: Double = 0
     private var changedFrames = 0
@@ -154,7 +156,10 @@ final class ActivityBar: NSObject {
         artwork.setAccessibilityElement(false)
         surface.addSubview(artwork)
         localScroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            self?.handlePillScroll(event) == true ? nil : event
+            let handled = MainActor.assumeIsolated {
+                self?.handlePillScroll(event) == true
+            }
+            return handled ? nil : event
         }
         // A hosted status button can be shorter than its visible capsule.
         let receiver = FileReceiver(frame: surface.bounds)
@@ -173,8 +178,18 @@ final class ActivityBar: NSObject {
         popup.onPaste = { [weak self] in self?.pasteToTray() }
         // The hosted status item may never receive NSTrackingArea events.
         // Sampling just the cursor position needs no input-monitoring access.
-        Timer.publish(every: 0.05, tolerance: 0.008, on: .main, in: .common)
-            .autoconnect().sink { [weak self] _ in self?.samplePointer() }.store(in: &observations)
+        startPointerTimer()
+        powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
+            guard let self else { return }
+            if suspended {
+                self.stopPointerTimer()
+                self.visualizer = nil
+            } else {
+                self.refitIfNeeded()
+                self.syncWaveform()
+                self.startPointerTimer()
+            }
+        }
         popup.appearance = NSAppearance(named: .darkAqua)
         popup.onWillClose = { [weak self] in self?.handlePanelWillClose() }
         popup.onDidClose = { [weak self] in self?.handlePanelDidClose() }
@@ -329,6 +344,17 @@ final class ActivityBar: NSObject {
         if changed { draw() }
     }
 
+    private func startPointerTimer() {
+        guard pointerTimer == nil else { return }
+        pointerTimer = Timer.publish(every: 0.05, tolerance: 0.008, on: .main, in: .common)
+            .autoconnect().sink { [weak self] _ in self?.samplePointer() }
+    }
+
+    private func stopPointerTimer() {
+        pointerTimer?.cancel()
+        pointerTimer = nil
+    }
+
     private func syncWaveform() {
         let musicActive = compact.showMusic && !reducedMotion
         let outlineActive = compact.outlineMode != .none && !reducedMotion
@@ -336,7 +362,8 @@ final class ActivityBar: NSObject {
         if !musicActive { levels.reset() }
         if !outlineActive { outlinePhase = 0 }
 
-        guard musicActive || outlineActive || (compact.transfer && compact.transferStatus == .active && !reducedMotion) else {
+        guard powerLifecycle?.isSuspended != true,
+              musicActive || outlineActive || (compact.transfer && compact.transferStatus == .active && !reducedMotion) else {
             visualizer = nil
             return
         }
@@ -629,7 +656,9 @@ final class ActivityBar: NSObject {
             let preferences = GesturePreferences()
             guard preferences.tracks || preferences.volume else { return }
             hostedScroll = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                _ = self?.handlePillScroll(event)
+                MainActor.assumeIsolated {
+                    _ = self?.handlePillScroll(event)
+                }
             }
         } else if !inside {
             if let hostedScroll { NSEvent.removeMonitor(hostedScroll); self.hostedScroll = nil }
@@ -1268,17 +1297,20 @@ private final class FloatingActivityPanel {
             }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if self?.panel.isKeyWindow == true,
-               event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
-               event.charactersIgnoringModifiers?.lowercased() == "v" {
-                if !event.isARepeat { self?.onPaste?() }
-                return nil
+            let consumed = MainActor.assumeIsolated {
+                if self?.panel.isKeyWindow == true,
+                   event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+                   event.charactersIgnoringModifiers?.lowercased() == "v" {
+                    if !event.isARepeat { self?.onPaste?() }
+                    return true
+                }
+                if event.keyCode == 53, let self, self.isShown {
+                    self.performClose(nil)
+                    return true
+                }
+                return false
             }
-            if event.keyCode == 53, let self, self.isShown {
-                self.performClose(nil)
-                return nil
-            }
-            return event
+            return consumed ? nil : event
         }
     }
 

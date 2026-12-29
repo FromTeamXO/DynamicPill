@@ -13,6 +13,14 @@ enum PlayerCommand {
         """, timeout: 5)
     }
 
+    static func parseErrorCode(from errorText: String) -> OSStatus {
+        guard let match = errorText.firstMatch(of: /\((-?\d+)\)\s*$/),
+              let code = Int32(match.1) else {
+            return -1
+        }
+        return code
+    }
+
     private static func run(_ source: String, timeout: TimeInterval = 15) -> OSStatus {
         guard let output = try? ProcessRunner.run(
             "/usr/bin/osascript",
@@ -32,10 +40,7 @@ enum PlayerCommand {
         let errorText = stderrText.isEmpty
             ? String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             : stderrText
-        if let start = errorText.lastIndex(of: "("), errorText.hasSuffix(")") {
-            return Int32(errorText[errorText.index(after: start)...].dropLast()) ?? -1
-        }
-        return -1
+        return parseErrorCode(from: errorText)
     }
 
     static func script(id: String, pause: Bool) -> String? {
@@ -44,10 +49,10 @@ enum PlayerCommand {
             // Bind the request to one media element in the active tab. Avoid
             // global media keys and don't scan unrelated tabs or read URLs.
             let action = pause
-                ? "const m=items.filter(v=>!v.paused&&!v.ended);if(m.length!==1)return false;m[0].__dynamicPillPausedSource=m[0].currentSrc;m[0].pause();return true"
-                : "const m=items.filter(v=>v.paused&&!v.ended&&v.__dynamicPillPausedSource===v.currentSrc);if(m.length!==1)return false;m[0].play();return true"
+                ? "const m=items.filter(v=>!v.paused&&!v.ended);if(m.length!==1||!m[0].currentSrc)return false;m[0].__dynamicPillPausedSource=m[0].currentSrc;m[0].pause();return true"
+                : "const m=items.filter(v=>v.paused&&!v.ended&&Boolean(v.__dynamicPillPausedSource)&&v.__dynamicPillPausedSource===v.currentSrc);if(m.length!==1)return false;m[0].play();return true"
             let prefix = "(()=>{const items=Array.from(document.querySelectorAll('video,audio'));"
-            let check = "return items.some(v=>v.__dynamicPillPausedSource===v.currentSrc&&!v.ended&&v.paused===\(pause))"
+            let check = "return items.some(v=>Boolean(v.__dynamicPillPausedSource)&&v.__dynamicPillPausedSource===v.currentSrc&&!v.ended&&v.paused===\(pause))"
             func command(_ body: String) -> String {
                 let js = prefix + body + "})()"
                 return id == "com.apple.Safari"
@@ -56,6 +61,7 @@ enum PlayerCommand {
             }
             let tab = id == "com.apple.Safari" ? "current tab" : "active tab"
             return """
+            if application id "\(id)" is not running then return false
             tell application id "\(id)"
               if (count of windows) is 0 then return false
               set mediaTab to \(tab) of front window
@@ -67,6 +73,7 @@ enum PlayerCommand {
             """
         case "com.spotify.client":
             return """
+            if application id "com.spotify.client" is not running then return false
             tell application "Spotify"
               \(pause ? "pause" : "play")
               delay 0.25
@@ -75,6 +82,7 @@ enum PlayerCommand {
             """
         case "org.videolan.vlc":
             return """
+            if application id "org.videolan.vlc" is not running then return false
             tell application "VLC"
               if playing is \(pause) then play
               delay 0.25

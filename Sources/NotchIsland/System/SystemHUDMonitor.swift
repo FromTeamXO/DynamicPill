@@ -22,10 +22,11 @@ final class SystemHUDMonitor: ObservableObject {
     private let displayServicesHandle: UnsafeMutableRawPointer?
     private let getBrightnessFn: GetBrightnessFn?
 
-    private var currentOutputDevice: AudioDeviceID = 0
-    private var defaultDeviceListenerBlock: AudioObjectPropertyListenerBlock?
-    private var devicePropertyListenerBlock: AudioObjectPropertyListenerBlock?
+    nonisolated(unsafe) private var currentOutputDevice: AudioDeviceID = 0
+    nonisolated(unsafe) private var defaultDeviceListenerBlock: AudioObjectPropertyListenerBlock?
+    nonisolated(unsafe) private var devicePropertyListenerBlock: AudioObjectPropertyListenerBlock?
     nonisolated(unsafe) private var brightnessPollTimer: Timer?
+    private var powerLifecycle: SystemPowerLifecycle?
     private var dismissWorkItem: DispatchWorkItem?
     nonisolated(unsafe) private var monitors: [Any] = []
     private var keyTime = -Double.infinity
@@ -44,18 +45,40 @@ final class SystemHUDMonitor: ObservableObject {
 
         setupAudioListeners()
         monitors = [
-            NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in self?.brightnessKey(event) },
+            NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.brightnessKey(event)
+                }
+            },
             NSEvent.addLocalMonitorForEvents(matching: .systemDefined) { [weak self] event in
-                self?.brightnessKey(event)
+                MainActor.assumeIsolated {
+                    self?.brightnessKey(event)
+                }
                 return event
             }
         ].compactMap { $0 }
         setupBrightnessPolling()
+        powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
+            guard let self else { return }
+            if suspended {
+                stopBrightnessPolling()
+            } else {
+                refreshDefaultDevice(emitHUD: false)
+                checkBrightness()
+                startBrightnessPolling()
+            }
+        }
     }
 
     deinit {
         brightnessPollTimer?.invalidate()
         for token in monitors { NSEvent.removeMonitor(token) }
+        if let block = defaultDeviceListenerBlock {
+            Self.removeDefaultDeviceListener(block: block)
+        }
+        if currentOutputDevice != 0, let block = devicePropertyListenerBlock {
+            Self.removeDevicePropertyListeners(deviceID: currentOutputDevice, block: block)
+        }
     }
 
     func updateDisplayID(_ displayID: CGDirectDisplayID) {
@@ -156,22 +179,46 @@ final class SystemHUDMonitor: ObservableObject {
         AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, DispatchQueue.main, listener)
     }
 
-    private func removeDeviceListeners() {
-        guard currentOutputDevice != 0, let block = devicePropertyListenerBlock else { return }
+    private nonisolated static func removeDefaultDeviceListener(block: @escaping AudioObjectPropertyListenerBlock) {
+        var defaultAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectRemovePropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defaultAddr,
+            DispatchQueue.main,
+            block
+        )
+    }
+
+    private nonisolated static func removeDevicePropertyListeners(
+        deviceID: AudioDeviceID,
+        block: @escaping AudioObjectPropertyListenerBlock
+    ) {
         var volAddr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
             mScope: kAudioDevicePropertyScopeOutput,
             mElement: kAudioObjectPropertyElementMain
         )
-        AudioObjectRemovePropertyListenerBlock(currentOutputDevice, &volAddr, DispatchQueue.main, block)
+        AudioObjectRemovePropertyListenerBlock(deviceID, &volAddr, DispatchQueue.main, block)
 
         var muteAddr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyMute,
             mScope: kAudioDevicePropertyScopeOutput,
             mElement: kAudioObjectPropertyElementMain
         )
-        AudioObjectRemovePropertyListenerBlock(currentOutputDevice, &muteAddr, DispatchQueue.main, block)
-        devicePropertyListenerBlock = nil
+        AudioObjectRemovePropertyListenerBlock(deviceID, &muteAddr, DispatchQueue.main, block)
+    }
+
+    private func removeDeviceListeners() {
+        defer {
+            devicePropertyListenerBlock = nil
+            currentOutputDevice = 0
+        }
+        guard currentOutputDevice != 0, let block = devicePropertyListenerBlock else { return }
+        Self.removeDevicePropertyListeners(deviceID: currentOutputDevice, block: block)
     }
 
     private func readAudioState(emitHUD: Bool) {
@@ -215,12 +262,21 @@ final class SystemHUDMonitor: ObservableObject {
             brightness = initial
         }
         hasPrimedBrightness = true
+        startBrightnessPolling()
+    }
 
+    private func startBrightnessPolling() {
+        guard brightnessPollTimer == nil else { return }
         brightnessPollTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.checkBrightness()
             }
         }
+    }
+
+    private func stopBrightnessPolling() {
+        brightnessPollTimer?.invalidate()
+        brightnessPollTimer = nil
     }
 
     private func readBrightness(displayID: CGDirectDisplayID) -> Float? {
