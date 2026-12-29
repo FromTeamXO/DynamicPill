@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import Foundation
+import os
 
 struct LyricLine: Identifiable, Codable, Equatable, Sendable {
     let id: String
@@ -44,7 +45,14 @@ struct LyricsTrackKey: Hashable, Sendable {
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.artist = artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.album = album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        self.roundedDuration = max(0, Int(duration.rounded()))
+        self.roundedDuration = Self.sanitizedDurationSeconds(duration)
+    }
+
+    static func sanitizedDurationSeconds(_ duration: TimeInterval) -> Int {
+        guard duration.isFinite, duration >= 0 else { return 0 }
+        let rounded = duration.rounded()
+        guard rounded < Double(Int.max) else { return Int.max }
+        return max(0, Int(rounded))
     }
 
     var cacheFileName: String {
@@ -200,6 +208,9 @@ enum LRCParser {
 }
 
 final class LyricsCache: @unchecked Sendable {
+    static let defaultMaxEntries = 500
+    static let defaultMaxBytes = 16 * 1024 * 1024
+
     private struct Entry: Codable {
         let track: LyricsTrack?
         let cachedAt: Date
@@ -208,15 +219,26 @@ final class LyricsCache: @unchecked Sendable {
     private let directory: URL
     private let positiveTTL: TimeInterval
     private let negativeTTL: TimeInterval
-    private let lock = NSLock()
+    private let maxEntries: Int
+    private let maxBytes: Int
+    private let pruneInterval: TimeInterval
+    private let pruneStoreThreshold: Int
+    private let queue = DispatchQueue(label: "DynamicPill.LyricsCache", qos: .utility)
     private var memory: [LyricsTrackKey: Entry] = [:]
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    private var storesSinceLastPrune = 0
+    private var lastPruneDate: Date?
+    private var knownDiskBytes = 0
 
     init(
         directory: URL? = nil,
         positiveTTL: TimeInterval = 60 * 60 * 24 * 30,
-        negativeTTL: TimeInterval = 300
+        negativeTTL: TimeInterval = 300,
+        maxEntries: Int = LyricsCache.defaultMaxEntries,
+        maxBytes: Int = LyricsCache.defaultMaxBytes,
+        pruneInterval: TimeInterval = 60 * 5,
+        pruneStoreThreshold: Int = 25
     ) {
         if let directory {
             self.directory = directory
@@ -227,6 +249,10 @@ final class LyricsCache: @unchecked Sendable {
         }
         self.positiveTTL = positiveTTL
         self.negativeTTL = negativeTTL
+        self.maxEntries = max(0, maxEntries)
+        self.maxBytes = max(0, maxBytes)
+        self.pruneInterval = max(0, pruneInterval)
+        self.pruneStoreThreshold = max(1, pruneStoreThreshold)
     }
 
     enum LookupResult: Sendable {
@@ -235,53 +261,210 @@ final class LyricsCache: @unchecked Sendable {
     }
 
     func lookup(for key: LyricsTrackKey, now: Date = Date()) -> LookupResult {
-        lock.lock()
-        if let cached = memory[key] {
-            lock.unlock()
-            if isFresh(cached, now: now) {
-                return .hit(cached.track)
+        queue.sync {
+            if let cached = memory[key] {
+                if isFresh(cached, now: now) {
+                    return .hit(cached.track)
+                }
+                removeLocked(for: key)
+                return .miss
             }
-            remove(for: key)
-            return .miss
-        }
-        lock.unlock()
 
-        let url = fileURL(for: key)
-        guard let data = try? Data(contentsOf: url),
-              let entry = try? decoder.decode(Entry.self, from: data) else {
-            return .miss
-        }
-        guard isFresh(entry, now: now) else {
-            try? FileManager.default.removeItem(at: url)
-            return .miss
-        }
+            let url = fileURL(for: key)
+            guard let data = try? Data(contentsOf: url),
+                  let entry = try? decoder.decode(Entry.self, from: data) else {
+                return .miss
+            }
+            guard isFresh(entry, now: now) else {
+                knownDiskBytes = max(0, knownDiskBytes - data.count)
+                try? FileManager.default.removeItem(at: url)
+                return .miss
+            }
 
-        lock.lock()
-        memory[key] = entry
-        lock.unlock()
-        return .hit(entry.track)
+            if maxEntries == 0 {
+                memory.removeAll()
+            } else {
+                memory[key] = entry
+                evictMemoryIfNeededLocked(now: now)
+            }
+            return .hit(entry.track)
+        }
+    }
+
+    var currentKnownDiskBytes: Int {
+        queue.sync { knownDiskBytes }
+    }
+
+    var currentMemoryCount: Int {
+        queue.sync { memory.count }
     }
 
     func store(_ track: LyricsTrack?, for key: LyricsTrackKey, now: Date = Date()) {
-        let entry = Entry(track: track, cachedAt: now)
-        lock.lock()
-        memory[key] = entry
-        lock.unlock()
+        queue.sync {
+            let entry = Entry(track: track, cachedAt: now)
+            memory[key] = entry
 
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try encoder.encode(entry)
-            try data.write(to: fileURL(for: key), options: .atomic)
-        } catch {
-            // Disk cache failure should never interrupt lyric playback.
+            do {
+                let fm = FileManager.default
+                try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+                let data = try encoder.encode(entry)
+                let url = fileURL(for: key)
+                let previousSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { max(0, $0) } ?? 0
+                try data.write(to: url, options: .atomic)
+                try? fm.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
+
+                storesSinceLastPrune += 1
+                knownDiskBytes = max(0, knownDiskBytes - previousSize) + data.count
+                if shouldPruneLocked(now: now) {
+                    pruneLocked(now: now)
+                }
+            } catch {
+                // Disk cache failure should never interrupt lyric playback.
+                evictMemoryIfNeededLocked(now: now)
+            }
         }
     }
 
     func remove(for key: LyricsTrackKey) {
-        lock.lock()
+        queue.sync {
+            removeLocked(for: key)
+        }
+    }
+
+    func prune(now: Date = Date()) {
+        queue.sync {
+            pruneLocked(now: now)
+        }
+    }
+
+    private func evictMemoryIfNeededLocked(now: Date) {
+        guard memory.count > maxEntries else { return }
+        if maxEntries == 0 {
+            memory.removeAll()
+            return
+        }
+        memory = memory.filter { isFresh($0.value, now: now) }
+        guard memory.count > maxEntries else { return }
+        let overflow = memory.count - maxEntries
+        let oldestKeys = memory
+            .sorted { lhs, rhs in
+                if lhs.value.cachedAt != rhs.value.cachedAt {
+                    return lhs.value.cachedAt < rhs.value.cachedAt
+                }
+                return lhs.key.cacheFileName < rhs.key.cacheFileName
+            }
+            .prefix(overflow)
+            .map(\.key)
+        for oldKey in oldestKeys {
+            memory.removeValue(forKey: oldKey)
+        }
+    }
+
+    private func removeLocked(for key: LyricsTrackKey) {
         memory.removeValue(forKey: key)
-        lock.unlock()
-        try? FileManager.default.removeItem(at: fileURL(for: key))
+        let url = fileURL(for: key)
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0 {
+            knownDiskBytes = max(0, knownDiskBytes - size)
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func shouldPruneLocked(now: Date) -> Bool {
+        if memory.count > maxEntries || knownDiskBytes > maxBytes {
+            return true
+        }
+        if storesSinceLastPrune >= pruneStoreThreshold {
+            return true
+        }
+        guard let lastPruneDate else {
+            return true
+        }
+        return now.timeIntervalSince(lastPruneDate) >= pruneInterval
+    }
+
+    private func pruneLocked(now: Date) {
+        storesSinceLastPrune = 0
+        lastPruneDate = now
+
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            knownDiskBytes = 0
+            return
+        }
+
+        struct DiskItem {
+            let url: URL
+            let fileName: String
+            let size: Int
+            let modifiedAt: Date
+            let cachedAt: Date
+        }
+
+        var survivors: [DiskItem] = []
+        var removedFileNames = Set<String>()
+        var totalBytes = 0
+
+        for url in urls where url.pathExtension.lowercased() == "json" {
+            let values = try? url.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
+            )
+            guard values?.isRegularFile == true, values?.isSymbolicLink != true else { continue }
+
+            let fileName = url.lastPathComponent
+            let size = max(0, values?.fileSize ?? 0)
+            let modifiedAt = values?.contentModificationDate ?? .distantPast
+
+            guard let data = try? Data(contentsOf: url),
+                  let entry = try? decoder.decode(Entry.self, from: data),
+                  isFresh(entry, now: now) else {
+                try? fm.removeItem(at: url)
+                removedFileNames.insert(fileName)
+                continue
+            }
+
+            let effectiveSize = max(size, data.count)
+            totalBytes += effectiveSize
+            survivors.append(DiskItem(
+                url: url,
+                fileName: fileName,
+                size: effectiveSize,
+                modifiedAt: modifiedAt,
+                cachedAt: entry.cachedAt
+            ))
+        }
+
+        if survivors.count > maxEntries || totalBytes > maxBytes {
+            survivors.sort { lhs, rhs in
+                if lhs.modifiedAt != rhs.modifiedAt {
+                    return lhs.modifiedAt < rhs.modifiedAt
+                }
+                if lhs.cachedAt != rhs.cachedAt {
+                    return lhs.cachedAt < rhs.cachedAt
+                }
+                return lhs.fileName < rhs.fileName
+            }
+
+            var remainingCount = survivors.count
+            for item in survivors {
+                if remainingCount <= maxEntries && totalBytes <= maxBytes {
+                    break
+                }
+                try? fm.removeItem(at: item.url)
+                removedFileNames.insert(item.fileName)
+                remainingCount -= 1
+                totalBytes = max(0, totalBytes - item.size)
+            }
+        }
+
+        knownDiskBytes = totalBytes
+        memory = memory.filter { key, entry in
+            !removedFileNames.contains(key.cacheFileName) && isFresh(entry, now: now)
+        }
+        evictMemoryIfNeededLocked(now: now)
     }
 
     private func isFresh(_ entry: Entry, now: Date) -> Bool {
@@ -323,21 +506,71 @@ private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
 
-struct LRCLIBClient: Sendable {
-    static let userAgent = "DynamicPill/3.11.0 (+https://github.com/FromTeamXO/DynamicPill)"
-    private let session: URLSession
+enum LRCLIBClientError: Error, Equatable, Sendable {
+    case insecureURL
+    case unexpectedHost
+    case responseTooLarge(maxBytes: Int)
+    case httpStatus(Int)
+    case invalidResponse
+}
 
-    init(session: URLSession? = nil) {
+struct LRCLIBClient: Sendable {
+    static let userAgent = "DynamicPill/3.12.0 (+https://github.com/FromTeamXO/DynamicPill)"
+    static let defaultMaxResponseBytes = 2 * 1024 * 1024
+    static let defaultMaxRetries = 2
+    static let defaultBaseRetryDelay: TimeInterval = 0.2
+    static let defaultMaxRetryAfter: TimeInterval = 5.0
+
+    private static let httpDateFormatters = OSAllocatedUnfairLock<[DateFormatter]>(
+        uncheckedState: [
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",
+            "EEE MMM d HH:mm:ss yyyy",
+        ].map { format in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            return formatter
+        }
+    )
+
+    private let session: URLSession
+    private let baseURL: URL
+    private let allowedHost: String?
+    private let maxResponseBytes: Int
+    private let maxRetries: Int
+    private let baseRetryDelay: TimeInterval
+    private let maxRetryAfter: TimeInterval
+
+    static func makeDefaultConfiguration() -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        return config
+    }
+
+    init(
+        session: URLSession? = nil,
+        baseURL: URL = URL(string: "https://lrclib.net")!,
+        maxResponseBytes: Int = LRCLIBClient.defaultMaxResponseBytes,
+        maxRetries: Int = LRCLIBClient.defaultMaxRetries,
+        baseRetryDelay: TimeInterval = LRCLIBClient.defaultBaseRetryDelay,
+        maxRetryAfter: TimeInterval = LRCLIBClient.defaultMaxRetryAfter
+    ) {
         if let session {
             self.session = session
         } else {
-            let config = URLSessionConfiguration.default
-            config.timeoutIntervalForRequest = 10
-            config.timeoutIntervalForResource = 15
-            config.requestCachePolicy = .reloadIgnoringLocalCacheData
-            config.urlCache = nil
-            self.session = URLSession(configuration: config)
+            self.session = URLSession(configuration: Self.makeDefaultConfiguration())
         }
+        self.baseURL = baseURL
+        self.allowedHost = baseURL.host?.lowercased()
+        self.maxResponseBytes = max(0, maxResponseBytes)
+        self.maxRetries = max(0, maxRetries)
+        self.baseRetryDelay = max(0, baseRetryDelay)
+        self.maxRetryAfter = max(0, maxRetryAfter)
     }
 
     func fetch(title: String, artist: String, album: String, duration: TimeInterval) async throws -> LyricsTrack? {
@@ -354,7 +587,11 @@ struct LRCLIBClient: Sendable {
                 if exact?.isSynced == true || exact?.instrumental == true { return exact }
             } catch {
                 try Task.checkCancellation()
-                exactFailure = error
+                switch error {
+                case LRCLIBClientError.httpStatus(503), URLError.timedOut, is DecodingError:
+                    exactFailure = error
+                default: throw error
+                }
             }
         }
 
@@ -386,7 +623,6 @@ struct LRCLIBClient: Sendable {
     }
 
     private func fetchExact(title: String, artist: String, album: String, duration: TimeInterval) async throws -> LyricsTrack? {
-        var components = URLComponents(string: "https://lrclib.net/api/get")!
         var items = [
             URLQueryItem(name: "track_name", value: title),
             URLQueryItem(name: "artist_name", value: artist),
@@ -394,24 +630,14 @@ struct LRCLIBClient: Sendable {
         if !album.isEmpty {
             items.append(URLQueryItem(name: "album_name", value: album))
         }
-        if duration > 0 {
-            items.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
+        if duration.isFinite && duration > 0 {
+            let rounded = LyricsTrackKey.sanitizedDurationSeconds(duration)
+            if rounded > 0 {
+                items.append(URLQueryItem(name: "duration", value: String(rounded)))
+            }
         }
-        try Task.checkCancellation()
-        components.queryItems = items
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = components.url else { return nil }
-
-        var request = URLRequest(url: url)
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-
-        request.timeoutInterval = 6
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { return nil }
-        if http.statusCode == 404 { return nil }
-        guard (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
+        guard let url = makeURL(path: "/api/get", queryItems: items) else { return nil }
+        guard let data = try await fetchData(from: url) else { return nil }
 
         let decoded = try JSONDecoder().decode(LRCLIBResponse.self, from: data)
         let track = decoded.toTrack(fallbackTitle: title, fallbackArtist: artist, fallbackAlbum: album, fallbackDuration: duration)
@@ -419,25 +645,12 @@ struct LRCLIBClient: Sendable {
     }
 
     private func fetchSearch(title: String, artist: String, album: String, duration: TimeInterval) async throws -> LyricsTrack? {
-        var components = URLComponents(string: "https://lrclib.net/api/search")!
         var items = [URLQueryItem(name: "track_name", value: title)]
         if !artist.isEmpty {
             items.append(URLQueryItem(name: "artist_name", value: artist))
         }
-        try Task.checkCancellation()
-        components.queryItems = items
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = components.url else { return nil }
-
-        var request = URLRequest(url: url)
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { return nil }
-        if http.statusCode == 404 { return nil }
-        guard (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
+        guard let url = makeURL(path: "/api/search", queryItems: items) else { return nil }
+        guard let data = try await fetchData(from: url) else { return nil }
 
         let results = try JSONDecoder().decode([LRCLIBResponse].self, from: data)
         guard !results.isEmpty else { return nil }
@@ -452,6 +665,365 @@ struct LRCLIBClient: Sendable {
         guard let best else { return nil }
         let track = best.toTrack(fallbackTitle: title, fallbackArtist: artist, fallbackAlbum: album, fallbackDuration: duration)
         return track.isEmpty ? nil : track
+    }
+
+    private func makeURL(path: String, queryItems: [URLQueryItem]) -> URL? {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        components.path = path
+        components.queryItems = queryItems
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url
+    }
+
+    private enum FetchResult: Sendable {
+        case data(Data)
+        case notFound
+        case retryable(statusCode: Int, retryAfter: String?)
+    }
+
+    private final class DelegateHolder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var delegate: RequestDelegate?
+
+        func set(_ delegate: RequestDelegate) {
+            let shouldCancel: Bool
+            lock.lock()
+            shouldCancel = cancelled
+            if !cancelled {
+                self.delegate = delegate
+            }
+            lock.unlock()
+            if shouldCancel {
+                delegate.cancel()
+            }
+        }
+
+        func clear() {
+            lock.lock()
+            delegate = nil
+            lock.unlock()
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let current = delegate
+            lock.unlock()
+            current?.cancel()
+        }
+    }
+
+    private final class RequestDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate, @unchecked Sendable {
+        private let allowedHost: String?
+        private let maxResponseBytes: Int
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<FetchResult, Error>?
+        private var task: URLSessionDataTask?
+        private var cancelled = false
+        private var resumed = false
+        private var buffer = Data()
+
+        init(
+            allowedHost: String?,
+            maxResponseBytes: Int,
+            continuation: CheckedContinuation<FetchResult, Error>
+        ) {
+            self.allowedHost = allowedHost
+            self.maxResponseBytes = maxResponseBytes
+            self.continuation = continuation
+        }
+
+        func start(task: URLSessionDataTask) {
+            task.delegate = self
+            let shouldCancel: Bool
+            let contToCancel: CheckedContinuation<FetchResult, Error>?
+            lock.lock()
+            if cancelled {
+                shouldCancel = true
+                contToCancel = takeContinuationLocked()
+            } else {
+                shouldCancel = false
+                contToCancel = nil
+                self.task = task
+            }
+            lock.unlock()
+
+            if shouldCancel {
+                task.cancel()
+                contToCancel?.resume(throwing: CancellationError())
+            } else {
+                task.resume()
+            }
+        }
+
+        func cancel() {
+            let taskToCancel: URLSessionDataTask?
+            let contToResume: CheckedContinuation<FetchResult, Error>?
+            lock.lock()
+            cancelled = true
+            taskToCancel = task
+            task = nil
+            buffer.removeAll(keepingCapacity: false)
+            contToResume = takeContinuationLocked()
+            lock.unlock()
+
+            taskToCancel?.cancel()
+            contToResume?.resume(throwing: CancellationError())
+        }
+
+        private func finish(_ result: Result<FetchResult, Error>) -> URLSessionDataTask? {
+            lock.lock()
+            let cont = takeContinuationLocked()
+            let taskToCancel: URLSessionDataTask?
+            if cont != nil {
+                taskToCancel = task
+                task = nil
+                buffer.removeAll(keepingCapacity: false)
+            } else {
+                taskToCancel = nil
+            }
+            lock.unlock()
+            cont?.resume(with: result)
+            return taskToCancel
+        }
+
+        private func takeContinuationLocked() -> CheckedContinuation<FetchResult, Error>? {
+            guard !resumed else { return nil }
+            resumed = true
+            let cont = continuation
+            continuation = nil
+            return cont
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let targetURL = request.url,
+                  targetURL.scheme?.lowercased() == "https" else {
+                completionHandler(nil)
+                task.cancel()
+                _ = finish(.failure(LRCLIBClientError.insecureURL))
+                return
+            }
+            guard let allowedHost,
+                  targetURL.host?.lowercased() == allowedHost else {
+                completionHandler(nil)
+                task.cancel()
+                _ = finish(.failure(LRCLIBClientError.unexpectedHost))
+                return
+            }
+            var sanitized = request
+            sanitized.cachePolicy = .reloadIgnoringLocalCacheData
+            if sanitized.value(forHTTPHeaderField: "User-Agent") == nil {
+                sanitized.setValue(LRCLIBClient.userAgent, forHTTPHeaderField: "User-Agent")
+            }
+            completionHandler(sanitized)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let http = response as? HTTPURLResponse else {
+                completionHandler(.cancel)
+                dataTask.cancel()
+                _ = finish(.failure(LRCLIBClientError.invalidResponse))
+                return
+            }
+            guard http.url?.scheme?.lowercased() == "https" else {
+                completionHandler(.cancel)
+                dataTask.cancel()
+                _ = finish(.failure(LRCLIBClientError.insecureURL))
+                return
+            }
+            guard let allowedHost,
+                  http.url?.host?.lowercased() == allowedHost else {
+                completionHandler(.cancel)
+                dataTask.cancel()
+                _ = finish(.failure(LRCLIBClientError.unexpectedHost))
+                return
+            }
+
+            if http.statusCode == 404 {
+                completionHandler(.cancel)
+                dataTask.cancel()
+                _ = finish(.success(.notFound))
+                return
+            }
+
+            if http.statusCode == 429 || (500...599).contains(http.statusCode) {
+                let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
+                completionHandler(.cancel)
+                dataTask.cancel()
+                _ = finish(.success(.retryable(statusCode: http.statusCode, retryAfter: retryAfter)))
+                return
+            }
+
+            guard (200...299).contains(http.statusCode) else {
+                completionHandler(.cancel)
+                dataTask.cancel()
+                _ = finish(.failure(LRCLIBClientError.httpStatus(http.statusCode)))
+                return
+            }
+
+            if let declaredLength = LRCLIBClient.declaredContentLength(from: http),
+               declaredLength > Int64(maxResponseBytes) {
+                completionHandler(.cancel)
+                dataTask.cancel()
+                _ = finish(.failure(LRCLIBClientError.responseTooLarge(maxBytes: maxResponseBytes)))
+                return
+            }
+
+            lock.lock()
+            if !resumed && !cancelled {
+                buffer.removeAll(keepingCapacity: false)
+                if http.expectedContentLength > 0, http.expectedContentLength <= Int64(maxResponseBytes) {
+                    buffer.reserveCapacity(Int(http.expectedContentLength))
+                }
+                lock.unlock()
+                completionHandler(.allow)
+            } else {
+                lock.unlock()
+                completionHandler(.cancel)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            var exceeded = false
+            lock.lock()
+            if resumed || cancelled {
+                lock.unlock()
+                return
+            }
+            if data.count > maxResponseBytes - buffer.count {
+                exceeded = true
+            } else {
+                buffer.append(data)
+            }
+            lock.unlock()
+
+            if exceeded {
+                dataTask.cancel()
+                _ = finish(.failure(LRCLIBClientError.responseTooLarge(maxBytes: maxResponseBytes)))
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error {
+                _ = finish(.failure(error))
+                return
+            }
+            lock.lock()
+            if resumed || cancelled {
+                lock.unlock()
+                return
+            }
+            let resultData = buffer
+            let cont = takeContinuationLocked()
+            self.task = nil
+            buffer.removeAll(keepingCapacity: false)
+            lock.unlock()
+            cont?.resume(returning: .data(resultData))
+        }
+    }
+
+    private func performRequest(_ request: URLRequest) async throws -> FetchResult {
+        let holder = DelegateHolder()
+        defer { holder.clear() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let delegate = RequestDelegate(
+                    allowedHost: allowedHost,
+                    maxResponseBytes: maxResponseBytes,
+                    continuation: continuation
+                )
+                holder.set(delegate)
+                let task = session.dataTask(with: request)
+                delegate.start(task: task)
+            }
+        } onCancel: {
+            holder.cancel()
+        }
+    }
+
+    private func fetchData(from url: URL) async throws -> Data? {
+        guard url.scheme?.lowercased() == "https" else {
+            throw LRCLIBClientError.insecureURL
+        }
+        guard let allowedHost, url.host?.lowercased() == allowedHost else {
+            throw LRCLIBClientError.unexpectedHost
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+
+        for attempt in 0...maxRetries {
+            try Task.checkCancellation()
+
+            switch try await performRequest(request) {
+            case .data(let data):
+                return data
+            case .notFound:
+                return nil
+            case .retryable(let statusCode, let retryAfterHeader):
+                if attempt < maxRetries {
+                    let retryAfter = Self.parseRetryAfter(retryAfterHeader)
+                    let backoff = baseRetryDelay * pow(2.0, Double(attempt))
+                    let delay = min(max(0, retryAfter ?? backoff), maxRetryAfter)
+                    if delay > 0 {
+                        try await Task.sleep(for: .seconds(delay))
+                    } else {
+                        try Task.checkCancellation()
+                    }
+                    continue
+                }
+                throw LRCLIBClientError.httpStatus(statusCode)
+            }
+        }
+
+        throw LRCLIBClientError.invalidResponse
+    }
+
+    private static func declaredContentLength(from response: HTTPURLResponse) -> Int64? {
+        var lengths: [Int64] = []
+        if response.expectedContentLength >= 0 {
+            lengths.append(response.expectedContentLength)
+        }
+        if let raw = response.value(forHTTPHeaderField: "Content-Length")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           let parsed = Int64(raw),
+           parsed >= 0 {
+            lengths.append(parsed)
+        }
+        return lengths.max()
+    }
+
+    static func parseRetryAfter(_ headerValue: String?, now: Date = Date()) -> TimeInterval? {
+        guard let trimmed = headerValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if let seconds = TimeInterval(trimmed), seconds.isFinite {
+            return max(0, seconds)
+        }
+
+        return Self.httpDateFormatters.withLockUnchecked { formatters in
+            for formatter in formatters {
+                if let date = formatter.date(from: trimmed) {
+                    return max(0, date.timeIntervalSince(now))
+                }
+            }
+            return nil
+        }
     }
 
     private func score(_ candidate: LRCLIBResponse, targetDuration: TimeInterval) -> Double {
@@ -527,11 +1099,19 @@ final class LyricsController: ObservableObject {
     }
     @Published var isPinned = false
 
+    private struct RawTrackTuple: Equatable {
+        let title: String
+        let artist: String
+        let album: String
+        let roundedDuration: Int
+    }
+
     private let media: MediaRemoteController
     private let cache: LyricsCache
     private let client: LRCLIBClient
     private var cancellables = Set<AnyCancellable>()
     private var fetchTask: Task<Void, Never>?
+    private var lastObservedTrackTuple: RawTrackTuple?
     private var lastObservedTime: TimeInterval = 0
     private var lastObservedDate: Date = Date()
 
@@ -606,15 +1186,28 @@ final class LyricsController: ObservableObject {
         lastObservedDate = Date()
 
         guard state.hasMedia else {
-            if currentTrackKey != nil || phase != .idle {
+            if currentTrackKey != nil || phase != .idle || lastObservedTrackTuple != nil {
                 fetchTask?.cancel()
                 fetchTask = nil
                 currentTrackKey = nil
+                lastObservedTrackTuple = nil
                 phase = .idle
                 activeIndex = nil
             }
             return
         }
+
+        let rawTuple = RawTrackTuple(
+            title: state.title,
+            artist: state.artist,
+            album: state.album,
+            roundedDuration: LyricsTrackKey.sanitizedDurationSeconds(state.duration)
+        )
+        if rawTuple == lastObservedTrackTuple && currentTrackKey != nil {
+            updateActiveLine(at: state.elapsedTime)
+            return
+        }
+        lastObservedTrackTuple = rawTuple
 
         let key = LyricsTrackKey(title: state.title, artist: state.artist, album: state.album, duration: state.duration)
         if key != currentTrackKey {
@@ -630,11 +1223,19 @@ final class LyricsController: ObservableObject {
             fetchTask?.cancel()
             fetchTask = nil
             currentTrackKey = nil
+            lastObservedTrackTuple = nil
             phase = .idle
             activeIndex = nil
             return
         }
 
+        let roundedDuration = LyricsTrackKey.sanitizedDurationSeconds(state.duration)
+        lastObservedTrackTuple = RawTrackTuple(
+            title: state.title,
+            artist: state.artist,
+            album: state.album,
+            roundedDuration: roundedDuration
+        )
         let key = LyricsTrackKey(title: state.title, artist: state.artist, album: state.album, duration: state.duration)
         if !force && key == currentTrackKey {
             if phase != .idle {
@@ -680,7 +1281,10 @@ final class LyricsController: ObservableObject {
             do {
                 let track = try await client.fetch(title: title, artist: artist, album: album, duration: duration)
                 guard !Task.isCancelled else { return }
-                cache.store(track, for: key)
+                // Avoid negative-caching transient zero/uninitialized durations before player metadata settles.
+                if track != nil || roundedDuration > 0 {
+                    cache.store(track, for: key)
+                }
                 await MainActor.run {
                     guard let self, self.currentTrackKey == key else { return }
                     if let track {

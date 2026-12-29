@@ -523,7 +523,7 @@ struct ActivityPill: View {
         candidate.state.dense = true
         if width() <= available { return candidate }
         candidate.state.notice = nil
-        // Keep a readable countdown and playing bars ahead of secondary crowding.
+        // Keep active privacy indicators ahead of timer digits and secondary crowding.
         if candidate.state.timer != nil && !state.iconsOnly {
             if candidate.state.hasPrivacy || candidate.state.transfer {
                 if width() * 0.90 > available { candidate.state.hideBars = true }
@@ -531,10 +531,7 @@ struct ActivityPill: View {
             if width() * 0.90 > available { candidate.state.transfer = false }
             if width() * 0.90 > available { candidate.state.isCharging = false }
             if width() * 0.90 > available { candidate.state.hideBars = true }
-            if width() * 0.90 > available {
-                candidate.state.mic = false
-                candidate.state.camera = false
-            }
+            if width() * 0.90 > available && candidate.state.hasPrivacy { candidate.state.title = "" }
         }
         if width() * 0.90 > available { candidate.state.iconsOnly = true }
         if width() * 0.90 > available { candidate.state.hideBars = true }

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -67,13 +68,17 @@ private struct FrostedSurface: View {
 private struct LyricsDrawer<Content: View>: View {
     @ObservedObject var motion: LyricsDrawerMotion
     let isOpen: Bool
-    @ViewBuilder let content: Content
+    @State private var screenHeight: CGFloat?
+    @ViewBuilder let content: (CGFloat) -> Content
 
     var body: some View {
         let progress = CGFloat(motion.progress)
         if isOpen || progress > 0 {
-            let height = InlineLyricsSection.drawerHeight + 29
-            content
+            let visible = screenHeight ?? NSScreen.main?.visibleFrame.height ?? 900
+            let drawerHeight = min(max(round(visible - 320), 340), 470)
+            let height = drawerHeight + 29
+            content(drawerHeight)
+                .background(WindowScreenObserver { screenHeight = $0 }.allowsHitTesting(false).accessibilityHidden(true))
                 .frame(height: height, alignment: .top)
                 .offset(y: -16 * (1 - progress))
                 .opacity(Double(progress * (2 - progress)))
@@ -223,14 +228,14 @@ struct ActivityPanel: View {
                             lyricsEnabled: model.lyricsEnabled,
                             onToggleLyrics: { model.toggleLyrics() }
                         )
-                        LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) {
+                        LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
                             VStack(spacing: 0) {
                                 separator
                                 InlineLyricsSection(
                                     media: model.media,
                                     lyrics: model.lyrics,
                                     onTogglePin: { model.toggleLyricsPin() },
-                                    onClose: { model.closeLyrics() }
+                                    onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
                                 )
                             }
                         }
@@ -293,13 +298,25 @@ struct ActivityPanel: View {
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             pinTray()
             switchTab(to: .fileTray)
-            for provider in providers {
+            guard !providers.isEmpty else { return false }
+            let group = DispatchGroup()
+            let collected = OSAllocatedUnfairLock(initialState: [URL?](repeating: nil, count: providers.count))
+            for (index, provider) in providers.enumerated() {
+                group.enter()
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
                     guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
-                    Task { @MainActor in model.tray.addFiles(urls: [url]) }
+                    collected.withLock { $0[index] = url }
                 }
             }
-            return !providers.isEmpty
+            group.notify(queue: .main) {
+                let urls = collected.withLock { $0.compactMap { $0 } }
+                guard !urls.isEmpty else { return }
+                MainActor.assumeIsolated {
+                    _ = model.tray.addFiles(urls: urls)
+                }
+            }
+            return true
         }
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()

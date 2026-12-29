@@ -68,6 +68,11 @@ final class BatteryMonitor: ObservableObject {
     private var lastPluggedIn = false
     private var lastLowAlerted = false
     private var lastFullAlerted = false
+    private var energyRefreshGeneration: UInt64 = 0
+    nonisolated private static let appleScriptQueue = DispatchQueue(
+        label: "com.notchisland.battery-monitor.applescript",
+        qos: .userInitiated
+    )
 
     init() {
         refresh(emitEvents: false)
@@ -231,22 +236,25 @@ final class BatteryMonitor: ObservableObject {
     }
 
     func refreshEnergyDetails() {
+        energyRefreshGeneration &+= 1
+        let generation = energyRefreshGeneration
         let lowPowerEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
-        Task {
-            let (pmOutput, psOutput) = await Task.detached(priority: .utility) {
-                (Self.runCommand("/usr/bin/pmset", arguments: ["-g"]),
-                 Self.runCommand("/bin/ps", arguments: ["-axo", "pid=,pcpu="]))
-            }.value
+        Task { [weak self] in
+            async let pmOutput = Self.runCommandAsync("/usr/bin/pmset", arguments: ["-g"])
+            async let psOutput = Self.runCommandAsync("/bin/ps", arguments: ["-axo", "pid=,pcpu="])
+            let (pm, ps) = await (pmOutput, psOutput)
 
-            if let pmOutput, let parsed = Self.parsePowerMode(from: pmOutput) {
-                energyMode = parsed.mode
-                supportsHighPower = parsed.supportsHighPower
+            guard let self, self.energyRefreshGeneration == generation else { return }
+
+            if let pm, let parsed = Self.parsePowerMode(from: pm) {
+                self.energyMode = parsed.mode
+                self.supportsHighPower = parsed.supportsHighPower
             } else {
-                energyMode = lowPowerEnabled ? .lowPower : .automatic
+                self.energyMode = lowPowerEnabled ? .lowPower : .automatic
             }
 
-            if let psOutput {
-                significantEnergyApps = Self.resolveSignificantEnergyApps(from: psOutput)
+            if let ps {
+                self.significantEnergyApps = Self.resolveSignificantEnergyApps(from: ps)
             }
         }
     }
@@ -258,30 +266,27 @@ final class BatteryMonitor: ObservableObject {
         let targetKey = supportsHighPower ? "powermode" : "lowpowermode"
         let targetValue = supportsHighPower ? mode.rawValue : (mode == .lowPower ? 1 : 0)
 
-        Task {
-            defer { isSwitchingEnergyMode = false }
-            let errorMessage = await Task.detached(priority: .userInitiated) { () -> String? in
-                if Self.runCommand("/usr/bin/sudo", arguments: ["-n", "/usr/bin/pmset", "-a", targetKey, "\(targetValue)"]) != nil {
-                    return nil
-                }
-                let scriptSource = "do shell script \"/usr/bin/pmset -a \(targetKey) \(targetValue)\" with administrator privileges"
-                var errorDict: NSDictionary?
-                let script = NSAppleScript(source: scriptSource)
-                let result = script?.executeAndReturnError(&errorDict)
-                if result == nil {
-                    let msg = errorDict?[NSAppleScript.errorMessage] as? String
-                    return msg ?? "Administrator permission needed to change Energy Mode."
-                }
-                return nil
-            }.value
+        Task { [weak self] in
+            let errorMessage: String?
+            if await Self.runCommandAsync("/usr/bin/sudo", arguments: ["-n", "/usr/bin/pmset", "-a", targetKey, "\(targetValue)"]) != nil {
+                errorMessage = nil
+            } else {
+                errorMessage = await Self.runAdminEnergyModeScript(
+                    targetKey: targetKey,
+                    targetValue: targetValue
+                )
+            }
+
+            guard let self else { return }
+            self.isSwitchingEnergyMode = false
 
             if let errorMessage {
                 if !errorMessage.localizedCaseInsensitiveContains("cancel") {
-                    energyModeError = errorMessage
+                    self.energyModeError = errorMessage
                 }
             } else {
-                energyMode = mode
-                refreshEnergyDetails()
+                self.energyMode = mode
+                self.refreshEnergyDetails()
             }
         }
     }
@@ -292,22 +297,40 @@ final class BatteryMonitor: ObservableObject {
         }
     }
 
-    nonisolated private static func runCommand(_ launchPath: String, arguments: [String]) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: launchPath)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
+    nonisolated private static func runCommandAsync(
+        _ launchPath: String,
+        arguments: [String],
+        timeout: TimeInterval = 5
+    ) async -> String? {
+        guard let output = try? await ProcessRunner.runAsync(
+            launchPath,
+            arguments: arguments,
+            timeout: timeout,
+            maxOutputBytes: 1 * 1024 * 1024
+        ), output.exitCode == 0 else {
             return nil
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        return String(decoding: output.stdout, as: UTF8.self)
+    }
+
+    nonisolated private static func runAdminEnergyModeScript(
+        targetKey: String,
+        targetValue: Int
+    ) async -> String? {
+        let scriptSource = "do shell script \"/usr/bin/pmset -a \(targetKey) \(targetValue)\" with administrator privileges"
+        return await withCheckedContinuation { continuation in
+            appleScriptQueue.async {
+                var errorDict: NSDictionary?
+                let script = NSAppleScript(source: scriptSource)
+                let result = script?.executeAndReturnError(&errorDict)
+                if result == nil {
+                    let msg = errorDict?[NSAppleScript.errorMessage] as? String
+                    continuation.resume(returning: msg ?? "Administrator permission needed to change Energy Mode.")
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
     }
 
     private static func resolveSignificantEnergyApps(from psOutput: String) -> [EnergyConsumer] {

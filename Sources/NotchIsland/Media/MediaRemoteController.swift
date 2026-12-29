@@ -22,7 +22,7 @@ struct NowPlayingState: Equatable {
     }
 
     var progress: Double {
-        guard duration > 0 else { return 0 }
+        guard duration.isFinite, duration > 0, elapsedTime.isFinite else { return 0 }
         return min(max(elapsedTime / duration, 0), 1)
     }
 
@@ -78,9 +78,15 @@ final class MediaRemoteController: ObservableObject {
     private var waitingForSilence = Set<String>()
     private var outputIDs = Set<String>()
     private var independent = Set<String>()
+    static let maxRemoteArtworkBytes = 10 * 1024 * 1024
+
+    private static func finiteNonNegative(_ value: Double) -> Double {
+        value.isFinite && value >= 0 ? value : 0
+    }
+
     private var remoteRevision = 0
-    private var remoteArt: Data?
-    private var remoteArtID = ""
+    private(set) var remoteArt: Data?
+    private(set) var remoteArtID = ""
     private var scrubID: String?
     private var musicCovers = MusicCovers()
     nonisolated(unsafe) private var spotifyToken: NSObjectProtocol?
@@ -89,6 +95,7 @@ final class MediaRemoteController: ObservableObject {
     private var tickCount = 0
     var panelVisible = false
     nonisolated(unsafe) private var tickTimer: Timer?
+    private var powerLifecycle: SystemPowerLifecycle?
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
 
     private enum MRCommand: UInt32 {
@@ -158,6 +165,17 @@ final class MediaRemoteController: ObservableObject {
         setupNotifications()
         refreshNowPlaying()
         startTimer()
+        powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
+            guard let self else { return }
+            if suspended {
+                stopTimer()
+            } else {
+                updateLiveElapsed()
+                refreshOutputs()
+                refreshNowPlaying()
+                startTimer()
+            }
+        }
     }
 
     nonisolated(unsafe) private var musicToken: NSObjectProtocol?
@@ -190,7 +208,8 @@ final class MediaRemoteController: ObservableObject {
                     ? musicCovers.lookup(.init(title: title, artist: artist, album: "")) : nil
                 value = NowPlayingState(title: title, artist: artist, artwork: cover?.image, sourceBundleID: id,
                     sourceAppName: name, sourceAppIcon: appIcon(id),
-                    accentColor: cover?.accent ?? ArtworkColorExtractor.defaultAccent, duration: duration)
+                    accentColor: cover?.accent ?? ArtworkColorExtractor.defaultAccent,
+                    duration: Self.finiteNonNegative(duration))
             }
             guard var value else { return }
             value.isPlaying = playing
@@ -233,6 +252,10 @@ final class MediaRemoteController: ObservableObject {
         let others = deck.others
         if otherPlayers != others { otherPlayers = others }
         var next = deck.front.flatMap { deck.sessions[$0]?.reading(at: now) } ?? NowPlayingState()
+        if deck.sessions.isEmpty || (!next.isPlaying && !remoteArtID.isEmpty && remoteArtID == next.sourceBundleID) {
+            remoteArt = nil
+            remoteArtID = ""
+        }
         if isScrubbing && scrubID != next.sourceBundleID { cancelScrubbing() }
         if isScrubbing && scrubID == next.sourceBundleID { next.elapsedTime = state.elapsedTime }
         if next.isPlaying && (!state.isPlaying || state.title != next.title ||
@@ -307,6 +330,7 @@ final class MediaRemoteController: ObservableObject {
     }
 
     private func startTimer() {
+        guard tickTimer == nil else { return }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -323,6 +347,11 @@ final class MediaRemoteController: ObservableObject {
                 }
             }
         }
+    }
+
+    private func stopTimer() {
+        tickTimer?.invalidate()
+        tickTimer = nil
     }
 
     private let musicQueue = DispatchQueue(label: "NotchIsland.Music", qos: .userInitiated)
@@ -512,8 +541,9 @@ final class MediaRemoteController: ObservableObject {
             independent.insert(id)
             deck.update(NowPlayingState(title: track.title, artist: track.artist, album: track.album,
                 artwork: cover?.image, sourceBundleID: id, sourceAppName: "Music",
-                sourceAppIcon: appIcon(id), accentColor: cover?.accent ?? ArtworkColorExtractor.defaultAccent, duration: track.duration,
-                elapsedTime: track.position, playbackRate: track.playing ? 1 : 0, isPlaying: track.playing), at: track.date)
+                sourceAppIcon: appIcon(id), accentColor: cover?.accent ?? ArtworkColorExtractor.defaultAccent,
+                duration: Self.finiteNonNegative(track.duration),
+                elapsedTime: Self.finiteNonNegative(track.position), playbackRate: track.playing ? 1 : 0, isPlaying: track.playing), at: track.date)
             publish()
         }
     }
@@ -524,7 +554,7 @@ final class MediaRemoteController: ObservableObject {
         remoteTitle = title
         deck.update(NowPlayingState(title: title, artist: artist, sourceBundleID: bundleID,
             sourceAppName: appName, sourceAppIcon: appIcon, accentColor: ArtworkColorExtractor.extractAccent(from: appIcon),
-            duration: duration, playbackRate: playing ? 1 : 0, isPlaying: playing))
+            duration: Self.finiteNonNegative(duration), playbackRate: playing ? 1 : 0, isPlaying: playing))
         publish()
     }
 
@@ -548,9 +578,9 @@ final class MediaRemoteController: ObservableObject {
         let title = (info["kMRMediaRemoteNowPlayingInfoTitle"] as? String) ?? ""
         let artist = (info["kMRMediaRemoteNowPlayingInfoArtist"] as? String) ?? ""
         let album = (info["kMRMediaRemoteNowPlayingInfoAlbum"] as? String) ?? ""
-        let duration = (info["kMRMediaRemoteNowPlayingInfoDuration"] as? Double) ?? 0
-        let elapsed = (info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double) ?? 0
-        let rate = (info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double) ?? 0
+        let duration = Self.finiteNonNegative((info["kMRMediaRemoteNowPlayingInfoDuration"] as? Double) ?? 0)
+        let elapsed = Self.finiteNonNegative((info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double) ?? 0)
+        let rate = Self.finiteNonNegative((info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double) ?? 0)
         let timestamp = info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date
         let id = remoteBundleID
         let prior = deck.sessions[id]?.state
@@ -572,11 +602,17 @@ final class MediaRemoteController: ObservableObject {
         if let data, remoteArtID != id || data != remoteArt || art == nil {
             if id == PlaybackDeck.music {
                 art = musicCovers.resolve(key, data: data)?.image ?? art
-            } else {
-                art = NSImage(data: data) ?? art
+                remoteArt = data
+                remoteArtID = id
+            } else if data.count <= Self.maxRemoteArtworkBytes,
+                      let decoded = NSImage(data: data), decoded.isValid {
+                art = decoded
+                remoteArt = data
+                remoteArtID = id
+            } else if !same || remoteArtID != id {
+                remoteArt = nil
+                remoteArtID = ""
             }
-            remoteArt = data
-            remoteArtID = id
         }
         if id == PlaybackDeck.music {
             art = art ?? musicCovers.lookup(key)?.image
@@ -593,7 +629,7 @@ final class MediaRemoteController: ObservableObject {
             }
         }
         let current = deck.sessions[id]?.reading(at: Date())
-        let position = info["kMRMediaRemoteNowPlayingInfoElapsedTime"] == nil && same ? current?.elapsedTime ?? 0 : elapsed
+        let position = Self.finiteNonNegative(info["kMRMediaRemoteNowPlayingInfoElapsedTime"] == nil && same ? current?.elapsedTime ?? 0 : elapsed)
         deck.update(NowPlayingState(title: title, artist: artist, album: album,
             artwork: art, sourceBundleID: id, sourceAppName: name, sourceAppIcon: icon,
             accentColor: ArtworkColorExtractor.extractAccent(from: art ?? icon),
@@ -632,9 +668,11 @@ final class MediaRemoteController: ObservableObject {
                 var player = session.reading(at: Date())
                 player.isPlaying = !pause
                 player.playbackRate = pause ? 0 : 1
-                if pause && state.sourceBundleID == id {
-                    deck.hold(id)
+                if pause {
                     waitingForSilence.insert(id)
+                    if state.sourceBundleID == id {
+                        deck.hold(id)
+                    }
                 }
                 deck.update(player, outputOnly: session.outputOnly)
                 publish()
@@ -691,7 +729,7 @@ final class MediaRemoteController: ObservableObject {
 
     func updateScrubbing(progress: Double) {
         guard scrubID == state.sourceBundleID, state.duration > 0 else { return }
-        let clamped = min(max(progress, 0), 1)
+        let clamped = progress.isFinite ? min(max(progress, 0), 1) : 0
         state.elapsedTime = clamped * state.duration
     }
 
@@ -699,13 +737,15 @@ final class MediaRemoteController: ObservableObject {
         guard isScrubbing else { return }
         defer { cancelScrubbing() }
         guard scrubID == state.sourceBundleID, state.duration > 0 else { return }
-        let clamped = min(max(progress, 0), 1)
+        let clamped = progress.isFinite ? min(max(progress, 0), 1) : 0
         seek(to: clamped * state.duration)
     }
 
     func seek(to time: TimeInterval) {
         guard canControl else { return }
-        let clamped = state.duration > 0 ? min(max(time, 0), state.duration) : max(time, 0)
+        let safeTime = Self.finiteNonNegative(time)
+        let safeDuration = Self.finiteNonNegative(state.duration)
+        let clamped = safeDuration > 0 ? min(safeTime, safeDuration) : safeTime
         state.elapsedTime = clamped
         deck.update(state)
         if sendMusic("set player position to \(clamped)") { return }

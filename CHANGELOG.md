@@ -1,5 +1,13 @@
 # Release notes
 
+## 3.12.0
+
+- Open and close the lyrics drawer along the same path. Reverse it mid-animation without moving the top of the player.
+- Retry missed lookups on reopen, simplify featured artist credits when needed and retain plain lyrics if a search fails. Limit response sizes, redirects and cache growth.
+- Reduce background polling and redraw only the five music bars while the rest of the pill is stationary.
+- Keep Music and File Tray in the panel. Manage timers in Mac Clock and follow active countdowns in the menu bar. The Clock control permission prompt has been removed.
+- Include the merged fixes for tray file handling, audio analysis, sleep and wake, and subprocess handling. Enable Hardened Runtime for packaged builds.
+
 ## 3.11.0
 
 - Follow timed lyrics from LRCLIB, seek by line on supported players and read plain lyrics when timing is unavailable.

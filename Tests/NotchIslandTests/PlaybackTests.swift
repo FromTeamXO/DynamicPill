@@ -221,4 +221,152 @@ extension PlaybackTests {
         reveal.begin(open: false, animated: false)
         #expect(reveal.progress == 0 && !reveal.running)
     }
+
+    @Test func nonFiniteMediaRemoteValuesSanitizedToZero() {
+        let media = MediaRemoteController(observeSystem: false)
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: false,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Bad Numbers",
+                "kMRMediaRemoteNowPlayingInfoDuration": Double.nan,
+                "kMRMediaRemoteNowPlayingInfoElapsedTime": Double.infinity,
+                "kMRMediaRemoteNowPlayingInfoPlaybackRate": Double.infinity
+            ])
+        #expect(media.state.duration == 0)
+        #expect(media.state.elapsedTime == 0)
+        #expect(media.state.playbackRate == 0)
+        #expect(!media.state.isPlaying)
+        #expect(media.state.progress == 0)
+        #expect(media.state.remainingTime == 0)
+
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: false,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Negative Numbers",
+                "kMRMediaRemoteNowPlayingInfoDuration": -42.0,
+                "kMRMediaRemoteNowPlayingInfoElapsedTime": -5.0,
+                "kMRMediaRemoteNowPlayingInfoPlaybackRate": -1.5
+            ])
+        #expect(media.state.duration == 0)
+        #expect(media.state.elapsedTime == 0)
+        #expect(media.state.playbackRate == 0)
+
+        media.playerEvent(id: PlaybackDeck.spotify, name: "Spotify", status: "Playing",
+                          title: "Bad Event", artist: "Artist", duration: .nan)
+        #expect(media.state.duration == 0)
+        media.playerEvent(id: PlaybackDeck.spotify, name: "Spotify", status: "Playing",
+                          title: "Inf Event", artist: "Artist", duration: .infinity)
+        #expect(media.state.duration == 0)
+
+        media.receiveExternalMedia(title: "Ext", bundleID: "org.videolan.vlc", appName: "VLC",
+                                   duration: .infinity, playing: true)
+        #expect(media.state.duration == 0)
+        media.seek(to: .nan)
+        #expect(media.state.elapsedTime == 0)
+        media.seek(to: .infinity)
+        #expect(media.state.elapsedTime == 0)
+
+        let direct = NowPlayingState(title: "Direct", duration: .nan, elapsedTime: .infinity)
+        #expect(direct.progress == 0)
+    }
+
+    @Test func corruptNonMusicArtworkRejectedAndCleared() throws {
+        let media = MediaRemoteController(observeSystem: false)
+        let corrupt = Data([0xDE, 0xAD, 0xBE, 0xEF])
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: true,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Track A",
+                "kMRMediaRemoteNowPlayingInfoArtworkData": corrupt
+            ])
+        #expect(media.state.artwork == nil)
+        #expect(media.remoteArt == nil)
+        #expect(media.remoteArtID.isEmpty)
+
+        let valid = try sampleArt()
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: true,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Track A",
+                "kMRMediaRemoteNowPlayingInfoArtworkData": valid
+            ])
+        let decoded = try #require(media.state.artwork)
+        #expect(media.remoteArt == valid)
+        #expect(media.remoteArtID == "com.apple.Safari")
+
+        // Corrupt bytes for the same track preserve the decoded image.
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: true,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Track A",
+                "kMRMediaRemoteNowPlayingInfoArtworkData": corrupt
+            ])
+        #expect(media.state.artwork === decoded)
+        #expect(media.remoteArt == valid)
+
+        // Switching to a new track with corrupt bytes clears stale remoteArt.
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: true,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Track B",
+                "kMRMediaRemoteNowPlayingInfoArtworkData": corrupt
+            ])
+        #expect(media.state.artwork == nil)
+        #expect(media.remoteArt == nil)
+        #expect(media.remoteArtID.isEmpty)
+
+        // Pausing clears raw remoteArt while retaining decoded artwork on state.
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: true,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Track C",
+                "kMRMediaRemoteNowPlayingInfoArtworkData": valid
+            ])
+        let trackCArt = try #require(media.state.artwork)
+        #expect(media.remoteArt == valid)
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: false,
+            info: ["kMRMediaRemoteNowPlayingInfoTitle": "Track C"])
+        #expect(media.state.artwork === trackCArt)
+        #expect(media.remoteArt == nil)
+        #expect(media.remoteArtID.isEmpty)
+
+        // Corrupt bytes from a different bundle clear stale remoteArt.
+        media.handleMediaRemoteUpdate(bundleID: "com.apple.Safari", appName: "Safari", playing: true,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Track D",
+                "kMRMediaRemoteNowPlayingInfoArtworkData": valid
+            ])
+        #expect(media.remoteArtID == "com.apple.Safari")
+        media.handleMediaRemoteUpdate(bundleID: "com.google.Chrome", appName: "Chrome", playing: true,
+            info: [
+                "kMRMediaRemoteNowPlayingInfoTitle": "Chrome Track",
+                "kMRMediaRemoteNowPlayingInfoArtworkData": corrupt
+            ])
+        #expect(media.remoteArt == nil)
+        #expect(media.remoteArtID.isEmpty)
+    }
+
+    @Test func playerCommandParseErrorCodeEdgeCases() {
+        #expect(PlayerCommand.parseErrorCode(from: "execution error: Not authorized to send Apple events to Safari. (-1743)") == -1743)
+        #expect(PlayerCommand.parseErrorCode(from: "execution error: Not authorized (-1743)  \n") == -1743)
+        #expect(PlayerCommand.parseErrorCode(from: "execution error: Safari got an error: Can't get window 1. (8)") == 8)
+        #expect(PlayerCommand.parseErrorCode(from: "(-600)") == -600)
+        #expect(PlayerCommand.parseErrorCode(from: "execution error: something (not a number)") == -1)
+        #expect(PlayerCommand.parseErrorCode(from: "execution error: something (-1743) (extra text)") == -1)
+        #expect(PlayerCommand.parseErrorCode(from: "execution error: something ()") == -1)
+        #expect(PlayerCommand.parseErrorCode(from: "execution error: something (999999999999999999)") == -1)
+        #expect(PlayerCommand.parseErrorCode(from: "error (code -1743)") == -1)
+        #expect(PlayerCommand.parseErrorCode(from: "") == -1)
+    }
+
+    @Test func playerCommandScriptsGuardNotRunningAndEmptySrc() throws {
+        for pause in [true, false] {
+            let spotify = try #require(PlayerCommand.script(id: "com.spotify.client", pause: pause))
+            #expect(spotify.contains(#"if application id "com.spotify.client" is not running then return false"#))
+            let vlc = try #require(PlayerCommand.script(id: "org.videolan.vlc", pause: pause))
+            #expect(vlc.contains(#"if application id "org.videolan.vlc" is not running then return false"#))
+            for browser in ["com.apple.Safari", "com.google.Chrome"] {
+                let script = try #require(PlayerCommand.script(id: browser, pause: pause))
+                #expect(script.contains(#"if application id "\#(browser)" is not running then return false"#))
+                #expect(script.contains("Boolean(v.__dynamicPillPausedSource)"))
+                if pause {
+                    #expect(script.contains("!m[0].currentSrc"))
+                }
+            }
+        }
+        #expect(PlayerCommand.script(id: "com.example.unknown", pause: true) == nil)
+    }
 }
