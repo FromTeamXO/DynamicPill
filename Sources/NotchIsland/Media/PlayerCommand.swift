@@ -10,23 +10,30 @@ enum PlayerCommand {
         if application id "com.apple.Safari" is not running then return false
         tell application id "com.apple.Safari" to count windows
         return true
-        """)
+        """, timeout: 5)
     }
 
-    private static func run(_ source: String) -> OSStatus {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-e", source]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-        do { try task.run() } catch { return -1 }
-        let result = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    private static func run(_ source: String, timeout: TimeInterval = 15) -> OSStatus {
+        guard let output = try? ProcessRunner.run(
+            "/usr/bin/osascript",
+            arguments: ["-e", source],
+            timeout: timeout,
+            maxOutputBytes: 1 * 1024 * 1024
+        ) else {
+            return -1
+        }
+        if output.exitCode == 0 {
+            let result = String(decoding: output.stdout, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return result == "true" ? 0 : -600
+        }
+        let stderrText = String(decoding: output.stderr, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        task.waitUntilExit()
-        if task.terminationStatus == 0 { return result == "true" ? 0 : -600 }
-        if let start = result.lastIndex(of: "("), result.hasSuffix(")") {
-            return Int32(result[result.index(after: start)...].dropLast()) ?? -1
+        let errorText = stderrText.isEmpty
+            ? String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            : stderrText
+        if let start = errorText.lastIndex(of: "("), errorText.hasSuffix(")") {
+            return Int32(errorText[errorText.index(after: start)...].dropLast()) ?? -1
         }
         return -1
     }

@@ -31,16 +31,13 @@ enum ClockCommand: Sendable, Equatable {
     enum Result: Sendable { case missing, needsAccessibility, sent, failed }
     static let name = "Clock Minutes"
     private static func run(_ arguments: [String]) throws -> (Bool, String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus == 0, String(decoding: output, as: UTF8.self))
+        let output = try ProcessRunner.run(
+            "/usr/bin/shortcuts",
+            arguments: arguments,
+            timeout: 10,
+            maxOutputBytes: 1 * 1024 * 1024
+        )
+        return (output.exitCode == 0, String(decoding: output.stdout, as: UTF8.self))
     }
 
     var shortcutCandidates: [String] {
