@@ -99,6 +99,7 @@ struct ActivityPanel: View {
     @ObservedObject var media: MediaRemoteController
     @ObservedObject var tray: DropTrayManager
     @ObservedObject var airDrop: AirDropController
+    @ObservedObject var updater: UpdateManager
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -118,6 +119,7 @@ struct ActivityPanel: View {
         media = model.media
         tray = model.tray
         airDrop = model.airDrop
+        updater = model.updater
     }
 
     private var showingLyrics: Bool {
@@ -194,6 +196,14 @@ struct ActivityPanel: View {
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 24, height: 24)
                         .background(.white.opacity(0.1), in: Circle())
+                        .overlay(alignment: .topTrailing) {
+                            if model.hasAvailableUpdate && !model.showSettings {
+                                Circle()
+                                    .fill(.mint)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: 1, y: -1)
+                            }
+                        }
                 }
                 .buttonStyle(PressStyle())
                 .focusEffectDisabled()
@@ -209,8 +219,14 @@ struct ActivityPanel: View {
             }
 
             if model.showSettings {
-                ActivitySettings(model: model, receipts: receipts)
+                ActivitySettings(model: model, receipts: receipts, updater: updater)
                     .padding(.bottom, 14)
+                    .transition(.opacity)
+            }
+
+            if updater.shouldShowBanner {
+                UpdateBannerSection(updater: updater)
+                    .padding(.bottom, 12)
                     .transition(.opacity)
             }
 
@@ -449,6 +465,7 @@ struct ActivityPanel: View {
 private struct ActivitySettings: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var receipts: AirDropReceipts
+    @ObservedObject var updater: UpdateManager
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Always show battery % when idle", isOn: Binding(
@@ -483,6 +500,25 @@ private struct ActivitySettings: View {
             Divider()
             GestureSettings()
             Divider()
+            Toggle("Check for updates automatically", isOn: Binding(
+                get: { updater.autoCheckUpdates },
+                set: { updater.setAutoCheckUpdates($0) }
+            ))
+            HStack(spacing: 8) {
+                Button("Check for Updates…") {
+                    updater.checkForUpdates(userInitiated: true)
+                }
+                .disabled({
+                    if case .checking = updater.phase { return true }
+                    if case .downloading = updater.phase { return true }
+                    if case .verifying = updater.phase { return true }
+                    if case .installing = updater.phase { return true }
+                    return false
+                }())
+                Spacer(minLength: 4)
+                updateStatusView
+            }
+            Divider()
             HStack {
                 Text("Dynamic Pill " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).foregroundStyle(.secondary)
                 Spacer()
@@ -494,6 +530,171 @@ private struct ActivitySettings: View {
         .controlSize(.small)
         .padding(12)
         .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch updater.phase {
+        case .idle:
+            EmptyView()
+        case .checking:
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.small)
+                Text("Checking…").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        case .upToDate:
+            Text("Up to date")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        case .available(let release):
+            Text("v\(release.version.description) available")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.mint)
+        case .downloading(_, let progress):
+            Text("Downloading \(Int((progress * 100).rounded()))%")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        case .verifying:
+            Text("Verifying…")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        case .installing:
+            Text("Installing…")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        case .readyInFinder:
+            Text("DMG ready in Finder")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.mint)
+        case .error(let message, let releaseURL):
+            HStack(spacing: 6) {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                if let releaseURL {
+                    Button("GitHub") { NSWorkspace.shared.open(releaseURL) }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11))
+                }
+            }
+        }
+    }
+}
+
+private struct UpdateBannerSection: View {
+    @ObservedObject var updater: UpdateManager
+    @State private var showNotes = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch updater.phase {
+            case .available(let release):
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(.mint)
+                    Text("Update available: v\(release.version.description)")
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    if !release.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(showNotes ? "Hide Notes" : "Notes") {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                showNotes.toggle()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                if showNotes {
+                    ScrollView {
+                        Text(release.releaseNotes)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 90)
+                }
+                HStack(spacing: 8) {
+                    if release.canInstallInApp {
+                        Button("Download & Install") {
+                            updater.downloadAndInstall(release)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.mint)
+                        .controlSize(.small)
+                    }
+                    Button("GitHub") {
+                        NSWorkspace.shared.open(release.htmlURL)
+                    }
+                    .controlSize(.small)
+                    Spacer()
+                    Button("Skip") {
+                        updater.skipUpdate(release)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+
+            case .downloading(let release, let progress):
+                HStack(spacing: 8) {
+                    Text("Downloading v\(release.version.description)…")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                ProgressView(value: progress)
+                    .tint(.mint)
+
+            case .verifying(let release):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Verifying v\(release.version.description)…")
+                        .font(.system(size: 12, weight: .medium))
+                }
+
+            case .installing(let release):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Installing v\(release.version.description)…")
+                        .font(.system(size: 12, weight: .medium))
+                }
+
+            case .readyInFinder(let release, let url):
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.mint)
+                    Text("v\(release.version.description) verified & saved")
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    Button("Reveal in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.mint)
+                    .controlSize(.small)
+                    Spacer()
+                    Button("Dismiss") {
+                        updater.dismissReadyInFinder()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+
+            case .idle, .checking, .upToDate, .error:
+                EmptyView()
+            }
+        }
+        .padding(10)
+        .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 

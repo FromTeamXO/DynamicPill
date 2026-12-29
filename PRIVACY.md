@@ -13,7 +13,8 @@ Dynamic Pill 3.13.0 has no analytics service or account requirement. The followi
 | Microphone and camera indicators | The app checks device and process activity. These indicators are estimates. Use macOS privacy indicators for confirmation. |
 | Clock | The app reads the local mobiletimerd database and stopwatch preferences. Manage timers in Mac Clock. |
 | AirDrop | The optional **Show incoming AirDrops** setting watches Downloads for new files and inspects transfer metadata. Sending files uses the system sharing service. |
-| Battery | The app checks system power and CPU usage. CPU usage is an estimate of energy impact. Changing Energy Mode first tries non-interactive `sudo -n /usr/bin/pmset` for all power sources and, if that fails, falls back to macOS administrator authorization via AppleScript. |
+| Battery | The app checks system power and CPU usage. CPU usage is an estimate of energy impact. Changing Energy Mode runs pmset for all power sources and may require administrator authorization. |
+| Updates | Optional automatic daily checks or manual checks query `api.github.com` and `github.com` for the latest release metadata, checksum, and DMG using a standard `User-Agent` and local version comparison. No analytics or personal data is sent. |
 
 ## Spotify covers and timing
 

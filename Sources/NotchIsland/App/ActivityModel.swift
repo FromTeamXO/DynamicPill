@@ -34,6 +34,7 @@ final class ActivityModel: ObservableObject {
     let battery = BatteryMonitor()
     let clock = ClockActivity()
     let hud = SystemHUDMonitor()
+    let updater: UpdateManager
     @Published private(set) var compact = PillState()
     @Published var selectedTab: ActivityTab = .music
     @Published var showSettings = false
@@ -46,6 +47,7 @@ final class ActivityModel: ObservableObject {
     @Published private(set) var alwaysShowBattery = false
     @Published private(set) var lyricsEnabled = true
     var onLyricsPinChanged: ((Bool) -> Void)?
+    var hasAvailableUpdate: Bool { updater.isUpdateReadyToPrompt }
     private var iconsOnly: Bool
     private let defaults: UserDefaults?
     private var queued = false
@@ -56,6 +58,7 @@ final class ActivityModel: ObservableObject {
         self.media = media
         self.lyrics = LyricsController(media: media)
         self.receipts = AirDropReceipts(defaults: defaults)
+        self.updater = UpdateManager(defaults: defaults, startAutoCheck: defaults != nil)
         alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? false
         if let defaults, defaults.object(forKey: "lyricsEnabled") != nil {
             lyricsEnabled = defaults.bool(forKey: "lyricsEnabled")
@@ -65,7 +68,8 @@ final class ActivityModel: ObservableObject {
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
 
         for updates in [clock.objectWillChange, media.objectWillChange, sensors.objectWillChange,
-                        airDrop.objectWillChange, receipts.objectWillChange, battery.objectWillChange] {
+                        airDrop.objectWillChange, receipts.objectWillChange, battery.objectWillChange,
+                        updater.objectWillChange] {
             updates.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
         }
         battery.$peekEvent.compactMap { $0 }.sink { [weak self] event in
