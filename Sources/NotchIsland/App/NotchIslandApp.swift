@@ -24,6 +24,17 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
                                   trayDirectory: checking ? fixture.appendingPathComponent("Tray") : nil)
         let controller = ActivityBar(model: model)
         bar = controller
+        if CommandLine.arguments.contains("--check-spotify") {
+            Task { @MainActor in
+                for _ in 0..<5 {
+                    try? await Task.sleep(for: .seconds(3))
+                    let media = model.media
+                    let player = ([media.state] + media.otherPlayers).first { $0.sourceBundleID == PlaybackDeck.spotify }
+                    let status = "Spotify authorized=\(PlayerCommand.authorized(PlaybackDeck.spotify)) cover=\(player?.artwork != nil) position=\(player?.elapsedTime ?? -1) lyricsClock=\(model.lyrics.interpolatedElapsed())\n"
+                    FileHandle.standardError.write(Data(status.utf8))
+                }
+            }
+        }
         if CommandLine.arguments.contains("--request-safari") {
             WelcomeWindow.shared.show(model)
             model.media.requestSafariAccess()
@@ -696,7 +707,7 @@ final class ActivityBar: NSObject {
     private var skipProgress: CGFloat = 0
 
     private func skip(_ direction: TrackSwipe.Action) {
-        guard model.media.state.hasMedia, model.media.canControl else { return }
+        guard model.media.state.hasMedia, model.media.canTransport else { return }
         outgoing = nil
         transitionProgress = 1
         skipReveal = SkipReveal(direction: direction, start: CACurrentMediaTime())

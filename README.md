@@ -2,15 +2,15 @@
 
 # Dynamic Pill
 
-[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.12.0/Dynamic-Pill-3.12.0-arm64.dmg)
+[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.13.0/Dynamic-Pill-3.13.0-arm64.dmg)
 
-**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.12.0)
+**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.13.0)
 
 A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to reveal the track title. Click to open playback controls, follow lyrics or share files without switching apps.
 
 ![Dynamic Pill showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
 
-**New in 3.12.0** · Reverse the lyrics drawer mid-animation and retry missing lyrics by reopening it. The pill reuses artwork while the music bars move. The panel now has Music and File Tray tabs. Start and manage timers in Mac Clock to see their progress in the pill.
+**New in 3.13.0** · Spotify album covers and playback timing, direct controls for more players, fewer idle browser cards and quick access to Music and Spotify. [Set up your players](#other-players).
 
 [Install the app](#install-and-launch) · [Set up Safari](#safari-playback) · [Learn the gestures](#two-finger-swipes) · [Build from source](#build-from-source)
 
@@ -37,13 +37,13 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 ## Install and launch
 
-1. [Download the 3.12.0 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.12.0/Dynamic-Pill-3.12.0-arm64.dmg) and open it.
+1. [Download the 3.13.0 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.13.0/Dynamic-Pill-3.13.0-arm64.dmg) and open it.
 2. Quit any older copy, drag **Dynamic Pill** into **Applications**, then eject the disk image.
 3. Open **Dynamic Pill** from Applications. Choose your permissions and look for the pill in the menu bar.
 
 This Apple Silicon build is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch. No Terminal or Xcode is required for the DMG.
 
-**Optional download check** — Download the [checksum file](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.12.0/Dynamic-Pill-3.12.0-arm64.dmg.sha256) alongside the DMG. From the folder containing both files, run `shasum -a 256 -c Dynamic-Pill-3.12.0-arm64.dmg.sha256`. If verification fails, discard the download.
+**Optional download check** — Download the [checksum file](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.13.0/Dynamic-Pill-3.13.0-arm64.dmg.sha256) alongside the DMG. From the folder containing both files, run `shasum -a 256 -c Dynamic-Pill-3.13.0-arm64.dmg.sha256`. If verification fails, discard the download.
 
 ### Build from source
 
@@ -95,7 +95,7 @@ Pause Music while another app plays and the pill follows the active player.
 
 When multiple apps play, a badge on the artwork shows how many are active. Click a card behind the front player to select it, or swipe vertically over the stack. If you pause a browser video from the pill, you can bring its card back to resume it. Keep the same tab and video open.
 
-Each browser gets one card. macOS 14.2 or later can identify some players by audio activity alone. You may see the app name and **Audio output** even when the page has no track details. Silent streams can keep a card visible. If the player offers **Open**, use the app’s own controls.
+Each browser gets one card. macOS 14.2 or later can identify some players by audio activity alone. You may see the app name and **Audio output** even when the page has no track details. A browser audio session alone no longer creates a card. Dynamic Pill looks for active Now Playing information or verifies playback in the selected tab. If the player offers **Open**, use the app’s own controls.
 
 ### Two-finger swipes
 
@@ -118,7 +118,9 @@ In **••• → Two-finger swipes**, enable or invert **Tracks** and **Volume
 
 ### Other players
 
-Dynamic Pill also includes direct play/pause commands for Spotify and VLC, plus active-tab commands for Chrome, Edge and Brave. Allow Automation for each app you want to control. Browser scripting support and settings vary. These additional integrations have not all been tested live.
+When playback is idle, use the Music and Spotify shortcuts in the Music tab. Select **••• → Connect player…** to authorize a player. Connect Spotify to load missing album art and keep lyrics aligned with the player position after seeking or repeating a track. Spotify and VLC support previous, next, play/pause and ten-second jumps. Drag the progress bar when the duration is available.
+
+Safari and compatible Chromium browsers use the selected tab. Direct control requires Automation and JavaScript from Apple Events. Seekable audio and video support ten-second jumps. Previous and next use YouTube’s player buttons when available. Site and browser support varies. Other apps depend on macOS Now Playing support.
 
 ### Activities
 

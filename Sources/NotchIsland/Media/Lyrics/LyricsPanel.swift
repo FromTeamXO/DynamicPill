@@ -360,7 +360,7 @@ struct InlineLyricsSection: View {
                             index: index,
                             activeIndex: lyrics.activeIndex,
                             isPlaying: state.isPlaying,
-                            canSeek: media.canControl,
+                            canSeek: media.canTransport,
                             reduceMotion: reduceMotion
                         ) {
                             manualScrollUntil = .distantPast
@@ -390,6 +390,13 @@ struct InlineLyricsSection: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 8).onChanged { _ in
                     manualScrollUntil = Date().addingTimeInterval(3.5)
+                    pendingScrollTask?.cancel()
+                    pendingScrollTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(3500))
+                        guard !Task.isCancelled, isLyricsListVisible,
+                              let active = lyrics.activeIndex, lines.indices.contains(active) else { return }
+                        scrollToLine(lines[active].id, proxy: proxy, animated: !reduceMotion)
+                    }
                 }
             )
             .onAppear {
@@ -425,7 +432,7 @@ struct InlineLyricsSection: View {
     private func scrollToLine(_ id: String, proxy: ScrollViewProxy, animated: Bool) {
         let anchor = UnitPoint(x: 0.5, y: 0.14)
         if animated {
-            withAnimation(.spring(response: 0.50, dampingFraction: 0.88)) {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.92)) {
                 proxy.scrollTo(id, anchor: anchor)
             }
         } else {

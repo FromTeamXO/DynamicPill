@@ -1,6 +1,6 @@
 # Permissions and local data
 
-Dynamic Pill 3.12.0 has no analytics service or account requirement. The following features interact with macOS and other apps.
+Dynamic Pill 3.13.0 has no analytics service or account requirement. The following features interact with macOS and other apps.
 
 | Feature | Access and purpose |
 | --- | --- |
@@ -15,9 +15,13 @@ Dynamic Pill 3.12.0 has no analytics service or account requirement. The followi
 | AirDrop | The optional **Show incoming AirDrops** setting watches Downloads for new files and inspects transfer metadata. Sending files uses the system sharing service. |
 | Battery | The app checks system power and CPU usage. CPU usage is an estimate of energy impact. Changing Energy Mode first tries non-interactive `sudo -n /usr/bin/pmset` for all power sources and, if that fails, falls back to macOS administrator authorization via AppleScript. |
 
+## Spotify covers and timing
+
+With Spotify Automation permission, Dynamic Pill checks the current track and playback position while Spotify is running. If the system has no cover, the app requests the artwork URL provided by Spotify from i.scdn.co using an ephemeral session. Recent covers are cached in memory.
+
 ## Browser control
 
-The Safari permission check asks Safari for its window count. It does not inspect the contents of tabs. For direct playback control, Dynamic Pill runs JavaScript in the active tab of the front window in Safari, Chrome, Edge or Brave. It looks for audio and video elements, checks their playback state and marks the paused element with its media source in the page. This lets the app confirm the same source before resuming. The script returns success or failure without sending the media URL or page text to Dynamic Pill.
+The Safari permission check asks Safari for its window count. It does not inspect the contents of tabs. For direct playback control, Dynamic Pill runs JavaScript in the active tab of the front window in Safari or supported Chromium browsers. It looks for audio and video elements, checks their playback state and marks the paused element with its media source in the page. This lets the app confirm the same source before resuming. While macOS reports audio output, Dynamic Pill can periodically check authorized players for playback state, position and duration. Browser scripts return these values or command success without sending the media URL or page text to Dynamic Pill.
 
 Allowing JavaScript from Apple Events grants broader scripting access to authorized apps. You can disable it in the browser after use. You can also revoke an app’s Automation permission in macOS. Audio activity detection works separately from browser control and the optional equalizer tap.
 

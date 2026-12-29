@@ -459,6 +459,13 @@ private struct ActivitySettings: View {
                 model.showSettings = false
                 WelcomeWindow.shared.show(model)
             }
+            Menu("Connect player…") {
+                ForEach(model.media.connectablePlayers, id: \.self) { id in
+                    Button(model.media.playerName(id)) { model.media.connect(id) }
+                }
+            }
+            Text("Browser controls use the selected tab and require JavaScript from Apple Events.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
             Toggle("Icons only", isOn: Binding(get: { model.compact.iconsOnly },
                 set: { model.setIconsOnly($0) }))
             Toggle("Show incoming AirDrops", isOn: Binding(get: { receipts.enabled },
@@ -788,37 +795,15 @@ private struct PlayerSection: View {
                     }.buttonStyle(.plain).help("Refresh Music")
                 }
             }
-            if !mediaController.canControl && mediaController.hasDirectToggle {
-                ZStack {
-                    controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
-                        mediaController.togglePlayPause()
-                    }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-                    .disabled(mediaController.sendingToggle)
-                    if !preview && lyricsEnabled && state.hasMedia {
-                        HStack {
-                            Spacer()
-                            lyricsButton
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                if let message = mediaController.toggleHint {
-                    Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                }
-            } else if !mediaController.canControl {
-                ZStack {
+            if !state.hasMedia {
+                // Idle shortcuts below also work without Automation access.
+                EmptyView()
+            } else if !mediaController.canTransport {
+                Button { mediaController.openMusicApp() } label: {
                     Label("Open " + state.sourceAppName, systemImage: "arrow.up.forward.app")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.white.opacity(0.07), in: Capsule())
-                    if !preview && lyricsEnabled && state.hasMedia {
-                        HStack {
-                            Spacer()
-                            lyricsButton
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
+                }.buttonStyle(.plain)
             } else {
                 if state.duration > 0 {
                     HStack(spacing: 9) {
@@ -856,6 +841,16 @@ private struct PlayerSection: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
+                .disabled(mediaController.sendingToggle)
+            }
+            if let message = mediaController.toggleHint {
+                Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            if mediaController.idle && !preview {
+                HStack(spacing: 8) {
+                    shortcut("Music", id: PlaybackDeck.music)
+                    shortcut("Spotify", id: PlaybackDeck.spotify)
+                }
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: state.title)
@@ -876,10 +871,28 @@ private struct PlayerSection: View {
             mediaController.cancelScrubbing()
         }
         .contentShape(RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous))
-        .onTapGesture {
-            mediaController.openMusicApp()
-        }
     }
+
+    private func shortcut(_ name: String, id: String) -> some View {
+        Button { mediaController.openPlayer(id) } label: {
+            HStack(spacing: 6) {
+                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                        .resizable().frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: "music.note")
+                }
+                Text(name).font(.system(size: 12, weight: .semibold))
+                Image(systemName: "arrow.up.right").font(.system(size: 9)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .background(.white.opacity(0.09), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Open " + name)
+    }
+
     private var scrubberBar: some View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)

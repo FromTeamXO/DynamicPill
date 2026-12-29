@@ -71,6 +71,7 @@ final class MediaRemoteController: ObservableObject {
     private let sendCommandFn: SendCommandFn?
     private let setElapsedTimeFn: SetElapsedTimeFn?
 
+    private let observeSystem: Bool
     private var deck = PlaybackDeck()
     @Published private(set) var otherPlayers: [NowPlayingState] = []
     private var previousOutputs = Set<String>()
@@ -107,6 +108,7 @@ final class MediaRemoteController: ObservableObject {
     }
 
     init(observeSystem: Bool = true) {
+        self.observeSystem = observeSystem
         let path = "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote"
         let handle = observeSystem ? dlopen(path, RTLD_NOW) : nil
         self.mediaRemoteHandle = handle
@@ -195,6 +197,10 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func playerEvent(id: String, name: String, status: String?, title: String, artist: String, duration: Double) {
+        if id == PlaybackDeck.spotify {
+            spotifyRevision &+= 1
+            if status != "Stopped" { deferSpotifyRefresh() }
+        }
         let now = Date()
         switch status {
         case "Stopped":
@@ -272,6 +278,57 @@ final class MediaRemoteController: ObservableObject {
         return remoteBundleID == state.sourceBundleID && !remoteTitle.isEmpty
     }
 
+    var canTransport: Bool { canControl || PlayerCommand.hasTransport(state.sourceBundleID) }
+    var idle: Bool { !state.isPlaying && !otherPlayers.contains(where: { $0.isPlaying }) }
+
+    private var readingTiming = Set<String>()
+    private var lastProbe: [String: Date] = [:]
+
+    private func probe(_ id: String, app: NSRunningApplication) {
+        guard PlayerCommand.hasTransport(id), !readingTiming.contains(id), pendingPlayer != id,
+              Date().timeIntervalSince(lastProbe[id] ?? .distantPast) >= (panelVisible ? 1.4 : 3) else { return }
+        let started = Date()
+        lastProbe[id] = started
+        readingTiming.insert(id)
+        let title = deck.sessions[id]?.state.title
+        Task {
+            let timing = await Task.detached(priority: .utility) { PlayerCommand.timing(id) }.value
+            readingTiming.remove(id)
+            guard lastProbe[id] == started, !app.isTerminated, previousOutputs.contains(id),
+                  pendingPlayer != id, deck.sessions[id]?.state.title == title,
+                  powerLifecycle?.isSuspended != true, scrubID != id else { return }
+            guard let timing else {
+                if PlayerCommand.isBrowser(id), deck.sessions[id]?.outputOnly == true, deck.held != id {
+                    deck.remove(id)
+                    publish()
+                }
+                return
+            }
+            applyTiming(timing, id: id, name: app.localizedName ?? id)
+        }
+    }
+
+    func applyTiming(_ timing: PlayerCommand.Timing, id: String, name: String) {
+        let session = deck.sessions[id]
+        if !timing.playing {
+            if session?.outputOnly == true && deck.held != id {
+                deck.remove(id)
+                publish()
+            }
+            return
+        }
+        if PlayerCommand.isBrowser(id) { waitingForSilence.remove(id) }
+        guard !waitingForSilence.contains(id) else { return }
+        var player = session?.state ?? NowPlayingState(title: name, artist: "Audio output",
+            sourceBundleID: id, sourceAppName: name, sourceAppIcon: appIcon(id))
+        player.isPlaying = true
+        player.playbackRate = 1
+        player.elapsedTime = timing.position
+        if timing.duration > 0 { player.duration = timing.duration }
+        deck.update(player, outputOnly: session?.outputOnly ?? true)
+        publish()
+    }
+
     private func refreshOutputs() {
         let apps = MicrophoneActivity.playbackApps()
         let active = Set(apps?.keys.map { $0 } ?? [])
@@ -280,7 +337,7 @@ final class MediaRemoteController: ObservableObject {
         previousOutputs = active
         if apps != nil {
             waitingForSilence.formIntersection(active)
-            if let id = deck.held, !waitingForSilence.contains(id), sustained.contains(id),
+            if let id = deck.held, !PlayerCommand.isBrowser(id), !waitingForSilence.contains(id), sustained.contains(id),
                let session = deck.sessions[id], session.outputOnly {
                 var resumed = session.state
                 resumed.isPlaying = true
@@ -290,13 +347,24 @@ final class MediaRemoteController: ObservableObject {
         }
         for id in Array(deck.sessions.keys) where id != PlaybackDeck.anonymous {
             let exited = NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-            if (exited && id != remoteBundleID) || (pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
+            if (exited && (id != remoteBundleID || PlayerCommand.isBrowser(id))) || (pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
                 deck.remove(id)
                 independent.remove(id)
             }
         }
-        for id in sustained.sorted() where deck.sessions[id] == nil && remoteBundleID != PlaybackDeck.anonymous {
+        for id in sustained.sorted() {
+            guard remoteBundleID != PlaybackDeck.anonymous else { continue }
             guard let app = apps?[id], let name = app.localizedName else { continue }
+            // A browser can hold Core Audio open indefinitely after playback stops.
+            // Require a real Now Playing session or a verified playing element.
+            if PlayerCommand.isBrowser(id) {
+                if remoteBundleID != id || deck.sessions[id]?.outputOnly == true {
+                    probe(id, app: app)
+                }
+                continue
+            }
+            if panelVisible && id != PlaybackDeck.spotify { probe(id, app: app) }
+            guard deck.sessions[id] == nil else { continue }
             let icon = app.icon
             deck.update(NowPlayingState(title: name, artist: "Audio output", sourceBundleID: id,
                 sourceAppName: name, sourceAppIcon: icon, accentColor: ArtworkColorExtractor.extractAccent(from: icon),
@@ -389,23 +457,42 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func openMusicApp() {
-        if state.sourceBundleID == PlaybackDeck.anonymous { return }
-        if state.hasMedia && !state.sourceBundleID.isEmpty {
-            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: state.sourceBundleID).first {
-                running.activate()
-                return
-            }
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: state.sourceBundleID) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            }
+        openPlayer(state.hasMedia ? state.sourceBundleID : PlaybackDeck.music)
+    }
+
+    var connectablePlayers: [String] {
+        (PlayerCommand.webPlayers.union([PlaybackDeck.spotify, "org.videolan.vlc"]))
+            .filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }.sorted()
+    }
+
+    func playerName(_ id: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.deletingPathExtension().lastPathComponent ?? id
+    }
+
+    func connect(_ id: String) {
+        guard PlayerCommand.hasTransport(id) else { return }
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else {
+            toggleHint = "Open " + playerName(id) + " first, then connect again."
             return
         }
-        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").first {
+        Task {
+            let status = await Task.detached { PlayerCommand.permission(for: id) }.value
+            if id == "com.apple.Safari" { safariStatus = status }
+            lastProbe[id] = nil
+            toggleHint = status == 0 ? nil : "Check Automation access for " + playerName(id) + "."
+            if id == PlaybackDeck.spotify { pollSpotify() }
+            refreshOutputs()
+        }
+    }
+
+    func openPlayer(_ id: String) {
+        guard id != PlaybackDeck.anonymous, !id.isEmpty else { return }
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
             running.activate()
-            return
-        }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music") {
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        } else if id == PlaybackDeck.spotify, let url = URL(string: "https://open.spotify.com/") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -423,7 +510,79 @@ final class MediaRemoteController: ObservableObject {
         refreshNowPlaying()
     }
 
+    private var spotifyRevision = 0
+    private var readingSpotify = false
+    private var spotifyCovers = MusicCovers()
+    private var coverTask: Task<Void, Never>?
+    private var requestedCover: URL?
+    private var spotifySample: SpotifySnapshot?
+
+    private func deferSpotifyRefresh() {
+        guard observeSystem else { return }
+        Task { [weak self] in self?.pollSpotify() }
+    }
+
+    private func pollSpotify() {
+        guard observeSystem, !readingSpotify, pendingPlayer != PlaybackDeck.spotify,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: PlaybackDeck.spotify).first else { return }
+        readingSpotify = true
+        let revision = spotifyRevision
+        Task {
+            let sample = await Task.detached(priority: .utility) { SpotifySnapshot.read() }.value
+            readingSpotify = false
+            guard !app.isTerminated, powerLifecycle?.isSuspended != true else { return }
+            guard revision == spotifyRevision else { pollSpotify(); return }
+            if let sample, pendingPlayer != PlaybackDeck.spotify, scrubID != PlaybackDeck.spotify {
+                receiveSpotify(sample)
+            }
+        }
+    }
+
+    func receiveSpotify(_ sample: SpotifySnapshot) {
+        let id = PlaybackDeck.spotify
+        let old = deck.sessions[id]?.state
+        guard sample.playing || old != nil else { return }
+        let key = MusicCovers.Key(title: sample.title, artist: sample.artist, album: sample.album)
+        let same = old?.title == sample.title && old?.artist == sample.artist &&
+            (old?.album.isEmpty == true || old?.album == sample.album)
+        let cached = spotifyCovers.lookup(key)
+        let image = cached?.image ?? (same ? old?.artwork : nil)
+        let player = NowPlayingState(title: sample.title, artist: sample.artist, album: sample.album,
+            artwork: image, sourceBundleID: id, sourceAppName: "Spotify", sourceAppIcon: appIcon(id),
+            accentColor: cached?.accent ?? (same ? old?.accentColor : nil) ?? ArtworkColorExtractor.defaultAccent,
+            duration: sample.duration, elapsedTime: sample.position, playbackRate: sample.playing ? 1 : 0,
+            isPlaying: sample.playing)
+        spotifySample = sample
+        independent.insert(id)
+        deck.update(player, at: sample.date)
+        publish()
+        if requestedCover != sample.cover || !same {
+            coverTask?.cancel()
+            requestedCover = nil
+        }
+        guard observeSystem, image == nil, let url = sample.cover, requestedCover == nil,
+              !spotifyCovers.skipReads(at: Date()).contains(key) else { return }
+        requestedCover = url
+        coverTask = Task { [weak self] in
+            let data = try? await SpotifySnapshot.image(url)
+            guard !Task.isCancelled, let self else { return }
+            requestedCover = nil
+            applySpotifyArtwork(data, key: key)
+        }
+    }
+
+    func applySpotifyArtwork(_ data: Data?, key: MusicCovers.Key) {
+        guard let entry = spotifyCovers.resolve(key, data: data),
+              var player = deck.sessions[PlaybackDeck.spotify]?.reading(at: Date()),
+              player.title == key.title, player.artist == key.artist, player.album == key.album else { return }
+        player.artwork = entry.image
+        player.accentColor = entry.accent
+        deck.update(player)
+        publish()
+    }
+
     func refreshNowPlaying() {
+        pollSpotify()
         pollMusic()
         remoteRevision &+= 1
         let revision = remoteRevision
@@ -488,7 +647,7 @@ final class MediaRemoteController: ObservableObject {
         remoteAppName = appName
         remotePlaying = playing
         remoteTitle = title
-        if !prior.isEmpty && prior != remoteBundleID && prior != deck.held && !independent.contains(prior) && !outputIDs.contains(prior) {
+        if !prior.isEmpty && prior != remoteBundleID && prior != deck.held && !independent.contains(prior) && (PlayerCommand.isBrowser(prior) || !outputIDs.contains(prior)) {
             deck.remove(prior)
         }
         if !title.isEmpty { apply(info: info) }
@@ -589,7 +748,12 @@ final class MediaRemoteController: ObservableObject {
         let name = remoteAppName.isEmpty ? (app?.localizedName ?? prior?.sourceAppName ?? "Now Playing") : remoteAppName
         let same = prior?.title == title && (artist.isEmpty || prior?.artist.isEmpty == true || prior?.artist == artist)
             && (album.isEmpty || prior?.album.isEmpty == true || prior?.album == album)
-        let active = rate > 0 || remotePlaying
+        let browser = PlayerCommand.isBrowser(id)
+        let active = browser ? remotePlaying : (rate > 0 || remotePlaying)
+        if browser && !active && !same {
+            deck.remove(id)
+            return
+        }
         // Reject delayed snapshots before storing any artwork.
         if independent.contains(id), let prior {
             guard same, prior.isPlaying == active else { return }
@@ -613,6 +777,16 @@ final class MediaRemoteController: ObservableObject {
                 remoteArt = nil
                 remoteArtID = ""
             }
+        }
+        if id == PlaybackDeck.spotify, same, let sample = spotifySample,
+           sample.title == title, sample.artist == prior?.artist, Date().timeIntervalSince(sample.date) < 4 {
+            // Keep the independent player clock when macOS repeats an older position.
+            if prior?.artwork == nil, let art, var current = deck.sessions[id]?.reading(at: Date()) {
+                current.artwork = art
+                current.accentColor = ArtworkColorExtractor.extractAccent(from: art)
+                deck.update(current)
+            }
+            return
         }
         if id == PlaybackDeck.music {
             art = art ?? musicCovers.lookup(key)?.image
@@ -644,16 +818,40 @@ final class MediaRemoteController: ObservableObject {
 
     @Published private(set) var sendingToggle = false
     @Published private(set) var toggleHint: String?
-    var hasDirectToggle: Bool {
-        PlayerCommand.script(id: state.sourceBundleID, pause: state.isPlaying) != nil
+
+
+    private func sendDirect(_ action: PlayerCommand.Transport) -> Bool {
+        let id = state.sourceBundleID
+        guard PlayerCommand.hasTransport(id) else { return false }
+        guard let script = PlayerCommand.transport(action, id: id) else { return true }
+        guard observeSystem else { return true }
+        if PlayerCommand.isBrowser(id), canControl, !PlayerCommand.authorized(id) { return false }
+        guard !sendingToggle else { return true }
+        if id == PlaybackDeck.spotify { spotifyRevision &+= 1 }
+        sendingToggle = true
+        pendingPlayer = id
+        toggleHint = nil
+        Task {
+            let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
+            pendingPlayer = nil
+            sendingToggle = false
+            lastProbe[id] = nil
+            guard state.sourceBundleID == id else { return }
+            toggleHint = failure
+            if failure == nil { refreshNowPlaying() }
+        }
+        return true
     }
 
     func togglePlayPause() {
-        if !canControl {
+        guard observeSystem else { return }
+        if !canControl || state.sourceBundleID == PlaybackDeck.spotify || state.sourceBundleID == "org.videolan.vlc"
+            || (PlayerCommand.webPlayers.contains(state.sourceBundleID) && PlayerCommand.authorized(state.sourceBundleID)) {
             let id = state.sourceBundleID
             let pause = state.isPlaying
             guard !sendingToggle, let script = PlayerCommand.script(id: id, pause: pause),
                   !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
+            if id == PlaybackDeck.spotify { spotifyRevision &+= 1 }
             sendingToggle = true
             toggleHint = nil
             pendingPlayer = id
@@ -665,6 +863,9 @@ final class MediaRemoteController: ObservableObject {
                     if state.sourceBundleID == id { toggleHint = failure }
                     return
                 }
+                if id == PlaybackDeck.spotify { deferSpotifyRefresh() }
+                if !pause { waitingForSilence.remove(id) }
+                lastProbe[id] = nil
                 var player = session.reading(at: Date())
                 player.isPlaying = !pause
                 player.playbackRate = pause ? 0 : 1
@@ -688,6 +889,8 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func nextTrack() {
+        guard state.hasMedia else { return }
+        if sendDirect(.next) { return }
         guard canControl else { return }
         if sendMusic("next track") { return }
         _ = sendCommandFn?(MRCommand.nextTrack.rawValue, nil)
@@ -697,6 +900,8 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func previousTrack() {
+        guard state.hasMedia else { return }
+        if sendDirect(.previous) { return }
         guard canControl else { return }
         if sendMusic("previous track") { return }
         _ = sendCommandFn?(MRCommand.previousTrack.rawValue, nil)
@@ -706,11 +911,15 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func skipBackward(_ seconds: TimeInterval = 10) {
+        if !seconds.isFinite { return }
+        if sendDirect(.jump(-seconds)) { return }
         let target = max(state.elapsedTime - seconds, 0)
         seek(to: target)
     }
 
     func skipForward(_ seconds: TimeInterval = 10) {
+        if !seconds.isFinite { return }
+        if sendDirect(.jump(seconds)) { return }
         let target = state.duration > 0
             ? min(state.elapsedTime + seconds, state.duration)
             : state.elapsedTime + seconds
@@ -742,12 +951,13 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func seek(to time: TimeInterval) {
-        guard canControl else { return }
+        guard canTransport else { return }
         let safeTime = Self.finiteNonNegative(time)
         let safeDuration = Self.finiteNonNegative(state.duration)
         let clamped = safeDuration > 0 ? min(safeTime, safeDuration) : safeTime
         state.elapsedTime = clamped
         deck.update(state)
+        if sendDirect(.seek(clamped)) { return }
         if sendMusic("set player position to \(clamped)") { return }
         setElapsedTimeFn?(clamped)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in

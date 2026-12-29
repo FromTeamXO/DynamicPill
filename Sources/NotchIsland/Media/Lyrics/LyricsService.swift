@@ -120,13 +120,17 @@ enum LRCParser {
                         }
                     }
                 }
-                let time = max(0, minutes * 60.0 + seconds + fraction + offsetSeconds)
+                let time = max(0, minutes * 60.0 + seconds + fraction)
                 rawEntries.append((time: time, text: text))
             }
         }
 
         guard !rawEntries.isEmpty else { return [] }
 
+        // LRC offset is global, including when it follows the last timestamp.
+        if offsetSeconds.isFinite && abs(offsetSeconds) < 1e9 && offsetSeconds != 0 {
+            rawEntries = rawEntries.map { (max(0, $0.time + offsetSeconds), $0.text) }
+        }
         rawEntries.sort { lhs, rhs in
             if lhs.time == rhs.time {
                 // Prefer lyric text over empty marker at identical timestamps.
@@ -515,7 +519,7 @@ enum LRCLIBClientError: Error, Equatable, Sendable {
 }
 
 struct LRCLIBClient: Sendable {
-    static let userAgent = "DynamicPill/3.12.0 (+https://github.com/FromTeamXO/DynamicPill)"
+    static let userAgent = "DynamicPill/3.13.0 (+https://github.com/FromTeamXO/DynamicPill)"
     static let defaultMaxResponseBytes = 2 * 1024 * 1024
     static let defaultMaxRetries = 2
     static let defaultBaseRetryDelay: TimeInterval = 0.2
@@ -1167,7 +1171,7 @@ final class LyricsController: ObservableObject {
     }
 
     func seek(to line: LyricLine) {
-        guard media.canControl else { return }
+        guard media.canTransport else { return }
         lastObservedTime = line.time
         lastObservedDate = Date()
         media.seek(to: line.time)

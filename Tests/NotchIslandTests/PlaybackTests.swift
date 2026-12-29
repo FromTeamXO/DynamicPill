@@ -370,3 +370,44 @@ extension PlaybackTests {
         #expect(PlayerCommand.script(id: "com.example.unknown", pause: true) == nil)
     }
 }
+
+extension PlaybackTests {
+    @Test func transportTargetsSelectedPlayerWithoutSystemFocus() throws {
+        let media = MediaRemoteController(observeSystem: false)
+        #expect(media.idle)
+        browser(media)
+        media.playerEvent(id: PlaybackDeck.spotify, name: "Spotify", status: "Playing",
+                          title: "Fixture", artist: "Artist", duration: 210)
+        #expect(!media.canControl && media.canTransport && !media.idle)
+        media.seek(to: 45)
+        #expect(media.state.elapsedTime == 45)
+        media.selectPlayer("com.apple.Safari")
+        #expect(media.state.elapsedTime < 45)
+        for id in [PlaybackDeck.spotify, "org.videolan.vlc", "com.apple.Safari", "com.google.Chrome"] {
+            for command in [PlayerCommand.Transport.previous, .next, .jump(-10), .jump(10), .seek(70)] {
+                let script = try #require(PlayerCommand.transport(command, id: id))
+                #expect(script.contains(id))
+                #expect(!script.contains("com.apple.Music"))
+            }
+        }
+        #expect(PlayerCommand.transport(.seek(.nan), id: PlaybackDeck.spotify) == nil)
+        #expect(PlayerCommand.transport(.next, id: "unknown") == nil)
+    }
+
+    @Test func browserNeedsPlaybackEvidence() {
+        let media = MediaRemoteController(observeSystem: false)
+        let id = "com.apple.Safari"
+        media.handleMediaRemoteUpdate(bundleID: id, appName: "Safari", playing: false,
+            info: ["kMRMediaRemoteNowPlayingInfoTitle": "Inactive tab",
+                   "kMRMediaRemoteNowPlayingInfoPlaybackRate": 1.0])
+        #expect(!media.state.hasMedia && media.idle)
+        let stopped = PlayerCommand.Timing(position: 0, duration: 0, playing: false)
+        media.applyTiming(stopped, id: id, name: "Safari")
+        #expect(!media.state.hasMedia)
+        media.applyTiming(.init(position: 32, duration: 125, playing: true), id: id, name: "Safari")
+        #expect(media.state.isPlaying && media.canTransport && !media.idle)
+        #expect(media.state.duration == 125)
+        media.applyTiming(stopped, id: id, name: "Safari")
+        #expect(!media.state.hasMedia && media.idle)
+    }
+}
