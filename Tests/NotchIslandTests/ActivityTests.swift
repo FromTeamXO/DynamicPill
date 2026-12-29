@@ -102,7 +102,11 @@ struct ActivityTests {
         #expect(watcher.latest == nil)
         let arrival = directory.appendingPathComponent("received.jpg")
         try FileManager.default.moveItem(at: marked, to: arrival)
-        try await Task.sleep(for: .milliseconds(1000))
+        // Allow the file-system notification and debounced scan to run under TSan.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while watcher.latest == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(watcher.latest?.lastPathComponent == "received.jpg")
         watcher.setEnabled(false)
         #expect(watcher.latest == nil && !watcher.enabled)

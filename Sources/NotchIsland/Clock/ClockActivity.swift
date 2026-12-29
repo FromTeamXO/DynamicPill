@@ -136,6 +136,7 @@ final class ClockActivity: ObservableObject {
     nonisolated(unsafe) private var sources: [DispatchSourceFileSystemObject] = []
     nonisolated(unsafe) private var poll: DispatchSourceTimer?
     private var powerLifecycle: SystemPowerLifecycle?
+    private var invalidThrough = 0
     private var reading = false
     private var pending = false
     private let path: String
@@ -155,6 +156,10 @@ final class ClockActivity: ObservableObject {
         ) { [weak self] suspended in
             guard let self else { return }
             if suspended {
+                // A database read queued before sleep can finish after the
+                // watcher is suspended. Only accept newer explicit refreshes.
+                invalidThrough = issued
+                pending = false
                 stopPolling()
             } else {
                 refresh()
@@ -169,7 +174,10 @@ final class ClockActivity: ObservableObject {
         let interval: DispatchTimeInterval = current == nil ? .seconds(1) : .milliseconds(250)
         let deadline: DispatchTime = immediately ? .now() : .now() + interval
         timer.schedule(deadline: deadline, repeating: interval, leeway: .milliseconds(20))
-        timer.setEventHandler { [weak self] in self?.refresh() }
+        timer.setEventHandler { [weak self] in
+            guard let self, powerLifecycle?.isSuspended != true else { return }
+            refresh()
+        }
         timer.resume()
         poll = timer
     }
@@ -294,6 +302,10 @@ final class ClockActivity: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 reading = false
+                defer {
+                    if pending { pending = false; refresh() }
+                }
+                guard request > invalidThrough else { return }
                 if case .success(let timer) = result {
                     completed = request
                     realReading = timer ?? watch
@@ -301,7 +313,6 @@ final class ClockActivity: ObservableObject {
                     realReading = watch
                 }
                 syncCurrent()
-                if pending { pending = false; refresh() }
             }
         }
     }
