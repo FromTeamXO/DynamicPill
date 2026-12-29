@@ -31,7 +31,7 @@ enum MicrophoneActivity {
         if #available(macOS 14.2, *), let processes = ids(kAudioHardwarePropertyProcessObjectList) {
             var apps = Set<String>()
             for process in processes where read(process, kAudioProcessPropertyIsRunningInput) == 1 {
-                guard let pid = read(process, kAudioProcessPropertyPID), pid > 0 else { continue }
+                guard let pid = read(process, kAudioProcessPropertyPID), pid > 0, pid <= UInt32(Int32.max) else { continue }
                 let id = pid_t(bitPattern: pid)
                 let app = NSRunningApplication(processIdentifier: id)
                 var buffer = [CChar](repeating: 0, count: 256)
@@ -68,7 +68,7 @@ extension MicrophoneActivity {
         var result: [String: NSRunningApplication] = [:]
         let candidates = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         for process in processes where read(process, kAudioProcessPropertyIsRunningOutput) == 1 {
-            guard let pid = read(process, kAudioProcessPropertyPID) else { continue }
+            guard let pid = read(process, kAudioProcessPropertyPID), pid > 0, pid <= UInt32(Int32.max) else { continue }
             let client = NSRunningApplication(processIdentifier: pid_t(bitPattern: pid))
             let bundle = client?.bundleIdentifier ?? ""
             var path = client?.bundleURL?.path ?? ""

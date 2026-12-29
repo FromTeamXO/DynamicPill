@@ -31,16 +31,13 @@ enum ClockCommand: Sendable, Equatable {
     enum Result: Sendable { case missing, needsAccessibility, sent, failed }
     static let name = "Clock Minutes"
     private static func run(_ arguments: [String]) throws -> (Bool, String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus == 0, String(decoding: output, as: UTF8.self))
+        let output = try ProcessRunner.run(
+            "/usr/bin/shortcuts",
+            arguments: arguments,
+            timeout: 10,
+            maxOutputBytes: 1 * 1024 * 1024
+        )
+        return (output.exitCode == 0, String(decoding: output.stdout, as: UTF8.self))
     }
 
     var shortcutCandidates: [String] {
@@ -87,132 +84,192 @@ enum ClockCommand: Sendable, Equatable {
     }
 }
 
-@MainActor
-private enum ClockAppBridge {
-    private static var didPromptAccessibility = false
+struct ClockLocalizedLabels: Sendable, Equatable {
+    let timerTabs: [String]
+    let pauseTokens: Set<String>
+    let resumeTokens: Set<String>
 
-    static func perform(_ command: ClockCommand) async -> ClockCommand.Result {
-        guard AXIsProcessTrusted() else {
-            if !didPromptAccessibility {
-                didPromptAccessibility = true
-                let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-                AXIsProcessTrustedWithOptions(options)
-            }
-            return .needsAccessibility
-        }
+    private static let missingSentinel = "__NOTCH_ISLAND_MISSING_LOCALIZATION__"
 
-        let previousApp = NSWorkspace.shared.frontmostApplication
-        let clockBundleID = "com.apple.clock"
-        let clockURL = URL(fileURLWithPath: "/System/Applications/Clock.app")
-
-        var clockApp = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == clockBundleID }
-        let existingElement = clockApp.map { AXUIElementCreateApplication($0.processIdentifier) }
-        let hadWindow = existingElement.map { !windows(of: $0).isEmpty } ?? false
-
-        if !hadWindow {
-            let hiddenConfig = NSWorkspace.OpenConfiguration()
-            hiddenConfig.activates = false
-            hiddenConfig.hides = true
-            clockApp = try? await NSWorkspace.shared.openApplication(at: clockURL, configuration: hiddenConfig)
-            if let app = clockApp {
-                let appAX = AXUIElementCreateApplication(app.processIdentifier)
-                AXUIElementSetAttributeValue(appAX, kAXHiddenAttribute as CFString, kCFBooleanTrue)
-                for _ in 0..<40 where windows(of: appAX).isEmpty {
-                    try? await Task.sleep(for: .milliseconds(40))
-                }
-                if windows(of: appAX).isEmpty, let timerURL = URL(string: "clock-timer://") {
-                    _ = try? await NSWorkspace.shared.open(timerURL, configuration: hiddenConfig)
-                    AXUIElementSetAttributeValue(appAX, kAXHiddenAttribute as CFString, kCFBooleanTrue)
-                    for _ in 0..<40 where windows(of: appAX).isEmpty {
-                        try? await Task.sleep(for: .milliseconds(40))
-                    }
-                }
-            }
-        }
-
-        guard let clockApp else { return .failed }
-        let appElement = AXUIElementCreateApplication(clockApp.processIdentifier)
-        if !hadWindow {
-            AXUIElementSetAttributeValue(appElement, kAXHiddenAttribute as CFString, kCFBooleanTrue)
-        }
-
-        guard let window = windows(of: appElement).first else {
-            restoreFocusIfNeeded(previousApp: previousApp, clockBundleID: clockBundleID)
-            return .failed
-        }
-
-        defer {
-            if !hadWindow {
-                closeWindow(window)
-            }
-            restoreFocusIfNeeded(previousApp: previousApp, clockBundleID: clockBundleID)
-        }
-
-        // Clock can expose disabled placeholders until its timer list finishes loading.
-        var selectedTab = false
-        var buttons: (AXUIElement, AXUIElement)?
-        for attempt in 0..<30 {
-            // Some versions of Clock don't populate their controls while hidden.
-            // Reveal only a window we opened, and only before any button press.
-            if attempt == 12 && !hadWindow {
-                clockApp.unhide()
-                selectedTab = false
-            }
-            if let cancel = findButton(in: window, identifier: "CancelButton"),
-               let toggle = findButton(in: window, identifier: "PauseResumeButton"),
-               isEnabled(cancel), (command == .reset || isEnabled(toggle)) {
-                buttons = (cancel, toggle)
-                break
-            }
-            if !selectedTab, let tab = findRadioButton(in: window, description: "Timers")
-                ?? findRadioButton(in: window, description: "Timer") {
-                selectedTab = AXUIElementPerformAction(tab, kAXPressAction as CFString) == .success
-            }
-            try? await Task.sleep(for: .milliseconds(70))
-        }
-        guard let (cancelButton, pauseResumeButton) = buttons else { return .failed }
-
-        let label = [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
-            .compactMap { stringAttribute(pauseResumeButton, $0 as CFString) }
-            .joined(separator: " ").lowercased().split(whereSeparator: { !$0.isLetter })
-        let targetButton: AXUIElement
-        switch command {
-        case .pause:
-            if label.contains("resume") && !label.contains("pause") {
-                return .sent
-            }
-            targetButton = pauseResumeButton
-        case .resume:
-            if label.contains("pause") && !label.contains("resume") {
-                return .sent
-            }
-            targetButton = pauseResumeButton
-        case .reset:
-            targetButton = cancelButton
-        case .start:
-            return .failed
-        }
-
-        guard AXUIElementPerformAction(targetButton, kAXPressAction as CFString) == .success else {
-            return .failed
-        }
-        try? await Task.sleep(for: .milliseconds(350))
-        return .sent
+    static func load(from clockURL: URL = URL(fileURLWithPath: "/System/Applications/Clock.app")) -> ClockLocalizedLabels {
+        load(bundle: Bundle(url: clockURL))
     }
 
-    private static func restoreFocusIfNeeded(previousApp: NSRunningApplication?, clockBundleID: String) {
-        if let previousApp,
-           previousApp.bundleIdentifier != clockBundleID,
-           NSWorkspace.shared.frontmostApplication?.bundleIdentifier == clockBundleID {
-            previousApp.activate()
+    static func load(bundle: Bundle?) -> ClockLocalizedLabels {
+        func localized(_ key: String) -> String? {
+            guard let value = bundle?.localizedString(forKey: key, value: missingSentinel, table: nil),
+                  !value.isEmpty,
+                  value != missingSentinel else {
+                return nil
+            }
+            return value
         }
+        return fromResolvedStrings(
+            timersTab: localized("TIMERS"),
+            timerTab: localized("TIMER"),
+            pauseLabel: localized("PAUSE_TIMER"),
+            resumeLabel: localized("RESUME_TIMER")
+        )
+    }
+
+    static func fromResolvedStrings(
+        timersTab: String?,
+        timerTab: String?,
+        pauseLabel: String?,
+        resumeLabel: String?
+    ) -> ClockLocalizedLabels {
+        var tabs: [String] = []
+        for candidate in [timersTab, timerTab, "Timers", "Timer"] {
+            guard let candidate, !candidate.isEmpty, !tabs.contains(candidate) else { continue }
+            tabs.append(candidate)
+        }
+        let rawPause = tokens(from: pauseLabel)
+        let rawResume = tokens(from: resumeLabel)
+        let shared = rawPause.intersection(rawResume)
+        let pause = rawPause.subtracting(shared).union(["pause"])
+        let resume = rawResume.subtracting(shared).union(["resume"])
+        return ClockLocalizedLabels(timerTabs: tabs, pauseTokens: pause, resumeTokens: resume)
+    }
+
+    static func tokens(from text: String?) -> Set<String> {
+        guard let text else { return [] }
+        return Set(
+            text.lowercased()
+                .split(whereSeparator: { !$0.isLetter })
+                .map(String.init)
+                .filter { !$0.isEmpty }
+        )
+    }
+
+    func isAlreadySatisfied(command: ClockCommand, labelText: String) -> Bool {
+        let labelTokens = Self.tokens(from: labelText)
+        let hasPause = !labelTokens.isDisjoint(with: pauseTokens)
+        let hasResume = !labelTokens.isDisjoint(with: resumeTokens)
+        switch command {
+        case .pause:
+            return hasResume && !hasPause
+        case .resume:
+            return hasPause && !hasResume
+        case .reset, .start:
+            return false
+        }
+    }
+}
+
+private enum ClockAXClient {
+    private static let queue = DispatchQueue(label: "NotchIsland.ClockAX", qos: .userInitiated)
+    private static let messagingTimeout: Float = 0.5
+
+    enum ProbeOutcome: Sendable, Equatable {
+        case waiting
+        case tabSelected
+        case alreadySatisfied
+        case pressed
+        case failed
+    }
+
+    static func hasWindow(pid: pid_t) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let appAX = applicationElement(pid: pid)
+                continuation.resume(returning: !windows(of: appAX).isEmpty)
+            }
+        }
+    }
+
+    static func setHidden(pid: pid_t) async {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let appAX = applicationElement(pid: pid)
+                AXUIElementSetAttributeValue(appAX, kAXHiddenAttribute as CFString, kCFBooleanTrue)
+                continuation.resume()
+            }
+        }
+    }
+
+    static func closeFirstWindow(pid: pid_t) async {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let appAX = applicationElement(pid: pid)
+                if let window = windows(of: appAX).first {
+                    closeWindow(window)
+                }
+                continuation.resume()
+            }
+        }
+    }
+
+    static func probeOrAct(
+        pid: pid_t,
+        command: ClockCommand,
+        selectedTab: Bool,
+        labels: ClockLocalizedLabels
+    ) async -> ProbeOutcome {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let appAX = applicationElement(pid: pid)
+                guard let window = windows(of: appAX).first else {
+                    continuation.resume(returning: .waiting)
+                    return
+                }
+                if let cancelButton = findButton(in: window, identifier: "CancelButton"),
+                   let pauseResumeButton = findButton(in: window, identifier: "PauseResumeButton"),
+                   isEnabled(cancelButton),
+                   command == .reset || isEnabled(pauseResumeButton) {
+                    let labelText = [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
+                        .compactMap { stringAttribute(pauseResumeButton, $0 as CFString) }
+                        .joined(separator: " ")
+                    let targetButton: AXUIElement
+                    switch command {
+                    case .pause, .resume:
+                        if labels.isAlreadySatisfied(command: command, labelText: labelText) {
+                            continuation.resume(returning: .alreadySatisfied)
+                            return
+                        }
+                        targetButton = pauseResumeButton
+                    case .reset:
+                        targetButton = cancelButton
+                    case .start:
+                        continuation.resume(returning: .failed)
+                        return
+                    }
+                    configureTimeout(targetButton)
+                    let status = AXUIElementPerformAction(targetButton, kAXPressAction as CFString)
+                    continuation.resume(returning: status == .success ? .pressed : .failed)
+                    return
+                }
+                if !selectedTab {
+                    for tabName in labels.timerTabs {
+                        if let tab = findRadioButton(in: window, description: tabName) {
+                            configureTimeout(tab)
+                            if AXUIElementPerformAction(tab, kAXPressAction as CFString) == .success {
+                                continuation.resume(returning: .tabSelected)
+                                return
+                            }
+                            break
+                        }
+                    }
+                }
+                continuation.resume(returning: .waiting)
+            }
+        }
+    }
+
+    private static func applicationElement(pid: pid_t) -> AXUIElement {
+        configureTimeout(AXUIElementCreateApplication(pid))
+    }
+
+    @discardableResult
+    private static func configureTimeout(_ element: AXUIElement) -> AXUIElement {
+        AXUIElementSetMessagingTimeout(element, messagingTimeout)
+        return element
     }
 
     private static func windows(of app: AXUIElement) -> [AXUIElement] {
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let list = value as? [AXUIElement] else { return [] }
-        return list
+        return list.map(configureTimeout)
     }
 
     private static func closeWindow(_ window: AXUIElement) {
@@ -220,7 +277,8 @@ private enum ClockAppBridge {
         if AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &closeButton) == .success,
            let button = closeButton,
            CFGetTypeID(button) == AXUIElementGetTypeID() {
-            AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+            let axButton = configureTimeout(button as! AXUIElement)
+            AXUIElementPerformAction(axButton, kAXPressAction as CFString)
         }
     }
 
@@ -228,7 +286,7 @@ private enum ClockAppBridge {
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
               let list = value as? [AXUIElement] else { return [] }
-        return list
+        return list.map(configureTimeout)
     }
 
     private static func stringAttribute(_ element: AXUIElement, _ attribute: CFString) -> String? {
@@ -246,6 +304,7 @@ private enum ClockAppBridge {
 
     private static func findButton(in root: AXUIElement, identifier: String, depth: Int = 0) -> AXUIElement? {
         guard depth < 24 else { return nil }
+        configureTimeout(root)
         if stringAttribute(root, kAXRoleAttribute as CFString) == kAXButtonRole as String,
            stringAttribute(root, kAXIdentifierAttribute as CFString) == identifier {
             return root
@@ -258,6 +317,7 @@ private enum ClockAppBridge {
 
     private static func findRadioButton(in root: AXUIElement, description: String, depth: Int = 0) -> AXUIElement? {
         guard depth < 24 else { return nil }
+        configureTimeout(root)
         if stringAttribute(root, kAXRoleAttribute as CFString) == kAXRadioButtonRole as String,
            stringAttribute(root, kAXDescriptionAttribute as CFString) == description {
             return root
@@ -266,6 +326,129 @@ private enum ClockAppBridge {
             if let match = findRadioButton(in: child, description: description, depth: depth + 1) { return match }
         }
         return nil
+    }
+}
+
+@MainActor
+private enum ClockAppBridge {
+    private static var didPromptAccessibility = false
+
+    static func perform(_ command: ClockCommand) async -> ClockCommand.Result {
+        guard AXIsProcessTrusted() else {
+            if !didPromptAccessibility {
+                didPromptAccessibility = true
+                let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+                AXIsProcessTrustedWithOptions(options)
+            }
+            return .needsAccessibility
+        }
+
+        let previousApp = NSWorkspace.shared.frontmostApplication
+        let clockBundleID = "com.apple.clock"
+        let clockURL = URL(fileURLWithPath: "/System/Applications/Clock.app")
+        let labels = ClockLocalizedLabels.load(from: clockURL)
+
+        var clockApp = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == clockBundleID }
+        let hadWindow: Bool
+        if let existing = clockApp {
+            hadWindow = await ClockAXClient.hasWindow(pid: existing.processIdentifier)
+        } else {
+            hadWindow = false
+        }
+
+        if !hadWindow {
+            let hiddenConfig = NSWorkspace.OpenConfiguration()
+            hiddenConfig.activates = false
+            hiddenConfig.hides = true
+            clockApp = try? await NSWorkspace.shared.openApplication(at: clockURL, configuration: hiddenConfig)
+            if let app = clockApp {
+                let pid = app.processIdentifier
+                await ClockAXClient.setHidden(pid: pid)
+                for _ in 0..<40 {
+                    if await ClockAXClient.hasWindow(pid: pid) { break }
+                    try? await Task.sleep(for: .milliseconds(40))
+                }
+                if !(await ClockAXClient.hasWindow(pid: pid)), let timerURL = URL(string: "clock-timer://") {
+                    _ = try? await NSWorkspace.shared.open(timerURL, configuration: hiddenConfig)
+                    await ClockAXClient.setHidden(pid: pid)
+                    for _ in 0..<40 {
+                        if await ClockAXClient.hasWindow(pid: pid) { break }
+                        try? await Task.sleep(for: .milliseconds(40))
+                    }
+                }
+            }
+        }
+
+        guard let clockApp else { return .failed }
+        let pid = clockApp.processIdentifier
+        if !hadWindow {
+            await ClockAXClient.setHidden(pid: pid)
+        }
+
+        guard await ClockAXClient.hasWindow(pid: pid) else {
+            restoreFocusIfNeeded(previousApp: previousApp, clockBundleID: clockBundleID)
+            return .failed
+        }
+
+        let result = await pressButton(
+            command: command,
+            clockApp: clockApp,
+            hadWindow: hadWindow,
+            labels: labels
+        )
+        if !hadWindow {
+            await ClockAXClient.closeFirstWindow(pid: pid)
+        }
+        restoreFocusIfNeeded(previousApp: previousApp, clockBundleID: clockBundleID)
+        return result
+    }
+
+    private static func pressButton(
+        command: ClockCommand,
+        clockApp: NSRunningApplication,
+        hadWindow: Bool,
+        labels: ClockLocalizedLabels
+    ) async -> ClockCommand.Result {
+        let pid = clockApp.processIdentifier
+        // Clock can expose disabled placeholders until its timer list finishes loading.
+        var selectedTab = false
+        for attempt in 0..<30 {
+            // Some versions of Clock don't populate their controls while hidden.
+            // Reveal only a window we opened, and only before any button press.
+            if attempt == 12 && !hadWindow {
+                clockApp.unhide()
+                selectedTab = false
+            }
+            let outcome = await ClockAXClient.probeOrAct(
+                pid: pid,
+                command: command,
+                selectedTab: selectedTab,
+                labels: labels
+            )
+            switch outcome {
+            case .alreadySatisfied:
+                return .sent
+            case .pressed:
+                try? await Task.sleep(for: .milliseconds(350))
+                return .sent
+            case .failed:
+                return .failed
+            case .tabSelected:
+                selectedTab = true
+                try? await Task.sleep(for: .milliseconds(70))
+            case .waiting:
+                try? await Task.sleep(for: .milliseconds(70))
+            }
+        }
+        return .failed
+    }
+
+    private static func restoreFocusIfNeeded(previousApp: NSRunningApplication?, clockBundleID: String) {
+        if let previousApp,
+           previousApp.bundleIdentifier != clockBundleID,
+           NSWorkspace.shared.frontmostApplication?.bundleIdentifier == clockBundleID {
+            previousApp.activate()
+        }
     }
 }
 

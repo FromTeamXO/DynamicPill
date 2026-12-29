@@ -36,6 +36,9 @@ struct PillWidthTransition: Layout {
     let progress: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count >= 2 else {
+            return subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        }
         let regular = subviews[0].sizeThatFits(.unspecified)
         let compact = subviews[1].sizeThatFits(.unspecified)
         return CGSize(width: regular.width + (compact.width - regular.width) * progress,
@@ -43,6 +46,10 @@ struct PillWidthTransition: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 2 else {
+            subviews.first?.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+            return
+        }
         for view in subviews {
             view.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
         }

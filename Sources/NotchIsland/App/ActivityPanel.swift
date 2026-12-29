@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -286,13 +287,25 @@ struct ActivityPanel: View {
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             pinTray()
             switchTab(to: .fileTray)
-            for provider in providers {
+            guard !providers.isEmpty else { return false }
+            let group = DispatchGroup()
+            let collected = OSAllocatedUnfairLock(initialState: [URL?](repeating: nil, count: providers.count))
+            for (index, provider) in providers.enumerated() {
+                group.enter()
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
                     guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
-                    Task { @MainActor in model.tray.addFiles(urls: [url]) }
+                    collected.withLock { $0[index] = url }
                 }
             }
-            return !providers.isEmpty
+            group.notify(queue: .main) {
+                let urls = collected.withLock { $0.compactMap { $0 } }
+                guard !urls.isEmpty else { return }
+                MainActor.assumeIsolated {
+                    _ = model.tray.addFiles(urls: urls)
+                }
+            }
+            return true
         }
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()

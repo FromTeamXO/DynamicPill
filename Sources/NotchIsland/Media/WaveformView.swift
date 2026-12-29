@@ -9,9 +9,39 @@ import SwiftUI
     private var samplePosition = -1.0
     private var previousTitle = ""
     private let beatMonitor: AudioBeatMonitor?
+    private let defaults: UserDefaults
+    private var allowPlaybackAnalysis: Bool
+    nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
 
-    init(liveAudio: Bool = false) {
+    init(liveAudio: Bool = false, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         beatMonitor = liveAudio ? AudioBeatMonitor() : nil
+        allowPlaybackAnalysis = defaults.bool(forKey: "allowPlaybackAnalysis")
+        if liveAudio {
+            defaultsObserver = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: defaults,
+                queue: nil
+            ) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.allowPlaybackAnalysis = self.defaults.bool(forKey: "allowPlaybackAnalysis")
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.allowPlaybackAnalysis = self.defaults.bool(forKey: "allowPlaybackAnalysis")
+                    }
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+        }
     }
 
     func reset() {
@@ -44,7 +74,7 @@ import SwiftUI
         }
 
         if let beatMonitor {
-            if UserDefaults.standard.bool(forKey: "allowPlaybackAnalysis") {
+            if allowPlaybackAnalysis {
                 beatMonitor.ensureStarted(now: now)
                 if let liveBands = beatMonitor.sampleBands(now: now) {
                     approach(liveBands)
