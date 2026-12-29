@@ -14,6 +14,19 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 [Install the app](#install-and-launch) · [Connect Spotify](#spotify-setup) · [Set up Safari](#safari-playback) · [Learn the gestures](#two-finger-swipes) · [Build from source](#build-from-source)
 
+## Animated demos
+
+Hover over the pill to reveal the song title. Move away to return to the compact player.
+
+<img src="docs/hover.gif" width="356" alt="The pill expands from album art and music bars to show After the Rain, then contracts as the pointer leaves.">
+
+| Switch players | Open synced lyrics |
+| --- | --- |
+| Click the card underneath to bring its controls forward, or swipe vertically with two fingers. | Click the speech bubble to follow the highlighted line. Click again to close the drawer. |
+| <img src="docs/cards.gif" width="356" alt="The pointer selects Music behind Spotify, then switches back to Spotify."> | <img src="docs/lyrics.gif" width="356" alt="The lyrics drawer slides open, highlights successive lines in time with playback and retracts."> |
+
+*These loops use sample playback and a simulated pointer. [View still screenshots](#screenshots).*
+
 ## Screenshots
 
 | Spotify playback | Stacked players |
