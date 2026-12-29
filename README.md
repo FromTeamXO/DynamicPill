@@ -12,28 +12,32 @@ A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to re
 
 **New in 3.13.0** · Spotify album covers and playback timing, direct controls for more players, fewer idle browser cards and quick access to Music and Spotify. [Set up your players](#other-players).
 
-[Install the app](#install-and-launch) · [Set up Safari](#safari-playback) · [Learn the gestures](#two-finger-swipes) · [Build from source](#build-from-source)
+[Install the app](#install-and-launch) · [Connect Spotify](#spotify-setup) · [Set up Safari](#safari-playback) · [Learn the gestures](#two-finger-swipes) · [Build from source](#build-from-source)
 
 ## Screenshots
 
-| Synced lyrics | File Tray |
+| Spotify playback | Stacked players |
 | --- | --- |
-| ![Music with sample synced lyrics](docs/live.png) | <img src="docs/tray.png" width="320" alt="File Tray"> |
+| <a href="docs/spotify.png"><img src="docs/spotify.png" width="356" alt="Album cover, progress, ten-second jumps and lyrics button"></a> | <a href="docs/cards.png"><img src="docs/cards.png" width="356" alt="Spotify playing in front of a selectable Music card"></a> |
+
+| Quick access when idle | File Tray |
+| --- | --- |
+| <a href="docs/idle.png"><img src="docs/idle.png" width="356" alt="Music and Spotify launch buttons below Not Playing"></a> | <a href="docs/tray.png"><img src="docs/tray.png" width="356" alt="File Tray with Paste and AirDrop controls"></a> |
 
 <details>
-<summary>View the music player, welcome screen, settings and battery controls</summary>
+<summary>View lyrics, player connections, onboarding and power controls</summary>
 
-| Music player | First launch |
+| Synced lyrics | Player connections and gestures |
 | --- | --- |
-| [![Compact player with artwork, track progress and playback controls](docs/player.png)](docs/player.png) | [![Welcome screen with optional permissions and idle battery preferences](docs/welcome.png)](docs/welcome.png) |
+| <a href="docs/live.png"><img src="docs/live.png" width="356" alt="Timed lyrics below the Spotify player"></a> | <a href="docs/settings.png"><img src="docs/settings.png" width="356" alt="Connect player menu, lyrics toggle and two-finger swipe settings"></a> |
 
-| Pill settings | Battery and energy modes |
+| First launch | Battery and energy modes |
 | --- | --- |
-| [![Track and volume swipe settings with separate inversion controls](docs/settings.png)](docs/settings.png) | [![Power adapter, charging status and available energy modes](docs/energy.png)](docs/energy.png) |
+| <a href="docs/welcome.png"><img src="docs/welcome.png" width="356" alt="Optional permissions and idle battery preference"></a> | <a href="docs/energy.png"><img src="docs/energy.png" width="356" alt="Power adapter, charging status and available energy modes"></a> |
 
 </details>
 
-*Screenshots use sample music, files and device states. Select an image to see it at full size.*
+*Select an image to view it at full size. The player screenshots use sample tracks and artwork.*
 
 ## Install and launch
 
@@ -81,19 +85,25 @@ Select **Always show battery % when idle** from the pill settings to keep the ch
 
 ## Using the pill
 
+### Spotify setup
+
+1. Open the Spotify desktop app and play a track.
+2. Click the pill and choose **••• → Connect player… → Spotify**. Allow Dynamic Pill to control Spotify when macOS asks.
+3. Open the **Music** tab. The player uses Spotify’s position to follow pauses, seeks and repeats. If macOS omits the cover, Dynamic Pill requests it from Spotify and keeps recent covers in memory.
+
+**Seeing the Spotify logo instead of a cover?** Check **System Settings → Privacy & Security → Automation → Dynamic Pill → Spotify**. If Spotify is missing, open the desktop app and use **Connect player…** again. The logo stays visible when artwork is unavailable.
+
 ### Synced lyrics
 
-Open the Music tab and click the speech bubble. Timed lyrics follow playback. Click a line to seek in supported players, or pin the panel to keep it visible. Some tracks have plain text only, are instrumental or have no lyrics available.
+Open the Music tab and click the speech bubble. Timed lyrics follow playback. Scroll to read ahead and the view returns to the current line after a short pause. Click a line to seek in supported players, or pin the panel to keep it visible. Some tracks have plain text only, are instrumental or have no lyrics available.
 
-The lyrics button is enabled by default. You can hide it from the ••• menu. See [privacy details](PRIVACY.md) for the track information sent to LRCLIB.
+Close and reopen the lyrics drawer to retry a missing lookup. The lyrics button is enabled by default. You can hide it from the ••• menu. See [privacy details](PRIVACY.md) for the track information sent to LRCLIB.
 
 ### Switch players
 
-<img src="docs/cards.png" width="320" alt="Sample Safari stream with a selectable Music card behind it">
+When several apps are playing, click a card behind the front player or swipe vertically over the stack. Up to two other cards appear behind the front player. Choose **More players** to reach the rest.
 
-Pause Music while another app plays and the pill follows the active player.
-
-When multiple apps play, a badge on the artwork shows how many are active. Click a card behind the front player to select it, or swipe vertically over the stack. If you pause a browser video from the pill, you can bring its card back to resume it. Keep the same tab and video open.
+Pause Music to follow another active player. If you pause a browser video from the pill, select its card again to resume. Keep the same tab and video open.
 
 Each browser gets one card. macOS 14.2 or later can identify some players by audio activity alone. You may see the app name and **Audio output** even when the page has no track details. A browser audio session alone no longer creates a card. Dynamic Pill looks for active Now Playing information or verifies playback in the selected tab. If the player offers **Open**, use the app’s own controls.
 
@@ -118,17 +128,21 @@ In **••• → Two-finger swipes**, enable or invert **Tracks** and **Volume
 
 ### Other players
 
-When playback is idle, use the Music and Spotify shortcuts in the Music tab. Select **••• → Connect player…** to authorize a player. Connect Spotify to load missing album art and keep lyrics aligned with the player position after seeking or repeating a track. Spotify and VLC support previous, next, play/pause and ten-second jumps. Drag the progress bar when the duration is available.
+When nothing is playing, open the **Music** tab and click **Music** or **Spotify** to launch that player. To connect a desktop app, open it first, then choose **••• → Connect player…**.
 
-Safari and compatible Chromium browsers use the selected tab. Direct control requires Automation and JavaScript from Apple Events. Seekable audio and video support ten-second jumps. Previous and next use YouTube’s player buttons when available. Site and browser support varies. Other apps depend on macOS Now Playing support.
+| Player | Available controls |
+| --- | --- |
+| [Spotify](#spotify-setup) and VLC | Previous, next, play/pause and ten-second jumps. Drag the progress bar when the duration is available. |
+| [Safari](#safari-playback) and compatible Chromium browsers | Play/pause in the selected tab and ten-second jumps on seekable media. Previous and next use YouTube’s buttons when available. Direct controls require Automation and JavaScript from Apple Events. |
+| Other apps | Playback controls depend on macOS Now Playing support. Choose **Open** to use the original app when direct controls are unavailable. |
 
 ### Activities
 
 | Activity | What to try |
 | --- | --- |
-| Music | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. The bars use a gentle fallback when playback audio is unavailable. |
+| [Music](docs/player.png) | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. The bars use a gentle fallback when playback audio is unavailable. |
 | Clock | Start, pause, resume or cancel timers in the Mac Clock app. The ring tracks remaining time and shows a pause symbol when paused. |
-| File Tray | Drop files onto the pill or paste them into the panel. Select AirDrop and choose a recipient in the system sharing window. |
+| File Tray | Drop files onto the pill or use **Paste** for copied files, text or images. Click the AirDrop icon on one file or **AirDrop All** for the whole tray, then choose a recipient. |
 | Power | Click the battery readout to inspect the power source, charge status and high-CPU apps. A bolt means external power is connected, even when charging is on hold. |
 | Crowded menu bar | The pill shrinks to icons as space runs out. Select **Icons only** in the panel menu to keep it compact. macOS controls final placement. |
 
