@@ -5,66 +5,118 @@ import os
 
 /// Captures system playback audio via CoreAudio Process Taps (macOS 14.2+)
 /// when permitted, or provides pure spectral analysis of sample buffers for tests.
-final class AudioBeatMonitor: @unchecked Sendable {
+final class AudioBeatMonitor: Sendable {
     private static let fftSize = 1024
     private static let log2N: vDSP_Length = 10
     private static let halfN = fftSize / 2
 
-    private struct BufferState {
+    private struct BufferState: Sendable {
         var ring = [Float](repeating: 0, count: AudioBeatMonitor.fftSize)
         var writeIndex = 0
         var lastNonZeroTime: Double = -100
         var sampleRate: Double = 48_000
     }
 
+    private struct LifecycleState: Sendable {
+        var tapID: AudioObjectID = kAudioObjectUnknown
+        var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
+        var ioProcID: AudioDeviceIOProcID?
+        var started = false
+        var isStarting = false
+        var generation: UInt64 = 0
+        var lastAttemptTime: Double = -100
+    }
+
     private let lock = OSAllocatedUnfairLock(initialState: BufferState())
+    private let lifecycleLock = OSAllocatedUnfairLock(initialState: LifecycleState())
     private let analyzer = SpectralBeatAnalyzer()
-    private var tapID: AudioObjectID = kAudioObjectUnknown
-    private var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
-    private var ioProcID: AudioDeviceIOProcID?
-    private var started = false
-    private var lastAttemptTime: Double = -100
 
     func ensureStarted(now: Double = ProcessInfo.processInfo.systemUptime) {
-        guard !started, now - lastAttemptTime > 5 else { return }
-        lastAttemptTime = now
+        let startGeneration: UInt64? = lifecycleLock.withLock { state in
+            guard !state.started, !state.isStarting, now - state.lastAttemptTime > 5 else {
+                return nil
+            }
+            state.lastAttemptTime = now
+            state.isStarting = true
+            return state.generation
+        }
+        guard let startGeneration else { return }
         if #available(macOS 14.2, *) {
-            startProcessTap()
+            startProcessTap(expectedGeneration: startGeneration)
+        } else {
+            lifecycleLock.withLock { state in
+                state.isStarting = false
+            }
         }
     }
 
     func stop() {
-        guard started || ioProcID != nil || tapID != kAudioObjectUnknown || aggregateDeviceID != kAudioObjectUnknown else { return }
-        if let proc = ioProcID, aggregateDeviceID != kAudioObjectUnknown {
-            AudioDeviceStop(aggregateDeviceID, proc)
-            AudioDeviceDestroyIOProcID(aggregateDeviceID, proc)
-        }
-        ioProcID = nil
-        if aggregateDeviceID != kAudioObjectUnknown {
-            AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
-        }
-        aggregateDeviceID = kAudioObjectUnknown
-        if tapID != kAudioObjectUnknown {
-            if #available(macOS 14.2, *) {
-                AudioHardwareDestroyProcessTap(tapID)
+        let resources: (tapID: AudioObjectID, aggregateDeviceID: AudioObjectID, ioProcID: AudioDeviceIOProcID?)? =
+            lifecycleLock.withLock { state in
+                if state.isStarting {
+                    state.generation &+= 1
+                }
+                let hasResources = state.started || state.ioProcID != nil || state.tapID != kAudioObjectUnknown || state.aggregateDeviceID != kAudioObjectUnknown
+                guard hasResources else { return nil }
+                let snapshot = (state.tapID, state.aggregateDeviceID, state.ioProcID)
+                state.tapID = kAudioObjectUnknown
+                state.aggregateDeviceID = kAudioObjectUnknown
+                state.ioProcID = nil
+                state.started = false
+                return snapshot
             }
-        }
-        tapID = kAudioObjectUnknown
-        started = false
-        lock.withLock { state in
-            state.ring = [Float](repeating: 0, count: Self.fftSize)
-            state.writeIndex = 0
-            state.lastNonZeroTime = -100
-        }
-        analyzer.reset()
+        guard let resources else { return }
+        // Destroy CoreAudio objects outside both locks so tearing down the IOProc cannot
+        // deadlock with ingest(samples:) acquiring `lock` on the real-time audio thread.
+        destroyTapResources(tapID: resources.tapID,
+                            aggregateDeviceID: resources.aggregateDeviceID,
+                            ioProcID: resources.ioProcID)
+        resetBufferAndAnalyzer()
     }
 
     deinit {
         stop()
     }
 
+    private func destroyTapResources(tapID: AudioObjectID,
+                                     aggregateDeviceID: AudioObjectID,
+                                     ioProcID: AudioDeviceIOProcID?) {
+        if let proc = ioProcID, aggregateDeviceID != kAudioObjectUnknown {
+            AudioDeviceStop(aggregateDeviceID, proc)
+            AudioDeviceDestroyIOProcID(aggregateDeviceID, proc)
+        }
+        if aggregateDeviceID != kAudioObjectUnknown {
+            AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
+        }
+        if tapID != kAudioObjectUnknown {
+            if #available(macOS 14.2, *) {
+                AudioHardwareDestroyProcessTap(tapID)
+            }
+        }
+    }
+
+    private func resetBufferAndAnalyzer() {
+        lock.withLock { state in
+            for i in state.ring.indices {
+                state.ring[i] = 0
+            }
+            state.writeIndex = 0
+            state.lastNonZeroTime = -100
+        }
+        analyzer.reset()
+    }
+
     @available(macOS 14.2, *)
-    private func startProcessTap() {
+    private func startProcessTap(expectedGeneration: UInt64) {
+        var committed = false
+        defer {
+            if !committed {
+                lifecycleLock.withLock { state in
+                    state.isStarting = false
+                }
+            }
+        }
+
         let tapDesc = CATapDescription(monoGlobalTapButExcludeProcesses: [])
         tapDesc.name = "Dynamic Pill Beat Tap"
         tapDesc.muteBehavior = .unmuted
@@ -123,7 +175,7 @@ final class AudioBeatMonitor: @unchecked Sendable {
             return
         }
 
-        guard AudioDeviceStart(deviceID, procID) == noErr else {
+        guard lifecycleLock.withLock({ $0.generation == expectedGeneration }) else {
             AudioDeviceDestroyIOProcID(deviceID, procID)
             AudioHardwareDestroyAggregateDevice(deviceID)
             AudioHardwareDestroyProcessTap(createdTap)
@@ -134,10 +186,35 @@ final class AudioBeatMonitor: @unchecked Sendable {
         lock.withLock { state in
             state.sampleRate = resolvedRate
         }
-        tapID = createdTap
-        aggregateDeviceID = deviceID
-        ioProcID = procID
-        started = true
+
+        guard AudioDeviceStart(deviceID, procID) == noErr else {
+            AudioDeviceDestroyIOProcID(deviceID, procID)
+            AudioHardwareDestroyAggregateDevice(deviceID)
+            AudioHardwareDestroyProcessTap(createdTap)
+            return
+        }
+
+        let finalTap = createdTap
+        let finalDevice = deviceID
+        let accepted = lifecycleLock.withLock { state -> Bool in
+            state.isStarting = false
+            guard state.generation == expectedGeneration else {
+                return false
+            }
+            state.tapID = finalTap
+            state.aggregateDeviceID = finalDevice
+            state.ioProcID = procID
+            state.started = true
+            return true
+        }
+        committed = true
+        if !accepted {
+            destroyTapResources(tapID: finalTap, aggregateDeviceID: finalDevice, ioProcID: procID)
+            let shouldReset = lifecycleLock.withLock { !$0.started && !$0.isStarting }
+            if shouldReset {
+                resetBufferAndAnalyzer()
+            }
+        }
     }
 
     private func ingest(samples: UnsafeBufferPointer<Float>) {
@@ -192,10 +269,17 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
         (2800, 8500, 2.40)  // Hi-hat / Air
     ]
 
+    private struct State: Sendable {
+        var energyAvg = [Float](repeating: 0.008, count: 5)
+        var agcPeak: Float = 0.04
+    }
+
+    // `window` and `fftSetup` are immutable after `init()` and only destroyed in `deinit`.
+    // Accelerate FFT execution requires only read-only access to `fftSetup`, and all scratch
+    // buffers in `analyze` are local per call. Mutable smoothing state is guarded by `stateLock`.
     private let window: [Float]
     private let fftSetup: FFTSetup?
-    private var energyAvg = [Float](repeating: 0.008, count: 5)
-    private var agcPeak: Float = 0.04
+    private let stateLock = OSAllocatedUnfairLock(initialState: State())
 
     init() {
         window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized,
@@ -210,8 +294,12 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
     }
 
     func reset() {
-        energyAvg = [Float](repeating: 0.008, count: 5)
-        agcPeak = 0.04
+        stateLock.withLock { state in
+            for i in state.energyAvg.indices {
+                state.energyAvg[i] = 0.008
+            }
+            state.agcPeak = 0.04
+        }
     }
 
     func analyze(samples: [Float], sampleRate: Double) -> [CGFloat] {
@@ -249,16 +337,21 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
             rawBands[bandIndex] = sqrt(max(0, mean)) * range.2
         }
 
-        let frameMax = rawBands.max() ?? 0
-        agcPeak = max(0.012, max(frameMax, agcPeak * 0.985))
+        let bands = rawBands
+        let frameMax = bands.max() ?? 0
+        return stateLock.withLock { state in
+            let nextPeak = max(0.012, max(frameMax, state.agcPeak * 0.985))
+            state.agcPeak = nextPeak
 
-        return (0..<5).map { i in
-            let energy = rawBands[i]
-            energyAvg[i] = energyAvg[i] * 0.88 + energy * 0.12
-            let normalized = min(1.0, energy / max(agcPeak, 0.012))
-            let onsetBoost = max(0, (energy / max(energyAvg[i], 0.002)) - 1.0) * 0.28
-            let shaped = min(1.0, pow(normalized, 0.72) + onsetBoost)
-            return CGFloat(min(1.0, max(0.08, shaped)))
+            return (0..<5).map { i in
+                let energy = bands[i]
+                let avg = state.energyAvg[i] * 0.88 + energy * 0.12
+                state.energyAvg[i] = avg
+                let normalized = min(1.0, energy / max(nextPeak, 0.012))
+                let onsetBoost = max(0, (energy / max(avg, 0.002)) - 1.0) * 0.28
+                let shaped = min(1.0, pow(normalized, 0.72) + onsetBoost)
+                return CGFloat(min(1.0, max(0.08, shaped)))
+            }
         }
     }
 }

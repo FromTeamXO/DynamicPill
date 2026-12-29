@@ -143,6 +143,81 @@ private struct InlineLyricRowView: View {
     }
 }
 
+struct WindowScreenObserver: NSViewRepresentable {
+    let onScreenChange: (CGFloat?) -> Void
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onScreenChange = onScreenChange
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onScreenChange = onScreenChange
+        nsView.scheduleScreenReport()
+    }
+
+    static func dismantleNSView(_ nsView: ObserverView, coordinator: ()) {
+        nsView.stopObserving()
+    }
+
+    final class ObserverView: NSView {
+        var onScreenChange: ((CGFloat?) -> Void)?
+        private weak var observedWindow: NSWindow?
+        nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
+        private var lastReportedHeight: CGFloat?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            rebindWindowObserver()
+            scheduleScreenReport()
+        }
+
+        private func rebindWindowObserver() {
+            guard observedWindow !== window else { return }
+            stopObserving()
+            observedWindow = window
+            guard let window else { return }
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeScreenNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.reportScreenIfChanged()
+                }
+            }
+        }
+
+        func scheduleScreenReport() {
+            DispatchQueue.main.async { [weak self] in
+                self?.reportScreenIfChanged()
+            }
+        }
+
+        private func reportScreenIfChanged() {
+            let height = window?.screen?.visibleFrame.height
+            guard height != lastReportedHeight else { return }
+            lastReportedHeight = height
+            onScreenChange?(height)
+        }
+
+        func stopObserving() {
+            if let screenObserver {
+                NotificationCenter.default.removeObserver(screenObserver)
+                self.screenObserver = nil
+            }
+            observedWindow = nil
+        }
+
+        deinit {
+            if let screenObserver {
+                NotificationCenter.default.removeObserver(screenObserver)
+            }
+        }
+    }
+}
+
 struct InlineLyricsSection: View {
     @ObservedObject var media: MediaRemoteController
     @ObservedObject var lyrics: LyricsController
@@ -151,17 +226,12 @@ struct InlineLyricsSection: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
-    @State private var displayElapsed: TimeInterval = 0
+    @State private var isLyricsListVisible = false
+    let drawerHeight: CGFloat
     @State private var manualScrollUntil: Date = .distantPast
     @State private var pendingScrollTask: Task<Void, Never>?
 
-    private let syncTimer = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
     private var state: NowPlayingState { media.state }
-
-    private var drawerHeight: CGFloat {
-        let visible = NSScreen.main?.visibleFrame.height ?? 900
-        return min(max(round(visible - 320), 340), 470)
-    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -216,24 +286,15 @@ struct InlineLyricsSection: View {
             }
         }
         .onAppear {
-            displayElapsed = lyrics.interpolatedElapsed()
-            lyrics.updateActiveLine(at: displayElapsed)
+            lyrics.updateActiveLine(at: lyrics.interpolatedElapsed())
         }
-        .onReceive(syncTimer) { _ in
-            guard lyrics.isPanelOpen else { return }
-            let nowElapsed = lyrics.interpolatedElapsed()
-            if abs(nowElapsed - displayElapsed) > 0.04 || state.isPlaying {
-                displayElapsed = nowElapsed
-            }
-            lyrics.updateActiveLine(at: nowElapsed)
-        }
-        .onChange(of: state.elapsedTime) { _, newValue in
-            displayElapsed = newValue
-            lyrics.updateActiveLine(at: newValue)
+        .onDisappear {
+            isLyricsListVisible = false
+            pendingScrollTask?.cancel()
+            pendingScrollTask = nil
         }
         .onChange(of: media.trackChangeToken) { _, _ in
             manualScrollUntil = .distantPast
-            displayElapsed = state.elapsedTime
         }
     }
 
@@ -299,11 +360,10 @@ struct InlineLyricsSection: View {
                             index: index,
                             activeIndex: lyrics.activeIndex,
                             isPlaying: state.isPlaying,
-                            canSeek: media.canControl,
+                            canSeek: media.canTransport,
                             reduceMotion: reduceMotion
                         ) {
                             manualScrollUntil = .distantPast
-                            displayElapsed = line.time
                             lyrics.seek(to: line)
                             scrollToLine(line.id, proxy: proxy, animated: !reduceMotion)
                         }
@@ -330,21 +390,39 @@ struct InlineLyricsSection: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 8).onChanged { _ in
                     manualScrollUntil = Date().addingTimeInterval(3.5)
+                    pendingScrollTask?.cancel()
+                    pendingScrollTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(3500))
+                        guard !Task.isCancelled, isLyricsListVisible,
+                              let active = lyrics.activeIndex, lines.indices.contains(active) else { return }
+                        scrollToLine(lines[active].id, proxy: proxy, animated: !reduceMotion)
+                    }
                 }
             )
             .onAppear {
+                isLyricsListVisible = true
                 if let active = lyrics.activeIndex, lines.indices.contains(active) {
-                    DispatchQueue.main.async {
-                        scrollToLine(lines[active].id, proxy: proxy, animated: false)
+                    let id = lines[active].id
+                    pendingScrollTask?.cancel()
+                    pendingScrollTask = Task { @MainActor in
+                        await Task.yield()
+                        guard !Task.isCancelled, isLyricsListVisible else { return }
+                        scrollToLine(id, proxy: proxy, animated: false)
                     }
                 }
             }
+            .onDisappear {
+                isLyricsListVisible = false
+                pendingScrollTask?.cancel()
+                pendingScrollTask = nil
+            }
             .onChange(of: lyrics.activeIndex) { _, newIndex in
-                guard Date() >= manualScrollUntil,
+                guard isLyricsListVisible, Date() >= manualScrollUntil,
                       let newIndex, lines.indices.contains(newIndex) else { return }
                 let id = lines[newIndex].id
                 pendingScrollTask?.cancel()
                 pendingScrollTask = Task { @MainActor in
+                    guard !Task.isCancelled, isLyricsListVisible else { return }
                     scrollToLine(id, proxy: proxy, animated: !reduceMotion)
                 }
             }
@@ -354,7 +432,7 @@ struct InlineLyricsSection: View {
     private func scrollToLine(_ id: String, proxy: ScrollViewProxy, animated: Bool) {
         let anchor = UnitPoint(x: 0.5, y: 0.14)
         if animated {
-            withAnimation(.spring(response: 0.50, dampingFraction: 0.88)) {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.92)) {
                 proxy.scrollTo(id, anchor: anchor)
             }
         } else {

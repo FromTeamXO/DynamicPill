@@ -11,9 +11,28 @@ final class SensorActivityMonitor: ObservableObject {
     var hasActiveSensor: Bool { isCameraActive || isMicrophoneActive }
 
     nonisolated(unsafe) private var pollTimer: Timer?
+    private var powerLifecycle: SystemPowerLifecycle?
 
     init() {
         checkSensors()
+        startPolling()
+        powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
+            guard let self else { return }
+            if suspended {
+                stopPolling()
+            } else {
+                checkSensors()
+                startPolling()
+            }
+        }
+    }
+
+    deinit {
+        pollTimer?.invalidate()
+    }
+
+    private func startPolling() {
+        guard pollTimer == nil else { return }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.checkSensors()
@@ -21,8 +40,9 @@ final class SensorActivityMonitor: ObservableObject {
         }
     }
 
-    deinit {
+    private func stopPolling() {
         pollTimer?.invalidate()
+        pollTimer = nil
     }
 
     private func checkSensors() {

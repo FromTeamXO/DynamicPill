@@ -24,6 +24,17 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
                                   trayDirectory: checking ? fixture.appendingPathComponent("Tray") : nil)
         let controller = ActivityBar(model: model)
         bar = controller
+        if CommandLine.arguments.contains("--check-spotify") {
+            Task { @MainActor in
+                for _ in 0..<5 {
+                    try? await Task.sleep(for: .seconds(3))
+                    let media = model.media
+                    let player = ([media.state] + media.otherPlayers).first { $0.sourceBundleID == PlaybackDeck.spotify }
+                    let status = "Spotify authorized=\(PlayerCommand.authorized(PlaybackDeck.spotify)) cover=\(player?.artwork != nil) position=\(player?.elapsedTime ?? -1) lyricsClock=\(model.lyrics.interpolatedElapsed())\n"
+                    FileHandle.standardError.write(Data(status.utf8))
+                }
+            }
+        }
         if CommandLine.arguments.contains("--request-safari") {
             WelcomeWindow.shared.show(model)
             model.media.requestSafariAccess()
@@ -87,6 +98,39 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
 // item. No screen-sized panel, notch coordinates, or notch overlays are needed.
 private final class PillImage: NSImageView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    // The resting pill only changes five small shapes. Reuse its rendered
+    // background instead of rasterizing artwork and gradients on every beat.
+    private var meters: [CALayer] = []
+    var meterOrigin: CGFloat?
+    func updateMeters(_ values: [CGFloat]) {
+        guard meterOrigin != nil || !meters.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let origin = meterOrigin, let image else {
+            for meter in meters { meter.isHidden = true }
+            return
+        }
+        let width: CGFloat = 2.15
+        if meters.isEmpty {
+            wantsLayer = true
+            meters = (0..<5).map { _ in
+                let meter = CALayer()
+                meter.backgroundColor = NSColor.white.withAlphaComponent(0.76).cgColor
+                meter.zPosition = 1 // Above the backing image, including after AppKit relayout.
+                meter.cornerRadius = width / 2
+                layer?.addSublayer(meter)
+                return meter
+            }
+        }
+        for (index, meter) in meters.enumerated() {
+            let height = WaveformView.barHeight(index, factor: values[index], width: width, height: 15)
+            let x = bounds.maxX - image.size.width + origin + CGFloat(index) * width * 1.65
+            meter.isHidden = false
+            meter.frame = CGRect(x: x, y: bounds.midY - height / 2, width: width, height: height)
+        }
+    }
 }
 
 @MainActor
@@ -107,8 +151,10 @@ final class ActivityBar: NSObject {
     private var lastHeight: CGFloat = 0
     private var observations = Set<AnyCancellable>()
     private var compactUpdates: AnyCancellable?
+    private var pointerTimer: AnyCancellable?
     private var visualizer: AnyCancellable?
     private var visualizerRate = 0
+    private var powerLifecycle: SystemPowerLifecycle?
     private let levels = MusicLevels(liveAudio: !CommandLine.arguments.contains("--check-activities"))
     private var outlinePhase: Double = 0
     private var changedFrames = 0
@@ -154,7 +200,10 @@ final class ActivityBar: NSObject {
         artwork.setAccessibilityElement(false)
         surface.addSubview(artwork)
         localScroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            self?.handlePillScroll(event) == true ? nil : event
+            let handled = MainActor.assumeIsolated {
+                self?.handlePillScroll(event) == true
+            }
+            return handled ? nil : event
         }
         // A hosted status button can be shorter than its visible capsule.
         let receiver = FileReceiver(frame: surface.bounds)
@@ -170,11 +219,29 @@ final class ActivityBar: NSObject {
             guard let self, let button = self.item.button else { return }
             self.startDisplayLink(with: button)
         }
+        model.lyrics.requestDrawerFrames = { [weak self] in
+            guard let self else { return }
+            if reducedMotion || !popup.isShown {
+                model.lyrics.advanceDrawer(seconds: 0, finish: true)
+            } else {
+                popup.requestFrames?()
+            }
+        }
         popup.onPaste = { [weak self] in self?.pasteToTray() }
         // The hosted status item may never receive NSTrackingArea events.
         // Sampling just the cursor position needs no input-monitoring access.
-        Timer.publish(every: 0.05, tolerance: 0.008, on: .main, in: .common)
-            .autoconnect().sink { [weak self] _ in self?.samplePointer() }.store(in: &observations)
+        startPointerTimer()
+        powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
+            guard let self else { return }
+            if suspended {
+                self.stopPointerTimer()
+                self.visualizer = nil
+            } else {
+                self.refitIfNeeded()
+                self.syncWaveform()
+                self.startPointerTimer()
+            }
+        }
         popup.appearance = NSAppearance(named: .darkAqua)
         popup.onWillClose = { [weak self] in self?.handlePanelWillClose() }
         popup.onDidClose = { [weak self] in self?.handlePanelDidClose() }
@@ -329,6 +396,17 @@ final class ActivityBar: NSObject {
         if changed { draw() }
     }
 
+    private func startPointerTimer() {
+        guard pointerTimer == nil else { return }
+        pointerTimer = Timer.publish(every: 0.05, tolerance: 0.008, on: .main, in: .common)
+            .autoconnect().sink { [weak self] _ in self?.samplePointer() }
+    }
+
+    private func stopPointerTimer() {
+        pointerTimer?.cancel()
+        pointerTimer = nil
+    }
+
     private func syncWaveform() {
         let musicActive = compact.showMusic && !reducedMotion
         let outlineActive = compact.outlineMode != .none && !reducedMotion
@@ -336,24 +414,34 @@ final class ActivityBar: NSObject {
         if !musicActive { levels.reset() }
         if !outlineActive { outlinePhase = 0 }
 
-        guard musicActive || outlineActive || (compact.transfer && compact.transferStatus == .active && !reducedMotion) else {
+        guard powerLifecycle?.isSuspended != true,
+              musicActive || outlineActive || (compact.transfer && compact.transferStatus == .active && !reducedMotion) else {
             visualizer = nil
             return
         }
-        let rate = musicActive && !ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 30
+        let rate = ProcessInfo.processInfo.isLowPowerModeEnabled ? 20 : 30
         guard visualizer == nil || rate != visualizerRate else { return }
         visualizerRate = rate
         visualizer = Timer.publish(every: 1.0 / Double(rate), tolerance: 0.002, on: .main, in: .common)
             .autoconnect().sink { [weak self] _ in
                 guard let self, self.item.isVisible else { return }
                 var needsRedraw = self.compact.transfer && self.compact.transferStatus == .active && !self.reducedMotion
-                if self.compact.showMusic && !self.reducedMotion {
+                let barsVisible = self.compression < 1 && self.fitted.showBars &&
+                    self.item.button?.window?.occlusionState.contains(.visible) == true
+                if self.compact.showMusic && !self.reducedMotion && (barsVisible || self.popup.isShown) {
                     let old = self.levels.bars
                     self.levels.tick(self.model.media.state, tempo: self.model.media.musicActive ? self.model.media.tempo : 0)
                     if old != self.levels.bars {
                         self.changedFrames &+= 1
-                        if self.compression < 1 && self.fitted.showBars { needsRedraw = true }
+                        if self.artwork.meterOrigin != nil {
+                            self.artwork.updateMeters(self.levels.bars)
+                        } else if self.compression < 1 && self.fitted.showBars {
+                            needsRedraw = true
+                        }
                     }
+                }
+                if self.compact.showMusic && !barsVisible && !self.popup.isShown {
+                    self.levels.reset()
                 }
                 if self.reveal > 0 && self.compact.showMusic && !self.reducedMotion {
                     needsRedraw = true
@@ -368,7 +456,7 @@ final class ActivityBar: NSObject {
 
     private func draw() {
         guard let button = item.button else { return }
-        let pill = ActivityPill(state: fitted, bars: levels.bars, height: lastHeight,
+        var pill = ActivityPill(state: fitted, bars: levels.bars, height: lastHeight,
                                 dropReveal: dropReveal, opaque: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
                                 reveal: reveal, batteryReveal: batteryReveal, outlinePhase: outlinePhase,
                                 compactState: icons, compression: compression, hoverTitleLimit: iconTitleLimit,
@@ -378,8 +466,17 @@ final class ActivityBar: NSObject {
                                 titleExpandTime: reducedMotion ? 0 : titleExpandStart,
                                 powerHover: powerHover, coverFace: model.media.cover.face,
                                 skipDirection: skipReveal?.direction, skipProgress: skipProgress)
-        if let image = pill.image(scale: max(2, button.window?.backingScaleFactor ?? 2)) {
+        pill.separateBars = fitted.showBars && !reducedMotion && compression == 0 &&
+            reveal == 0 && outgoing == nil && skipReveal == nil && dropReveal == 0 &&
+            fitted.outlineMode == .none && !fitted.transfer && fitted.batteryBanner == nil
+        let scale = max(2, button.window?.backingScaleFactor ?? 2)
+        if var image = pill.image(scale: scale) {
             // A small optical adjustment keeps all five symbols and digits legible.
+            if pill.separateBars && image.size.width > lastBudget {
+                pill.separateBars = false
+                guard let full = pill.image(scale: scale) else { return }
+                image = full
+            }
             if image.size.width > lastBudget {
                 let ratio = lastBudget / image.size.width
                 image.size = NSSize(width: lastBudget, height: floor(image.size.height * ratio))
@@ -391,6 +488,8 @@ final class ActivityBar: NSObject {
                 if artwork.frame != targetFrame { artwork.frame = targetFrame }
             }
             artwork.image = image
+            artwork.meterOrigin = pill.separateBars ? pill.restingBarsX : nil
+            artwork.updateMeters(levels.bars)
         }
     }
 
@@ -506,13 +605,15 @@ final class ActivityBar: NSObject {
         if dropSettled { dropReveal = dropTarget; dropVelocity = 0 }
         if force && model.media.cover.running { model.media.cover.finish() }
         if force { popup.advance(at: CACurrentMediaTime(), finish: true) }
-        if !popup.reveal.running && skipReveal == nil && !model.media.cover.running && powerSettled && dropSettled && titleSettled && batterySettled && compression == compressionTarget && compressionVelocity == 0 && outgoing == nil {
+        if force { model.lyrics.advanceDrawer(seconds: 0, finish: true) }
+        let pillSettled = skipReveal == nil && !model.media.cover.running && powerSettled && dropSettled && titleSettled && batterySettled && compression == compressionTarget && compressionVelocity == 0 && outgoing == nil
+        if !model.lyrics.drawerMoving && !popup.reveal.running && pillSettled {
             frameFallback?.invalidate()
             frameFallback = nil
             motion?.invalidate()
             motion = nil
         }
-        draw()
+        if !pillSettled || !model.lyrics.drawerMoving { draw() }
     }
 
     @objc private func frame(_ link: CADisplayLink) {
@@ -524,6 +625,10 @@ final class ActivityBar: NSObject {
         if let cue = skipReveal {
             skipProgress = cue.progress(at: now, reduced: reducedMotion)
             if skipProgress == 0 { skipReveal = nil }
+        }
+        if model.lyrics.drawerMoving {
+            model.lyrics.advanceDrawer(seconds: dt, finish: reducedMotion)
+            popup.resizeKeepingTopEdge()
         }
         popup.advance(at: now, finish: reducedMotion)
         model.media.cover.advance(at: now)
@@ -602,7 +707,7 @@ final class ActivityBar: NSObject {
     private var skipProgress: CGFloat = 0
 
     private func skip(_ direction: TrackSwipe.Action) {
-        guard model.media.state.hasMedia, model.media.canControl else { return }
+        guard model.media.state.hasMedia, model.media.canTransport else { return }
         outgoing = nil
         transitionProgress = 1
         skipReveal = SkipReveal(direction: direction, start: CACurrentMediaTime())
@@ -629,7 +734,9 @@ final class ActivityBar: NSObject {
             let preferences = GesturePreferences()
             guard preferences.tracks || preferences.volume else { return }
             hostedScroll = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                _ = self?.handlePillScroll(event)
+                MainActor.assumeIsolated {
+                    _ = self?.handlePillScroll(event)
+                }
             }
         } else if !inside {
             if let hostedScroll { NSEvent.removeMonitor(hostedScroll); self.hostedScroll = nil }
@@ -749,6 +856,7 @@ final class ActivityBar: NSObject {
 
     func show() {
         guard let button = item.button, !popup.isShown else { return }
+        model.media.updateLiveElapsed()
         if !autoOpened { animateTitle(true) }
         if autoOpened && compact.showMusic && compact.timer == nil && !compact.transfer {
             let content = MusicPreview(media: model.media, levels: levels)
@@ -760,6 +868,7 @@ final class ActivityBar: NSObject {
         }
         popup.animates = !reducedMotion
         popup.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        model.media.panelVisible = popup.isShown
         draw()
     }
 
@@ -770,6 +879,7 @@ final class ActivityBar: NSObject {
     }
 
     func handlePanelDidClose() {
+        model.media.panelVisible = false
         model.collapseSubpanels()
         popup.setPinned(false)
         if popup.contentViewController is PanelHost<MusicPreview> { fullPanel() }
@@ -1229,7 +1339,7 @@ private final class FloatingActivityPanel {
         onDidClose?()
     }
 
-    private func resizeKeepingTopEdge() {
+    func resizeKeepingTopEdge() {
         guard isShown, let anchorView, let nextFrame = targetFrame(for: anchorView) else { return }
         guard panel.frame != nextFrame else { return }
         reveal.align(center: anchorCenter, frame: nextFrame)
@@ -1268,17 +1378,20 @@ private final class FloatingActivityPanel {
             }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if self?.panel.isKeyWindow == true,
-               event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
-               event.charactersIgnoringModifiers?.lowercased() == "v" {
-                if !event.isARepeat { self?.onPaste?() }
-                return nil
+            let consumed = MainActor.assumeIsolated {
+                if self?.panel.isKeyWindow == true,
+                   event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+                   event.charactersIgnoringModifiers?.lowercased() == "v" {
+                    if !event.isARepeat { self?.onPaste?() }
+                    return true
+                }
+                if event.keyCode == 53, let self, self.isShown {
+                    self.performClose(nil)
+                    return true
+                }
+                return false
             }
-            if event.keyCode == 53, let self, self.isShown {
-                self.performClose(nil)
-                return nil
-            }
-            return event
+            return consumed ? nil : event
         }
     }
 

@@ -102,7 +102,11 @@ struct ActivityTests {
         #expect(watcher.latest == nil)
         let arrival = directory.appendingPathComponent("received.jpg")
         try FileManager.default.moveItem(at: marked, to: arrival)
-        try await Task.sleep(for: .milliseconds(1000))
+        // Allow the file-system notification and debounced scan to run under TSan.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while watcher.latest == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(watcher.latest?.lastPathComponent == "received.jpg")
         watcher.setEnabled(false)
         #expect(watcher.latest == nil && !watcher.enabled)
@@ -360,6 +364,40 @@ extension ActivityTests {
         #expect(blueSample.blueComponent > blueSample.redComponent)
     }
 
+    private static func bitmapsMatch(_ lhs: NSImage, _ rhs: NSImage, tolerance: CGFloat = 1.0 / 255.0) -> Bool {
+        guard lhs.size == rhs.size,
+              let lCG = lhs.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let rCG = rhs.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              lCG.width == rCG.width, lCG.height == rCG.height else { return false }
+        let lMeta = NSBitmapImageRep(cgImage: lCG)
+        let rMeta = NSBitmapImageRep(cgImage: rCG)
+        let width = lMeta.pixelsWide
+        let height = lMeta.pixelsHigh
+        guard width == rMeta.pixelsWide, height == rMeta.pixelsHigh, width > 0, height > 0 else { return false }
+        func rgbaBytes(_ cg: CGImage) -> [UInt8]? {
+            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            let ok = bytes.withUnsafeMutableBytes { ptr -> Bool in
+                guard let base = ptr.baseAddress,
+                      let ctx = CGContext(
+                        data: base,
+                        width: width,
+                        height: height,
+                        bitsPerComponent: 8,
+                        bytesPerRow: width * 4,
+                        space: colorSpace,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                      ) else { return false }
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            return ok ? bytes : nil
+        }
+        guard let lBytes = rgbaBytes(lCG), let rBytes = rgbaBytes(rCG) else { return false }
+        let maxDiff = max(0, Int((tolerance * 255.0).rounded()))
+        return zip(lBytes, rBytes).allSatisfy { abs(Int($0) - Int($1)) <= maxDiff }
+    }
+
     @Test func powerHoverAndFill() throws {
         for iconsOnly in [true, false] {
             var state = PillState(title: "Track", isCharging: true, iconsOnly: iconsOnly, batteryPercent: 9)
@@ -369,13 +407,13 @@ extension ActivityTests {
             let nine = try render(0)
             state.batteryPercent = 100
             let full = try render(0)
-            #expect(nine.tiffRepresentation == full.tiffRepresentation)
+            #expect(Self.bitmapsMatch(nine, full))
             #expect(state.containsPower(at: 12, expanded: false))
             #expect(!state.containsPower(at: 33, expanded: false))
             #expect(state.containsPower(at: 33, expanded: true))
             let widths = try [0.0, 0.25, 0.5, 0.75, 1].map { try render($0).size.width }
             #expect(widths == widths.sorted() && widths.last! - widths.first! >= 30)
-            #expect(try render(0).tiffRepresentation == full.tiffRepresentation)
+            #expect(Self.bitmapsMatch(try render(0), full))
             for connected in [true, false] {
                 state.isCharging = connected
                 state.batteryBanner = BatteryBanner(kind: connected ? .connected : .disconnected, percentage: 50)
@@ -566,6 +604,30 @@ extension ActivityTests {
         #expect(expanded > compact && expanded <= 204)
         #expect(pill.state.timer == "24:00" && !pill.state.iconsOnly)
     }
+
+    @Test func fittedPreservesPrivacyOverTimerUnderTightWidth() {
+        let state = PillState(
+            title: "A long track title",
+            timer: "24:00",
+            mic: true,
+            camera: true,
+            transfer: true,
+            isCharging: true,
+            batteryPercent: 78
+        )
+        for available: CGFloat in [120, 100, 88, 72, 60, 48] {
+            let fitted = ActivityPill(state: state, height: 26).fitted(to: available).state
+            #expect(fitted.mic && fitted.camera)
+            if fitted.timer != nil && !fitted.iconsOnly {
+                #expect(fitted.mic && fitted.camera)
+            }
+        }
+        let veryTight = ActivityPill(state: state, height: 26).fitted(to: 60).state
+        #expect(veryTight.mic && veryTight.camera)
+        #expect(veryTight.hideBars)
+        #expect(veryTight.iconsOnly || veryTight.timer == nil)
+        #expect(!veryTight.transfer && !veryTight.isCharging)
+    }
 }
 
 extension ActivityTests {
@@ -683,6 +745,20 @@ extension ActivityTests {
 }
 
 extension ActivityTests {
+    @Test func waveformInterpolatesBetweenCollapsedPlayerUpdates() {
+        let sparse = MusicLevels()
+        let frequent = MusicLevels()
+        var track = NowPlayingState(title: "Test", duration: 120, elapsedTime: 1, isPlaying: true)
+        let initial = track
+        for tick in 0..<30 {
+            let t = Double(tick) / 30
+            track.elapsedTime = 1 + t
+            frequent.tick(track, tempo: 112, now: 10 + t)
+            sparse.tick(initial, tempo: 112, now: 10 + t)
+        }
+        #expect(zip(sparse.bars, frequent.bars).allSatisfy { abs($0 - $1) < 0.001 })
+    }
+
     @Test func waveformIsStableAtDifferentRefreshRates() {
         func response(_ rate: Int) -> [CGFloat] {
             let levels = MusicLevels()

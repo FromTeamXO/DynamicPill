@@ -5,42 +5,58 @@ enum PlayerCommand {
     // Use the same fixed-script runner as Music. macOS attributes the
     // permission request to Dynamic Pill. No tab contents are requested.
     static func permission(for id: String) -> OSStatus {
-        guard id == "com.apple.Safari" else { return -50 }
+        guard hasTransport(id) else { return -50 }
+        if id != "com.apple.Safari" {
+            let target = NSAppleEventDescriptor(bundleIdentifier: id)
+            return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true)
+        }
         return run("""
         if application id "com.apple.Safari" is not running then return false
         tell application id "com.apple.Safari" to count windows
         return true
-        """)
+        """, timeout: 5)
     }
 
-    private static func run(_ source: String) -> OSStatus {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-e", source]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-        do { try task.run() } catch { return -1 }
-        let result = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        task.waitUntilExit()
-        if task.terminationStatus == 0 { return result == "true" ? 0 : -600 }
-        if let start = result.lastIndex(of: "("), result.hasSuffix(")") {
-            return Int32(result[result.index(after: start)...].dropLast()) ?? -1
+    static func parseErrorCode(from errorText: String) -> OSStatus {
+        guard let match = errorText.firstMatch(of: /\((-?\d+)\)\s*$/),
+              let code = Int32(match.1) else {
+            return -1
         }
-        return -1
+        return code
+    }
+
+    private static func run(_ source: String, timeout: TimeInterval = 15) -> OSStatus {
+        guard let output = try? ProcessRunner.run(
+            "/usr/bin/osascript",
+            arguments: ["-e", source],
+            timeout: timeout,
+            maxOutputBytes: 1 * 1024 * 1024
+        ) else {
+            return -1
+        }
+        if output.exitCode == 0 {
+            let result = String(decoding: output.stdout, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return result == "true" ? 0 : -600
+        }
+        let stderrText = String(decoding: output.stderr, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let errorText = stderrText.isEmpty
+            ? String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            : stderrText
+        return parseErrorCode(from: errorText)
     }
 
     static func script(id: String, pause: Bool) -> String? {
         switch id {
-        case "com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser":
+        case _ where webPlayers.contains(id):
             // Bind the request to one media element in the active tab. Avoid
             // global media keys and don't scan unrelated tabs or read URLs.
             let action = pause
-                ? "const m=items.filter(v=>!v.paused&&!v.ended);if(m.length!==1)return false;m[0].__dynamicPillPausedSource=m[0].currentSrc;m[0].pause();return true"
-                : "const m=items.filter(v=>v.paused&&!v.ended&&v.__dynamicPillPausedSource===v.currentSrc);if(m.length!==1)return false;m[0].play();return true"
+                ? "const m=items.filter(v=>!v.paused&&!v.ended);if(m.length!==1||!m[0].currentSrc)return false;m[0].__dynamicPillPausedSource=m[0].currentSrc;m[0].pause();return true"
+                : "const m=items.filter(v=>v.paused&&!v.ended&&v.currentSrc&&(Boolean(v.__dynamicPillPausedSource)?v.__dynamicPillPausedSource===v.currentSrc:v.currentTime>0));if(m.length!==1||items.some(v=>!v.paused&&!v.ended))return false;m[0].__dynamicPillPausedSource=m[0].currentSrc;m[0].play();return true"
             let prefix = "(()=>{const items=Array.from(document.querySelectorAll('video,audio'));"
-            let check = "return items.some(v=>v.__dynamicPillPausedSource===v.currentSrc&&!v.ended&&v.paused===\(pause))"
+            let check = "return items.some(v=>Boolean(v.__dynamicPillPausedSource)&&v.__dynamicPillPausedSource===v.currentSrc&&!v.ended&&v.paused===\(pause))"
             func command(_ body: String) -> String {
                 let js = prefix + body + "})()"
                 return id == "com.apple.Safari"
@@ -49,6 +65,7 @@ enum PlayerCommand {
             }
             let tab = id == "com.apple.Safari" ? "current tab" : "active tab"
             return """
+            if application id "\(id)" is not running then return false
             tell application id "\(id)"
               if (count of windows) is 0 then return false
               set mediaTab to \(tab) of front window
@@ -60,6 +77,7 @@ enum PlayerCommand {
             """
         case "com.spotify.client":
             return """
+            if application id "com.spotify.client" is not running then return false
             tell application "Spotify"
               \(pause ? "pause" : "play")
               delay 0.25
@@ -68,6 +86,7 @@ enum PlayerCommand {
             """
         case "org.videolan.vlc":
             return """
+            if application id "org.videolan.vlc" is not running then return false
             tell application "VLC"
               if playing is \(pause) then play
               delay 0.25
@@ -86,6 +105,123 @@ enum PlayerCommand {
             return "Safari blocked playback. Check Settings → Developer → Allow JavaScript from Apple Events."
         }
         if code != -600 { return "Player command failed (\(code)). Check app automation permissions." }
-        return "Select the original media tab with one player and try again."
+        if webPlayers.contains(id) { return "Select one media tab. Previous and next require available YouTube playlist controls." }
+        return "Open the player and check its playback queue."
+    }
+}
+
+extension PlayerCommand {
+    enum Transport: Sendable {
+        case next, previous, seek(Double), jump(Double)
+    }
+
+    static let webPlayers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.Browser"]
+    static func isBrowser(_ id: String) -> Bool {
+        webPlayers.contains(id) || id == "org.mozilla.firefox"
+    }
+
+    static func hasTransport(_ id: String) -> Bool {
+        id == "com.spotify.client" || id == "org.videolan.vlc" || webPlayers.contains(id)
+    }
+
+    static func webScript(id: String, body: String) -> String? {
+        guard webPlayers.contains(id) else { return nil }
+        let safari = id == "com.apple.Safari"
+        let js = "(()=>{const items=Array.from(document.querySelectorAll('video,audio'));" + body + "})()"
+        let command = safari ? "do JavaScript \"\(js)\" in mediaTab" : "execute mediaTab javascript \"\(js)\""
+        return """
+        if application id "\(id)" is not running then return false
+        tell application id "\(id)"
+          if (count of windows) is 0 then return false
+          set mediaTab to \(safari ? "current tab" : "active tab") of front window
+          return \(command)
+        end tell
+        """
+    }
+
+    static func transport(_ action: Transport, id: String) -> String? {
+        guard hasTransport(id) else { return nil }
+        let spotify = id == "com.spotify.client"
+        let position = spotify ? "player position" : "current time"
+        let command: String
+        let body: String
+        switch action {
+        case .next, .previous:
+            let direction: String
+            if case .next = action { direction = "next" } else { direction = "previous" }
+            command = direction + (spotify ? " track" : "")
+            let selector = direction == "next" ? ".ytp-next-button" : ".ytp-prev-button"
+            body = "const b=v.closest('.html5-video-player')?.querySelector('\(selector)');if(!b||!b.offsetWidth||b.disabled||b.getAttribute('aria-disabled')==='true')return false;b.click();return true"
+        case .seek(let time), .jump(let time):
+            guard time.isFinite, abs(time) <= Double(Int32.max) else { return nil }
+            let value = String(time)
+            let target: String
+            if case .jump = action {
+                target = "(\(position) + (\(value)))"
+                body = "if(!v.seekable.length)return false;v.currentTime=Math.max(0,v.currentTime+(\(value)));return true"
+            } else {
+                guard time >= 0 else { return nil }
+                target = value
+                body = "if(!v.seekable.length)return false;v.currentTime=\(value);return true"
+            }
+            command = "set targetTime to \(target)\nif targetTime < 0 then set targetTime to 0\nset \(position) to targetTime"
+        }
+        if webPlayers.contains(id) {
+            let select = "const m=items.filter(v=>!v.ended&&(!v.paused||(v.__dynamicPillPausedSource&&v.__dynamicPillPausedSource===v.currentSrc)));if(m.length!==1)return false;const v=m[0];"
+            return webScript(id: id, body: select + body)
+        }
+        return """
+        if application id "\(id)" is not running then return false
+        tell application id "\(id)"
+            \(command)
+            return true
+        end tell
+        """
+    }
+
+    // Passive checks must never open a permission prompt. Only inspect the
+    // selected tab and return numeric playback state, never URLs or page text.
+    static func authorized(_ id: String) -> Bool {
+        let target = NSAppleEventDescriptor(bundleIdentifier: id)
+        return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, false) == noErr
+    }
+
+    struct Timing: Sendable {
+        let position: Double
+        let duration: Double
+        let playing: Bool
+    }
+
+    static func timingScript(_ id: String) -> String? {
+        guard hasTransport(id) else { return nil }
+        let source: String
+        if let script = webScript(id: id, body: "const m=items.filter(v=>!v.paused&&!v.ended&&!v.muted&&v.volume>0&&v.readyState>=2);if(m.length!==1)return '0|0|0';const v=m[0];return [v.currentTime,Number.isFinite(v.duration)?v.duration:0,1].join('|')") {
+            source = script
+        } else {
+            let fields = id == "com.spotify.client"
+                ? "(get player position), (get duration of current track), (player state is playing) as integer"
+                : "(get current time), (get duration of current item), (get playing) as integer"
+            source = """
+            if application id "\(id)" is not running then return false
+            tell application id "\(id)"
+                set AppleScript's text item delimiters to "|"
+                return {\(fields)} as text
+            end tell
+            """
+        }
+        return source
+    }
+
+    static func timing(_ id: String) -> Timing? {
+        guard let source = timingScript(id), authorized(id) else { return nil }
+        guard let result = try? ProcessRunner.run("/usr/bin/osascript", arguments: ["-e",source], timeout: 2, maxOutputBytes: 512), result.exitCode == 0 else { return nil }
+        let text = String(decoding: result.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == "false" { return Timing(position: 0, duration: 0, playing: false) }
+        let parts = text.replacingOccurrences(of: ",", with: ".").split(separator: "|")
+        guard parts.count == 3, let position = Double(parts[0]), let duration = Double(parts[1]),
+              position.isFinite, duration.isFinite, position >= 0, duration >= 0,
+              position < 1e9, duration < 1e9, parts[2] == "1" || parts[2] == "0" else { return nil }
+        let seconds = id == "com.spotify.client" && duration > 10000 ? duration / 1000 : duration
+        return Timing(position: position, duration: seconds, playing: parts[2] == "1")
     }
 }

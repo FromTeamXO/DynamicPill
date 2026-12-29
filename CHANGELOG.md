@@ -1,5 +1,21 @@
 # Release notes
 
+## 3.13.0
+
+- Show Spotify album artwork and matching colours in the pill and player. Cache recent covers and ignore late images from previous tracks.
+- Follow Spotify’s playback position through seeks, pauses and repeats. Apply lyrics timing offsets even at the end of a file and return to the current line after manual scrolling.
+- Control Spotify, VLC and supported browser players from their own cards. Use previous, next, ten-second jumps and seeking where supported. YouTube navigation depends on available player buttons.
+- Require playback evidence before showing a browser activity. An open audio session alone no longer creates a browser card.
+- Launch Music or Spotify directly from the idle Music tab. Use **••• → Connect player…** to grant Automation access per app.
+
+## 3.12.0
+
+- Open and close the lyrics drawer along the same path. Reverse it mid-animation without moving the top of the player.
+- Retry missed lookups on reopen, simplify featured artist credits when needed and retain plain lyrics if a search fails. Limit response sizes, redirects and cache growth.
+- Reduce background polling and redraw only the five music bars while the rest of the pill is stationary.
+- Keep Music and File Tray in the panel. Manage timers in Mac Clock and follow active countdowns in the menu bar. The Clock control permission prompt has been removed.
+- Include the merged fixes for tray file handling, audio analysis, sleep and wake, and subprocess handling. Enable Hardened Runtime for packaged builds.
+
 ## 3.11.0
 
 - Follow timed lyrics from LRCLIB, seek by line on supported players and read plain lyrics when timing is unavailable.

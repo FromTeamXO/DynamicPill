@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -62,6 +63,33 @@ private struct FrostedSurface: View {
     }
 }
 
+// Only this container observes frame progress. Its scroll content keeps
+// the same identity and layout while the clipping edge moves.
+private struct LyricsDrawer<Content: View>: View {
+    @ObservedObject var motion: LyricsDrawerMotion
+    let isOpen: Bool
+    @State private var screenHeight: CGFloat?
+    @ViewBuilder let content: (CGFloat) -> Content
+
+    var body: some View {
+        let progress = CGFloat(motion.progress)
+        if isOpen || progress > 0 {
+            let visible = screenHeight ?? NSScreen.main?.visibleFrame.height ?? 900
+            let drawerHeight = min(max(round(visible - 320), 340), 470)
+            let height = drawerHeight + 29
+            content(drawerHeight)
+                .background(WindowScreenObserver { screenHeight = $0 }.allowsHitTesting(false).accessibilityHidden(true))
+                .frame(height: height, alignment: .top)
+                .offset(y: -16 * (1 - progress))
+                .opacity(Double(progress * (2 - progress)))
+                .frame(height: height * progress, alignment: .top)
+                .clipped()
+                .allowsHitTesting(isOpen)
+                .transition(.identity)
+        }
+    }
+}
+
 struct ActivityPanel: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var sensors: SensorActivityMonitor
@@ -69,7 +97,6 @@ struct ActivityPanel: View {
     @ObservedObject var receipts: AirDropReceipts
     @ObservedObject var lyrics: LyricsController
     @ObservedObject var media: MediaRemoteController
-    @ObservedObject var clock: ClockActivity
     @ObservedObject var tray: DropTrayManager
     @ObservedObject var airDrop: AirDropController
     @ObservedObject var updater: UpdateManager
@@ -90,7 +117,6 @@ struct ActivityPanel: View {
         receipts = model.receipts
         lyrics = model.lyrics
         media = model.media
-        clock = model.clock
         tray = model.tray
         airDrop = model.airDrop
         updater = model.updater
@@ -101,14 +127,14 @@ struct ActivityPanel: View {
     }
 
     private var drawerAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.50, dampingFraction: 0.72)
+        reduceMotion ? nil : .timingCurve(0.22, 0.75, 0.24, 1, duration: 0.36)
     }
 
     private var tabSlideAnimation: Animation? {
         reduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.84)
     }
 
-    private var panelWidth: CGFloat { showingLyrics ? 378 : 358 }
+    private var panelWidth: CGFloat { 358 }
     private var panelCornerRadius: CGFloat { showingLyrics ? 32 : 28 }
 
     private var tabTransition: AnyTransition {
@@ -216,36 +242,22 @@ struct ActivityPanel: View {
                             levels: levels,
                             lyrics: model.lyrics,
                             lyricsEnabled: model.lyricsEnabled,
-                            onToggleLyrics: {
-                                withAnimation(drawerAnimation) {
-                                    model.toggleLyrics()
-                                }
-                            }
+                            onToggleLyrics: { model.toggleLyrics() }
                         )
-                        if showingLyrics {
-                            separator
-                            InlineLyricsSection(
-                                media: model.media,
-                                lyrics: model.lyrics,
-                                onTogglePin: { model.toggleLyricsPin() },
-                                onClose: {
-                                    withAnimation(drawerAnimation) {
-                                        model.closeLyrics()
-                                    }
-                                }
-                            )
-                            .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))
+                        LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
+                            VStack(spacing: 0) {
+                                separator
+                                InlineLyricsSection(
+                                    media: model.media,
+                                    lyrics: model.lyrics,
+                                    onTogglePin: { model.toggleLyricsPin() },
+                                    onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
+                                )
+                            }
                         }
                     }
                     .id("tab-music")
                     .transition(tabTransition)
-
-                case .timer:
-                    ClockSection(clock: model.clock, controls: model.clockControls)
-                        .padding(14)
-                        .background { tabCardBackground }
-                        .id("tab-timer")
-                        .transition(tabTransition)
 
                 case .fileTray:
                     FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
@@ -278,8 +290,8 @@ struct ActivityPanel: View {
                 .foregroundStyle(.white.opacity(0.84))
             }
         }
-        .padding(.horizontal, showingLyrics ? 20 : 18)
-        .padding(.vertical, showingLyrics ? 18 : 16)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
         .frame(width: panelWidth)
         .background {
             FrostedSurface(
@@ -302,13 +314,25 @@ struct ActivityPanel: View {
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             pinTray()
             switchTab(to: .fileTray)
-            for provider in providers {
+            guard !providers.isEmpty else { return false }
+            let group = DispatchGroup()
+            let collected = OSAllocatedUnfairLock(initialState: [URL?](repeating: nil, count: providers.count))
+            for (index, provider) in providers.enumerated() {
+                group.enter()
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
                     guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
-                    Task { @MainActor in model.tray.addFiles(urls: [url]) }
+                    collected.withLock { $0[index] = url }
                 }
             }
-            return !providers.isEmpty
+            group.notify(queue: .main) {
+                let urls = collected.withLock { $0.compactMap { $0 } }
+                guard !urls.isEmpty else { return }
+                MainActor.assumeIsolated {
+                    _ = model.tray.addFiles(urls: urls)
+                }
+            }
+            return true
         }
         .environment(\.colorScheme, .dark)
         .focusEffectDisabled()
@@ -428,8 +452,6 @@ struct ActivityPanel: View {
         switch tab {
         case .music:
             return media.state.isPlaying && media.state.hasMedia ? media.state.accentColor : nil
-        case .timer:
-            return clock.current != nil ? .orange : nil
         case .fileTray:
             return (!tray.items.isEmpty || airDrop.status != nil) ? .cyan : nil
         }
@@ -454,6 +476,13 @@ private struct ActivitySettings: View {
                 model.showSettings = false
                 WelcomeWindow.shared.show(model)
             }
+            Menu("Connect player…") {
+                ForEach(model.media.connectablePlayers, id: \.self) { id in
+                    Button(model.media.playerName(id)) { model.media.connect(id) }
+                }
+            }
+            Text("Browser controls use the selected tab and require JavaScript from Apple Events.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
             Toggle("Icons only", isOn: Binding(get: { model.compact.iconsOnly },
                 set: { model.setIconsOnly($0) }))
             Toggle("Show incoming AirDrops", isOn: Binding(get: { receipts.enabled },
@@ -841,7 +870,7 @@ struct MusicPreview: View {
 }
 
 private struct PlayerSection: View {
-    @ObservedObject var levels: MusicLevels
+    let levels: MusicLevels
     let preview: Bool
     let lyrics: LyricsController?
     let lyricsEnabled: Bool
@@ -945,7 +974,7 @@ private struct PlayerSection: View {
                         }
                         Spacer(minLength: 0)
                         if state.isPlaying {
-                            WaveformView(bars: levels.bars)
+                            LiveWaveform(levels: levels)
                         }
                     }
                     .contentShape(Rectangle())
@@ -967,37 +996,15 @@ private struct PlayerSection: View {
                     }.buttonStyle(.plain).help("Refresh Music")
                 }
             }
-            if !mediaController.canControl && mediaController.hasDirectToggle {
-                ZStack {
-                    controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
-                        mediaController.togglePlayPause()
-                    }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-                    .disabled(mediaController.sendingToggle)
-                    if !preview && lyricsEnabled && state.hasMedia {
-                        HStack {
-                            Spacer()
-                            lyricsButton
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                if let message = mediaController.toggleHint {
-                    Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                }
-            } else if !mediaController.canControl {
-                ZStack {
+            if !state.hasMedia {
+                // Idle shortcuts below also work without Automation access.
+                EmptyView()
+            } else if !mediaController.canTransport {
+                Button { mediaController.openMusicApp() } label: {
                     Label("Open " + state.sourceAppName, systemImage: "arrow.up.forward.app")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.white.opacity(0.07), in: Capsule())
-                    if !preview && lyricsEnabled && state.hasMedia {
-                        HStack {
-                            Spacer()
-                            lyricsButton
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
+                }.buttonStyle(.plain)
             } else {
                 if state.duration > 0 {
                     HStack(spacing: 9) {
@@ -1035,6 +1042,16 @@ private struct PlayerSection: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
+                .disabled(mediaController.sendingToggle)
+            }
+            if let message = mediaController.toggleHint {
+                Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            if mediaController.idle && !preview {
+                HStack(spacing: 8) {
+                    shortcut("Music", id: PlaybackDeck.music)
+                    shortcut("Spotify", id: PlaybackDeck.spotify)
+                }
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: state.title)
@@ -1055,10 +1072,28 @@ private struct PlayerSection: View {
             mediaController.cancelScrubbing()
         }
         .contentShape(RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous))
-        .onTapGesture {
-            mediaController.openMusicApp()
-        }
     }
+
+    private func shortcut(_ name: String, id: String) -> some View {
+        Button { mediaController.openPlayer(id) } label: {
+            HStack(spacing: 6) {
+                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                        .resizable().frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: "music.note")
+                }
+                Text(name).font(.system(size: 12, weight: .semibold))
+                Image(systemName: "arrow.up.right").font(.system(size: 9)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .background(.white.opacity(0.09), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Open " + name)
+    }
+
     private var scrubberBar: some View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
@@ -1254,113 +1289,6 @@ struct TimerDial: View {
         .drawingGroup()
         .frame(width: 40, height: 40)
         .accessibilityHidden(true)
-    }
-}
-
-private struct ClockSection: View {
-    @ObservedObject var clock: ClockActivity
-    @ObservedObject var controls: ClockControls
-    private var timer: ClockReading? { clock.current?.stopwatch == true ? nil : clock.current }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                TimerDial(fraction: timer?.fraction ?? 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(timer?.text ?? String(format: "%02d:00", controls.minutes))
-                        .font(.system(size: 30, weight: .regular, design: .default))
-                        .monospacedDigit().foregroundStyle(Color(red: 1, green: 0.61, blue: 0.055))
-                        .contentTransition(.identity)
-                    Text(statusText(for: timer))
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                HStack(spacing: 8) {
-                    if timer != nil {
-                        Button { controls.perform(.reset, clock: clock) } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.85))
-                                .frame(width: 34, height: 34)
-                                .background(.white.opacity(0.12), in: Circle())
-                        }
-                        .help("Reset timer")
-                        .accessibilityLabel("Reset timer")
-                    }
-
-                    // Keep the same control through start, pause and resume.
-                    // Replacing the pressed button used to overlap two symbols.
-                    Button {
-                        if let timer {
-                            controls.perform(timer.paused ? .resume : .pause, clock: clock)
-                        } else {
-                            controls.perform(.start(controls.minutes), clock: clock)
-                        }
-                    } label: {
-                        Image(systemName: timer?.paused == false ? "pause.fill" : "play.fill")
-                            .contentTransition(.identity)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.black)
-                            .frame(width: 38, height: 38)
-                            .background(.orange, in: Circle())
-                    }
-                    .help(primaryLabel)
-                    .accessibilityLabel(primaryLabel)
-                }
-                .disabled(controls.busy)
-            }
-            .frame(height: 54)
-            .font(.system(size: 15, weight: .semibold))
-            .transaction { $0.animation = nil }
-            if timer == nil {
-                HStack(spacing: 6) {
-                    ForEach([5,10,15,25], id: \.self) { m in
-                        Button("\(m)m") { controls.minutes = m }
-                            .foregroundStyle(controls.minutes == m ? Color.orange : .white)
-                            .frame(width: 40, height: 24)
-                            .background(controls.minutes == m ? .orange.opacity(0.2) : .white.opacity(0.09), in: Capsule())
-                    }
-                    Spacer()
-                    ForEach([-1,1], id: \.self) { delta in
-                        Button(delta < 0 ? "−1m" : "+1m") { controls.minutes = min(99, max(1, controls.minutes + delta)) }
-                            .frame(width: 44, height: 24).background(.white.opacity(0.09), in: Capsule())
-                    }
-                }.font(.system(size: 12, weight: .semibold)).disabled(controls.busy)
-            }
-            if let watch = clock.current, watch.stopwatch {
-                HStack { Label("Stopwatch", systemImage: "stopwatch"); Spacer(); Text(watch.text).monospacedDigit() }
-            }
-            if let message = controls.message {
-                Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 12) {
-                    if controls.needsShortcut, let url = Bundle.main.url(forResource: ClockCommand.name, withExtension: "shortcut") {
-                        Button("Add Shortcut…") { NSWorkspace.shared.open(url) }.foregroundStyle(.orange)
-                    }
-                    if controls.needsAccessibility {
-                        Button("Open Accessibility Settings…") { controls.openAccessibilitySettings() }.foregroundStyle(.orange)
-                        Button("Open Clock") { controls.openClockApp() }.foregroundStyle(.secondary)
-                    }
-                }
-                .font(.caption.weight(.medium))
-            }
-        }
-        .buttonStyle(PressStyle())
-    }
-
-    private var primaryLabel: String {
-        guard let timer else { return "Start Clock timer" }
-        return timer.paused ? "Resume timer" : "Pause timer"
-    }
-
-    private func statusText(for timer: ClockReading?) -> String {
-        switch controls.activeCommand {
-        case .start: return "Starting…"
-        case .pause: return "Pausing…"
-        case .resume: return "Resuming…"
-        case .reset: return "Resetting…"
-        case nil: break
-        }
-        return timer.map { $0.paused ? "Clock · Paused" : "Clock · Running" } ?? "Clock timer"
     }
 }
 
