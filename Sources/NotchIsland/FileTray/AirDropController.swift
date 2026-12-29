@@ -24,8 +24,10 @@ final class AirDropController: NSObject, ObservableObject, NSSharingServiceDeleg
             panel.canChooseDirectories = true
             panel.allowsMultipleSelection = true
             panel.begin { [weak self] response in
-                guard response == .OK else { self?.finish(nil); return }
-                self?.share(panel.urls)
+                MainActor.assumeIsolated {
+                    guard response == .OK else { self?.finish(nil); return }
+                    self?.share(panel.urls)
+                }
             }
         } else {
             share(urls)
