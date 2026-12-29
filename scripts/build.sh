@@ -19,6 +19,17 @@ for size in 16 32 128 256 512; do
     sips -z "$((size*2))" "$((size*2))" Packaging/AppIcon.png --out "$setdir/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$setdir" -o "$app/Contents/Resources/AppIcon.icns"
-codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
+sign_identity="${SIGN_IDENTITY:--}"
+codesign_args=(--force --options runtime --sign "$sign_identity")
+if [[ "$sign_identity" != "-" ]]; then
+    codesign_args+=(--timestamp)
+fi
+codesign "${codesign_args[@]}" "$app"
 codesign --verify --strict "$app"
+codesign_info=$(codesign -dv --verbose=2 "$app" 2>&1)
+if ! grep -Eq 'flags=.*[(,]runtime[,)]' <<<"$codesign_info"; then
+    echo "error: Hardened Runtime flag is missing from $app signature" >&2
+    printf '%s\n' "$codesign_info" >&2
+    exit 1
+fi
 echo "Built $app"

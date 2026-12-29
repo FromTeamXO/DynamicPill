@@ -12,3 +12,14 @@ jobs:
           persist-credentials: false
       - run: swift test
       - run: ./scripts/build.sh
+  tsan:
+    name: Thread Sanitizer
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift test --sanitize=thread
