@@ -49,6 +49,7 @@ struct PillState: Equatable {
     var batteryPercent: Int?
     var alwaysShowBattery = false
     var playerCount = 0
+    var headphone: HeadphoneConnection?
     var transferStatus = AirDropStatus.active
     var timerFraction: CGFloat?
     var timerDuration: Double = 0
@@ -62,7 +63,7 @@ struct PillState: Equatable {
 
     // Countdown ticks and volume repeats should not restart layout transitions.
     func changesPresentation(from old: Self) -> Bool {
-        title != old.title || hasAlbumColor != old.hasAlbumColor || accent != old.accent
+        headphone != old.headphone || title != old.title || hasAlbumColor != old.hasAlbumColor || accent != old.accent
             || timer?.count != old.timer?.count || paused != old.paused || stopwatch != old.stopwatch
             || mic != old.mic || camera != old.camera || transfer != old.transfer || transferStatus != old.transferStatus
             || isCharging != old.isCharging || (idleCharge == nil) != (old.idleCharge == nil)
@@ -84,7 +85,7 @@ struct PillState: Equatable {
     var showMusic: Bool { !title.isEmpty }
     var hasPrivacy: Bool { mic || camera }
     // External power alone is not a foreground activity.
-    var isIdle: Bool { !showMusic && timer == nil && !hasPrivacy && !transfer && notice == nil }
+    var isIdle: Bool { headphone == nil && !showMusic && timer == nil && !hasPrivacy && !transfer && notice == nil }
     var idleCharge: Int? { isIdle && (isCharging || alwaysShowBattery) ? batteryPercent : nil }
     var showBars: Bool { showMusic && !hideBars }
     var nameLimit: CGFloat {
@@ -186,7 +187,9 @@ struct ActivityPill: View {
     private var contents: some View {
         let innerBody = HStack(spacing: 0) {
             HStack(spacing: state.tight ? 3 : 7) {
-                if let percent = state.idleCharge {
+                if let device = state.headphone {
+                    HeadphoneBadge(device: device, compact: state.iconsOnly, dense: state.dense, progress: transitionProgress)
+                } else if let percent = state.idleCharge {
                     if state.iconsOnly && state.alwaysShowBattery {
                         Text("\(percent)%").font(.system(size: 10, weight: .semibold).monospacedDigit())
                     } else if state.iconsOnly {
@@ -565,5 +568,44 @@ extension PillState {
         let edge: CGFloat = tight ? 18 : 25
         let extra: CGFloat = expanded ? (batteryPercent == 100 ? 40 : 32) : 0
         return trailingDistance >= -2 && trailingDistance <= edge + extra
+    }
+}
+
+private struct HeadphoneBadge: View {
+    let device: HeadphoneConnection
+    let compact: Bool
+    let dense: Bool
+    let progress: CGFloat
+
+    var body: some View {
+        HStack(spacing: compact ? 3 : 6) {
+            Image(systemName: device.symbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: compact ? 13 : 15, weight: .medium))
+                .foregroundStyle(.white)
+                .scaleEffect(0.86 + progress * 0.14)
+                .frame(width: compact ? 17 : 21)
+            if !compact {
+                Text(verbatim: device.name)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: dense ? 65 : 108, alignment: .leading)
+            }
+            if let percent = device.battery {
+                let tint: Color = device.lowBattery ? .red : percent <= 30 ? .orange : .green
+                if !compact {
+                    Text("\(percent)%").monospacedDigit().foregroundStyle(tint)
+                }
+                ZStack {
+                    Circle().stroke(tint.opacity(0.25), lineWidth: 2)
+                    Circle().trim(from: 0, to: CGFloat(percent)/100 * progress)
+                        .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }.frame(width: 12, height: 12)
+            } else {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .accessibilityLabel(device.label)
     }
 }

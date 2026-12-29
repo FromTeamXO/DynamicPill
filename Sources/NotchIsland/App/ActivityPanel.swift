@@ -160,8 +160,10 @@ struct ActivityPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("Live Activities").font(.system(size: 15, weight: .semibold))
-                Spacer()
+                Text(model.showSettings ? "Settings" : model.showBattery ? "Battery" : "Live Activities")
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
                 if battery.hasBattery {
                     Button {
                         withAnimation(drawerAnimation) {
@@ -173,8 +175,12 @@ struct ActivityPanel: View {
                             }
                         }
                     } label: {
-                        BatteryReadout(percent: battery.percentage, powered: battery.onExternalPower)
-                            .padding(.horizontal, 7)
+                        HStack(spacing: 8) {
+                            BudsHeader(buds: model.buds)
+                            BatteryReadout(percent: battery.percentage, powered: battery.onExternalPower)
+                        }
+                            .fixedSize()
+                            .padding(.horizontal, 5)
                             .padding(.vertical, 3)
                             .background(model.showBattery ? .white.opacity(0.14) : .clear, in: Capsule())
                     }
@@ -185,6 +191,10 @@ struct ActivityPanel: View {
                 }
                 Button {
                     withAnimation(drawerAnimation) {
+                        if model.showBattery {
+                            model.showBattery = false
+                            return
+                        }
                         model.showSettings.toggle()
                         if model.showSettings {
                             model.showBattery = false
@@ -192,12 +202,12 @@ struct ActivityPanel: View {
                         }
                     }
                 } label: {
-                    Image(systemName: model.showSettings ? "xmark" : "ellipsis")
+                    Image(systemName: (model.showSettings || model.showBattery) ? "xmark" : "ellipsis")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 24, height: 24)
                         .background(.white.opacity(0.1), in: Circle())
                         .overlay(alignment: .topTrailing) {
-                            if model.hasAvailableUpdate && !model.showSettings {
+                            if model.hasAvailableUpdate && !model.showSettings && !model.showBattery {
                                 Circle()
                                     .fill(.mint)
                                     .frame(width: 7, height: 7)
@@ -207,87 +217,84 @@ struct ActivityPanel: View {
                 }
                 .buttonStyle(PressStyle())
                 .focusEffectDisabled()
-                .help("Activity settings")
-                .accessibilityLabel("Activity settings")
+                .help(model.showSettings || model.showBattery ? "Back to Live Activities" : "Activity settings")
+                .accessibilityLabel(model.showSettings || model.showBattery ? "Back to Live Activities" : "Activity settings")
             }
             .padding(.bottom, 12)
 
             if model.showBattery && battery.hasBattery {
+                GalaxyBatteryRow(buds: model.buds)
                 BatteryControlSection(battery: battery)
-                    .padding(.bottom, 14)
                     .transition(.opacity)
-            }
-
-            if model.showSettings {
+            } else if model.showSettings {
                 ActivitySettings(model: model, receipts: receipts, updater: updater)
-                    .padding(.bottom, 14)
                     .transition(.opacity)
-            }
+            } else {
+                if updater.shouldShowBanner {
+                    UpdateBannerSection(updater: updater)
+                        .padding(.bottom, 12)
+                        .transition(.opacity)
+                }
 
-            if updater.shouldShowBanner {
-                UpdateBannerSection(updater: updater)
+                tabBar
                     .padding(.bottom, 12)
-                    .transition(.opacity)
-            }
 
-            tabBar
-                .padding(.bottom, 12)
-
-            ZStack(alignment: .top) {
-                switch model.selectedTab {
-                case .music:
-                    VStack(spacing: 0) {
-                        PlayerSection(
-                            mediaController: model.media,
-                            levels: levels,
-                            lyrics: model.lyrics,
-                            lyricsEnabled: model.lyricsEnabled,
-                            onToggleLyrics: { model.toggleLyrics() }
-                        )
-                        LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
-                            VStack(spacing: 0) {
-                                separator
-                                InlineLyricsSection(
-                                    media: model.media,
-                                    lyrics: model.lyrics,
-                                    onTogglePin: { model.toggleLyricsPin() },
-                                    onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
-                                )
+                ZStack(alignment: .top) {
+                    switch model.selectedTab {
+                    case .music:
+                        VStack(spacing: 0) {
+                            PlayerSection(
+                                mediaController: model.media,
+                                levels: levels,
+                                lyrics: model.lyrics,
+                                lyricsEnabled: model.lyricsEnabled,
+                                onToggleLyrics: { model.toggleLyrics() }
+                            )
+                            LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
+                                VStack(spacing: 0) {
+                                    separator
+                                    InlineLyricsSection(
+                                        media: model.media,
+                                        lyrics: model.lyrics,
+                                        onTogglePin: { model.toggleLyricsPin() },
+                                        onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
+                                    )
+                                }
                             }
                         }
-                    }
-                    .id("tab-music")
-                    .transition(tabTransition)
-
-                case .fileTray:
-                    FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
-                        .padding(14)
-                        .background { tabCardBackground }
-                        .id("tab-fileTray")
+                        .id("tab-music")
                         .transition(tabTransition)
-                }
-            }
-            .clipped()
 
-            if sensors.hasActiveSensor {
-                separator
-                HStack(spacing: 14) {
-                    if let user = sensors.microphoneUser {
-                        HStack(spacing: 5) {
-                            Image(systemName: "mic.fill").foregroundStyle(.orange)
-                            Text(user == "In use" ? "Microphone in use" : user)
-                                .lineLimit(1).truncationMode(.tail)
-                        }
-                        .help("Microphone · \(user)")
-                    }
-                    Spacer(minLength: 0)
-                    if sensors.isCameraActive {
-                        Label("Camera in use", systemImage: "video.fill")
-                            .labelStyle(SensorLabelStyle()).fixedSize()
+                    case .fileTray:
+                        FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
+                            .padding(14)
+                            .background { tabCardBackground }
+                            .id("tab-fileTray")
+                            .transition(tabTransition)
                     }
                 }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.84))
+                .clipped()
+
+                if sensors.hasActiveSensor {
+                    separator
+                    HStack(spacing: 14) {
+                        if let user = sensors.microphoneUser {
+                            HStack(spacing: 5) {
+                                Image(systemName: "mic.fill").foregroundStyle(.orange)
+                                Text(user == "In use" ? "Microphone in use" : user)
+                                    .lineLimit(1).truncationMode(.tail)
+                            }
+                            .help("Microphone · \(user)")
+                        }
+                        Spacer(minLength: 0)
+                        if sensors.isCameraActive {
+                            Label("Camera in use", systemImage: "video.fill")
+                                .labelStyle(SensorLabelStyle()).fixedSize()
+                        }
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.84))
+                }
             }
         }
         .padding(.horizontal, 18)
@@ -312,6 +319,8 @@ struct ActivityPanel: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: sensors.hasActiveSensor)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: targeted)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+            model.showBattery = false
+            model.showSettings = false
             pinTray()
             switchTab(to: .fileTray)
             guard !providers.isEmpty else { return false }
@@ -463,6 +472,7 @@ struct ActivityPanel: View {
 }
 
 private struct ActivitySettings: View {
+    @AppStorage("allowPlaybackAnalysis") private var analyzePlayback = false
     @ObservedObject var model: ActivityModel
     @ObservedObject var receipts: AirDropReceipts
     @ObservedObject var updater: UpdateManager
@@ -470,6 +480,8 @@ private struct ActivitySettings: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Always show battery % when idle", isOn: Binding(
                 get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
+            Toggle("Audio-reactive bars", isOn: $analyzePlayback)
+                .help("Uses system audio, including calls. Turn off to animate from playback timing alone.")
             Toggle("Synchronized lyrics button", isOn: Binding(
                 get: { model.lyricsEnabled }, set: { model.setLyricsEnabled($0) }))
             Button("Welcome & Permissions…") {

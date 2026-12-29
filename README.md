@@ -170,7 +170,9 @@ When nothing is playing, open the **Music** tab and click **Music** or **Spotify
 
 | Activity | What to try |
 | --- | --- |
-| [Music](docs/player.png) | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. The bars use a gentle fallback when playback audio is unavailable. |
+| [Music](docs/player.png) | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. For streaming tracks, the player can recover missing covers from Music’s local cache using the exact song, artist and album. The bars use a gentle fallback when playback audio is unavailable. |
+| Bluetooth headphones | Connect a headset to see its name and a green check. If macOS reports charge, the pill shows a battery ring and percentage. The ring and percentage turn red at 20% or below. For separate earbuds it uses the lower reading. |
+| Galaxy Buds FE | The earbud ring shows the lower bud charge. The case percentage appears beside it before the Mac battery. Click the battery group for separate Left, Right and Case readings. Battery and Settings each replace the tabs until you click ×. Allow Bluetooth access when prompted. Open the lid and use Refresh for a new reading. A dash means the device did not report that level. |
 | Clock | Start, pause, resume or cancel timers in the Mac Clock app. The ring tracks remaining time and shows a pause symbol when paused. |
 | File Tray | Drop files onto the pill or use **Paste** for copied files, text or images. Click the AirDrop icon on one file or **AirDrop All** for the whole tray, then choose a recipient. |
 | Power | Click the battery readout to inspect the power source, charge status and high-CPU apps. A bolt means external power is connected, even when charging is on hold. |

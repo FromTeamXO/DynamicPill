@@ -411,3 +411,44 @@ extension PlaybackTests {
         #expect(!media.state.hasMedia && media.idle)
     }
 }
+
+extension PlaybackTests {
+    @Test func temporaryAlbumCoverDoesNotBlockActualArtwork() throws {
+        let media = MediaRemoteController(observeSystem: false)
+        var a = MusicSnapshot(title:"A", artist:"Band", album:"Record", duration:180,
+                              position:0, playing:true, date:Date())
+        media.receiveMusicSnapshot(.track(a))
+        let b = MusicSnapshot(title:"B", artist:"Band", album:"Record", duration:190,
+                              position:0, playing:true, date:Date(), art:try sampleArt())
+        media.receiveMusicSnapshot(.track(b))
+        let sibling = try #require(media.state.artwork)
+        media.receiveMusicSnapshot(.track(a))
+        #expect(media.state.artwork === sibling)
+        a.art = try sampleArt()
+        media.receiveMusicSnapshot(.track(a))
+        #expect(media.state.artwork != nil && media.state.artwork !== sibling)
+    }
+
+    @Test func retryOnReturnDoesNotCacheFailures() {
+        var covers = MusicCovers()
+        let key = MusicCovers.Key(title:"A",artist:"Band",album:"Record")
+        let now = Date()
+        _ = covers.resolve(key,data:nil,now:now)
+        covers.retryOnReturn(to:key)
+        #expect(!covers.skipReads(at:now).contains(key))
+        #expect(MusicSnapshot.decodeArtwork("«data tdta89504e47»") == Data([137,80,78,71]))
+        #expect(MusicSnapshot.decodeArtwork("«data tdtaZZ»") == nil)
+    }
+}
+
+extension PlaybackTests {
+    @Test func albumFallbackRequiresBothArtistAndAlbum() throws {
+        var covers = MusicCovers()
+        let key = MusicCovers.Key(title:"A",artist:"Band",album:"Record")
+        let cover = try #require(covers.resolve(key,data:try sampleArt()))
+        #expect(covers.albumFallback(.init(title:"B",artist:"Band",album:"Record"))?.image === cover.image)
+        #expect(covers.albumFallback(.init(title:"B",artist:"Other",album:"Record")) == nil)
+        #expect(covers.albumFallback(.init(title:"B",artist:"Band",album:"Live")) == nil)
+        #expect(covers.albumFallback(.init(title:"B",artist:"",album:"Record")) == nil)
+    }
+}

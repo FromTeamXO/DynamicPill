@@ -43,6 +43,32 @@ struct MusicSnapshot: Sendable {
         return String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .newlines)
     }
 
+    // Streamed URL tracks can report zero artwork even when the library
+    // contains that same recording. Never inject metadata into AppleScript.
+    private static let libraryArtwork = """
+        set sourceTrack to current track
+        set albumName to album of sourceTrack
+        set artistName to artist of sourceTrack
+        set songName to name of sourceTrack
+        if albumName is "" or artistName is "" then return ""
+        if albumName is missing value or artistName is missing value then return ""
+        set candidates to (every track of library playlist 1 whose album is albumName and artist is artistName)
+        set otherCover to missing value
+        set inspected to 0
+        repeat with candidate in candidates
+            set inspected to inspected + 1
+            if inspected > 32 then exit repeat
+            try
+                if (count of artworks of candidate) > 0 then
+                    if name of candidate is songName then return raw data of artwork 1 of candidate
+                    if otherCover is missing value then set otherCover to contents of candidate
+                end if
+            end try
+        end repeat
+        if otherCover is not missing value then return raw data of artwork 1 of otherCover
+        return ""
+        """
+
     static func read(skippingArtwork: Set<MusicCovers.Key>) -> Result {
         guard let result = run("""
             set modeNow to player state
@@ -85,29 +111,53 @@ struct MusicSnapshot: Sendable {
         }
         var track = MusicSnapshot(title: f[0], artist: f[1], album: f[2],
             duration: seconds(f[3]), position: seconds(f[4]), playing: f[5] == "1", date: Date(), bpm: seconds(f[6]))
-        if !skippingArtwork.contains(track.key),
-           let raw = run("return raw data of artwork 1 of current track", binary: true),
-           raw.hasPrefix("«data "), raw.hasSuffix("»"), raw.count >= 11 {
-            // osascript prints a four-character type followed by hex bytes.
-            let hex = raw.dropFirst(10).dropLast().utf8
-            guard !hex.isEmpty, hex.count % 2 == 0, hex.count / 2 <= Self.maxArtworkBytes else {
+        if !skippingArtwork.contains(track.key) {
+            if let cached = LocalMusicArtwork.read(title: track.title, artist: track.artist, album: track.album) {
+                track.art = cached
                 return .track(track)
             }
-            var bytes = Data(capacity: hex.count / 2)
-            var high: UInt8?
-            for char in hex {
-                let n: UInt8
-                switch char {
-                case 48...57: n = char - 48
-                case 65...70: n = char - 55
-                case 97...102: n = char - 87
-                default: return .track(track)
+            for query in ["return raw data of artwork 1 of current track",
+                          "return data of artwork 1 of current track", libraryArtwork] {
+                guard let raw = run(query, binary: true), let bytes = decodeArtwork(raw),
+                      let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                      CGImageSourceGetCount(source) > 0 else { continue }
+                // Switching tracks while a library lookup is pending must
+                // never associate the new cover with the previous title.
+                do {
+                    let identity = run("""
+                        set t to current track
+                        set AppleScript's text item delimiters to (ASCII character 31)
+                        return {(get name of t), (get artist of t), (get album of t)} as text
+                        """)
+                    guard identity == [track.title, track.artist, track.album].joined(separator: "\u{1f}") else { break }
                 }
-                if let h = high { bytes.append(h << 4 | n); high = nil } else { high = n }
+                track.art = bytes
+                break
             }
-            track.art = bytes
         }
         return .track(track)
+    }
+
+    static func decodeArtwork(_ raw: String) -> Data? {
+        guard raw.hasPrefix("«data "), raw.hasSuffix("»"), raw.count >= 11 else { return nil }
+        // osascript prints a four-character type followed by hex bytes.
+        let hex = raw.dropFirst(10).dropLast().utf8
+        guard !hex.isEmpty, hex.count % 2 == 0, hex.count / 2 <= Self.maxArtworkBytes else {
+            return nil
+        }
+        var bytes = Data(capacity: hex.count / 2)
+        var high: UInt8?
+        for char in hex {
+            let n: UInt8
+            switch char {
+            case 48...57: n = char - 48
+            case 65...70: n = char - 55
+            case 97...102: n = char - 87
+            default: return nil
+            }
+            if let h = high { bytes.append(h << 4 | n); high = nil } else { high = n }
+        }
+        return bytes
     }
 
     static func send(_ command: String) { _ = run(command) }

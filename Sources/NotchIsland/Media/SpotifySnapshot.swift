@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 struct SpotifySnapshot: Sendable {
     let title, artist, album: String
@@ -38,16 +39,38 @@ struct SpotifySnapshot: Sendable {
               let length = Double(fields[4]), (0...1e8).contains(length), (0...1e8).contains(time),
               ["0","1"].contains(fields[5]) else { return nil }
         var cover: URL?
-        if let url = URL(string: fields[6]), url.scheme == "https", url.host == "i.scdn.co",
-           url.port == nil, url.user == nil, url.password == nil, url.path.hasPrefix("/image/") {
-            cover = url
+        if var components = URLComponents(string: fields[6]),
+           ["https","http"].contains(components.scheme), components.host == "i.scdn.co" {
+            components.scheme = "https"
+            if let url = components.url,
+               url.port == nil, url.user == nil, url.password == nil, url.path.hasPrefix("/image/") {
+                cover = url
+            }
         }
         return SpotifySnapshot(title: fields[0], artist: fields[1], album: fields[2],
             position: time, duration: length > 10000 ? length / 1000 : length,
             playing: fields[5] == "1", cover: cover, date: date)
     }
 
+    static func coverURLs(_ url: URL) -> [URL] {
+        // Standard Spotify album images have a second, smaller rendition.
+        let id = url.lastPathComponent
+        guard url.host == "i.scdn.co", id.hasPrefix("ab67616d0000b273"),
+              id.count == 40, id.allSatisfy({ $0.isHexDigit }) else { return [url] }
+        return [url, url.deletingLastPathComponent().appendingPathComponent("ab67616d00001e02" + id.dropFirst(16))]
+    }
+
     static func image(_ url: URL) async throws -> Data? {
+        for candidate in coverURLs(url) {
+            try Task.checkCancellation()
+            if let data = try? await download(candidate),
+               let source = CGImageSourceCreateWithData(data as CFData, nil),
+               CGImageSourceGetCount(source) > 0 { return data }
+        }
+        return nil
+    }
+
+    private static func download(_ url: URL) async throws -> Data? {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: URLRequest(url: url, timeoutInterval: 8))

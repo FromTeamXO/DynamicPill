@@ -204,6 +204,8 @@ final class MediaRemoteController: ObservableObject {
         let now = Date()
         switch status {
         case "Stopped":
+            if id == PlaybackDeck.spotify { lastSpotifyKey = nil }
+            if id == PlaybackDeck.music { lastMusicKey = nil }
             independent.remove(id)
             deck.remove(id)
         case "Playing", "Paused":
@@ -516,6 +518,8 @@ final class MediaRemoteController: ObservableObject {
     private var coverTask: Task<Void, Never>?
     private var requestedCover: URL?
     private var spotifySample: SpotifySnapshot?
+    private var lastMusicKey: MusicCovers.Key?
+    private var lastSpotifyKey: MusicCovers.Key?
 
     private func deferSpotifyRefresh() {
         guard observeSystem else { return }
@@ -545,8 +549,13 @@ final class MediaRemoteController: ObservableObject {
         let key = MusicCovers.Key(title: sample.title, artist: sample.artist, album: sample.album)
         let same = old?.title == sample.title && old?.artist == sample.artist &&
             (old?.album.isEmpty == true || old?.album == sample.album)
+        if lastSpotifyKey != key {
+            spotifyCovers.retryOnReturn(to: key)
+            lastSpotifyKey = key
+        }
         let cached = spotifyCovers.lookup(key)
-        let image = cached?.image ?? (same ? old?.artwork : nil)
+        let fallback = musicCovers.lookup(key) ?? spotifyCovers.albumFallback(key) ?? musicCovers.albumFallback(key)
+        let image = cached?.image ?? (same ? old?.artwork : nil) ?? fallback?.image
         let player = NowPlayingState(title: sample.title, artist: sample.artist, album: sample.album,
             artwork: image, sourceBundleID: id, sourceAppName: "Spotify", sourceAppIcon: appIcon(id),
             accentColor: cached?.accent ?? (same ? old?.accentColor : nil) ?? ArtworkColorExtractor.defaultAccent,
@@ -560,7 +569,7 @@ final class MediaRemoteController: ObservableObject {
             coverTask?.cancel()
             requestedCover = nil
         }
-        guard observeSystem, image == nil, let url = sample.cover, requestedCover == nil,
+        guard observeSystem, cached == nil, let url = sample.cover, requestedCover == nil,
               !spotifyCovers.skipReads(at: Date()).contains(key) else { return }
         requestedCover = url
         coverTask = Task { [weak self] in
@@ -695,7 +704,12 @@ final class MediaRemoteController: ObservableObject {
             tempo = track.bpm
             if musicAccessDenied { musicAccessDenied = false }
             musicFailures = 0
+            if lastMusicKey != track.key {
+                musicCovers.retryOnReturn(to: track.key)
+                lastMusicKey = track.key
+            }
             let cover = musicCovers.resolve(track.key, data: track.art)
+                ?? spotifyCovers.lookup(track.key) ?? musicCovers.albumFallback(track.key) ?? spotifyCovers.albumFallback(track.key)
             let id = PlaybackDeck.music
             independent.insert(id)
             deck.update(NowPlayingState(title: track.title, artist: track.artist, album: track.album,
@@ -768,6 +782,11 @@ final class MediaRemoteController: ObservableObject {
                 art = musicCovers.resolve(key, data: data)?.image ?? art
                 remoteArt = data
                 remoteArtID = id
+            } else if id == PlaybackDeck.spotify, data.count <= Self.maxRemoteArtworkBytes,
+                      let entry = spotifyCovers.resolve(key, data: data) {
+                art = entry.image
+                remoteArt = data
+                remoteArtID = id
             } else if data.count <= Self.maxRemoteArtworkBytes,
                       let decoded = NSImage(data: data), decoded.isValid {
                 art = decoded
@@ -794,7 +813,7 @@ final class MediaRemoteController: ObservableObject {
                !musicAccessDenied {
                 // A system cover can fill a missing AppleScript image, but
                 // must not rewind Music's independent playback clock.
-                if prior?.artwork == nil, let art, var current = deck.sessions[id]?.reading(at: Date()) {
+                if prior?.artwork !== art, let art, var current = deck.sessions[id]?.reading(at: Date()) {
                     current.artwork = art
                     current.accentColor = ArtworkColorExtractor.extractAccent(from: art)
                     deck.update(current)

@@ -24,6 +24,16 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
                                   trayDirectory: checking ? fixture.appendingPathComponent("Tray") : nil)
         let controller = ActivityBar(model: model)
         bar = controller
+        if CommandLine.arguments.contains("--check-artwork") {
+            Task { @MainActor in
+                for _ in 0..<3 {
+                    try? await Task.sleep(for: .seconds(3))
+                    let media = model.media
+                    let report = "Player=\(media.state.sourceBundleID) artwork=\(media.state.artwork != nil) displayed=\(media.cover.face.art === media.state.artwork) audioAnalysis=\(UserDefaults.standard.bool(forKey: "allowPlaybackAnalysis"))\n"
+                    FileHandle.standardError.write(Data(report.utf8))
+                }
+            }
+        }
         if CommandLine.arguments.contains("--check-spotify") {
             Task { @MainActor in
                 for _ in 0..<5 {
@@ -303,6 +313,13 @@ final class ActivityBar: NSObject {
         }
         compact = effectiveState
         var description: [String] = []
+        if let device = effectiveState.headphone {
+            description.append(device.label)
+            if CommandLine.arguments.contains("--check-headphones") {
+                let message = "Headphones connected, battery available: \(device.battery != nil)\n"
+                FileHandle.standardError.write(Data(message.utf8))
+            }
+        }
         if effectiveState.showMusic { description.append(effectiveState.title) }
         if effectiveState.playerCount > 1 { description.append("\(effectiveState.playerCount) media players") }
         if let timer = effectiveState.timer { description.append("Timer \(timer)") }
@@ -856,6 +873,7 @@ final class ActivityBar: NSObject {
 
     func show() {
         guard let button = item.button, !popup.isShown else { return }
+        if !autoOpened { model.buds.refreshIfNeeded() }
         model.media.updateLiveElapsed()
         if !autoOpened { animateTitle(true) }
         if autoOpened && compact.showMusic && compact.timer == nil && !compact.transfer {

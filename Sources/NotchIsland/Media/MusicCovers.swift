@@ -31,6 +31,17 @@ struct MusicCovers {
         return matches.count == 1 ? matches.first : nil
     }
 
+    // A sibling track can supply a temporary cover. Never cache it under
+    // this title, so a subsequent read can replace it with track-specific art.
+    func albumFallback(_ key: Key) -> Entry? {
+        guard !key.album.isEmpty, !key.artist.isEmpty else { return nil }
+        return recent.first { $0.key.album == key.album && $0.key.artist == key.artist }
+    }
+
+    mutating func retryOnReturn(to key: Key) {
+        if miss?.key == key { miss = nil }
+    }
+
     func skipReads(at now: Date) -> Set<Key> {
         var keys = Set(recent.map(\.key))
         if let miss, now < miss.retry { keys.insert(miss.key) }
@@ -42,7 +53,7 @@ struct MusicCovers {
             let entry = Entry(key: key, image: image, accent: ArtworkColorExtractor.extractAccent(from: image))
             recent.removeAll { $0.key == key }
             recent.insert(entry, at: 0)
-            if recent.count > 6 { recent.removeLast() }
+            if recent.count > 12 { recent.removeLast() }
             miss = nil
             return entry
         }

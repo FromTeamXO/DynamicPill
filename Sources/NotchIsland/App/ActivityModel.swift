@@ -40,6 +40,10 @@ final class ActivityModel: ObservableObject {
     @Published var showSettings = false
     @Published var showBattery = false
     private var cancellables = Set<AnyCancellable>()
+    let buds = GalaxyBuds()
+    private var headphoneMonitor: HeadphoneMonitor?
+    private var headphone: HeadphoneConnection?
+    private var dismissHeadphone: Task<Void, Never>?
     private var notice: BriefStatus?
     private var dismissNotice: Task<Void, Never>?
     private var batteryBanner: BatteryBanner?
@@ -93,7 +97,31 @@ final class ActivityModel: ObservableObject {
             }
             self?.show(status, seconds: 1.6)
         }.store(in: &cancellables)
+        if defaults != nil {
+            buds.received = { [weak self] name, value in
+                guard self?.headphone?.name == name else { return }
+                self?.showConnection(.init(name: name, battery: value))
+            }
+            headphoneMonitor = HeadphoneMonitor(buds: buds) { [weak self] in self?.showConnection($0) }
+        }
         refresh()
+    }
+
+    func showConnection(_ connection: HeadphoneConnection?) {
+        dismissHeadphone?.cancel()
+        if let connection, connection.name == buds.name, let value = buds.levels?.lowest {
+            headphone = .init(name: connection.name, battery: value)
+        } else {
+            headphone = connection
+        }
+        refresh()
+        guard connection != nil else { return }
+        dismissHeadphone = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            self?.headphone = nil
+            self?.refresh()
+        }
     }
 
     private func scheduleRefresh() {
@@ -224,6 +252,11 @@ final class ActivityModel: ObservableObject {
         next.timerDuration = clockValue?.duration ?? 0
         next.timerSample = compact.timer == next.timer && compact.paused == next.paused && compact.timerDuration == next.timerDuration
             ? compact.timerSample : ProcessInfo.processInfo.systemUptime
+        if let headphone {
+            // Leave the player, clock and tray models untouched during the banner.
+            next = PillState(mic: next.mic, camera: next.camera, iconsOnly: iconsOnly)
+            next.headphone = headphone
+        }
         if compact != next { compact = next }
     }
 }

@@ -10,7 +10,11 @@ import SwiftUI
     private var previousTitle = ""
     private let beatMonitor: AudioBeatMonitor?
     private let defaults: UserDefaults
-    private var allowPlaybackAnalysis: Bool
+    private var allowPlaybackAnalysis: Bool {
+        didSet {
+            if oldValue && !allowPlaybackAnalysis { beatMonitor?.stop() }
+        }
+    }
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
 
     init(liveAudio: Bool = false, defaults: UserDefaults = .standard) {

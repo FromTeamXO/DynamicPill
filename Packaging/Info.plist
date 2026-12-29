@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Read left, right and case battery levels from connected Galaxy Buds FE.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Dynamic Pill</string>
 	<key>CFBundleExecutable</key>
