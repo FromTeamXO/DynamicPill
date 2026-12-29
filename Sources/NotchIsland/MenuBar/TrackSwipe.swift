@@ -71,9 +71,13 @@ final class TrackSwipeSurface: NSView {
         super.viewDidMoveToWindow()
         if let token { NSEvent.removeMonitor(token); self.token = nil }
         swipe.end()
+        vertical.end()
         guard window != nil else { return }
         token = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            self?.handle(event) == true ? nil : event
+            let handled = MainActor.assumeIsolated {
+                self?.handle(event) == true
+            }
+            return handled ? nil : event
         }
     }
 
@@ -83,6 +87,7 @@ final class TrackSwipeSurface: NSView {
 
     private func handle(_ event: NSEvent) -> Bool {
         guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty,
+              !event.modifierFlags.contains(.control),
               let window, event.window === window, !isHiddenOrHasHiddenAncestor,
               visibleRect.contains(convert(event.locationInWindow, from: nil)),
               NSEvent.pressedMouseButtons == 0, let media, media.state.hasMedia,
@@ -90,20 +95,23 @@ final class TrackSwipeSurface: NSView {
             swipe.end(); vertical.end()
             return false
         }
+        let preferences = GesturePreferences()
         if event.phase.contains(.began) { swipe.begin(); vertical.begin() }
         defer { if event.phase.contains(.ended) { vertical.end() } }
         if !media.otherPlayers.isEmpty,
+           preferences.tracks,
            let direction = vertical.move(dx: -event.scrollingDeltaY, dy: event.scrollingDeltaX,
                                          natural: event.isDirectionInvertedFromDevice) {
             swipe.end()
-            media.cyclePlayer(forward: direction == .next)
+            guard let resolved = preferences.resolve(direction == .next ? .next : .previous) else { return false }
+            media.cyclePlayer(forward: resolved == .next)
             return true
         }
         defer { if event.phase.contains(.ended) { swipe.end() } }
         guard let action = swipe.move(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                                       natural: event.isDirectionInvertedFromDevice) else { return false }
         vertical.end()
-        guard let resolved = GesturePreferences().resolve(action == .next ? .next : .previous) else { return false }
+        guard let resolved = preferences.resolve(action == .next ? .next : .previous) else { return false }
         switch resolved {
         case .next: media.nextTrack()
         case .previous: media.previousTrack()

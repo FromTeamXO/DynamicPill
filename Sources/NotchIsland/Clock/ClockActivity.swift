@@ -1,5 +1,7 @@
-import Foundation
+import AppKit
 import Combine
+import Darwin
+import Foundation
 import SQLite3
 
 struct ClockReading: Equatable, Sendable {
@@ -11,19 +13,49 @@ struct ClockReading: Equatable, Sendable {
         guard !stopwatch, duration > 0, duration.isFinite else { return nil }
         return min(1, max(0, Double(seconds) / duration))
     }
+    static let maxStopwatchPlistBytes = 1 * 1024 * 1024
+
     static func stopwatchReading(url: URL, now: Date = Date()) -> ClockReading? {
-        guard let data = try? Data(contentsOf: url),
+        guard let data = readBoundedData(from: url, maxBytes: maxStopwatchPlistBytes),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let group = plist["MTStopwatches"] as? [String: Any],
               let items = group["MTStopwatches"] as? [[String: Any]],
               let item = items.first?["$MTStopwatch"] as? [String: Any],
               let state = item["MTStopwatchState"] as? Int, [1,2].contains(state),
-              let offset = item["MTStopwatchOffset"] as? Double else { return nil }
+              let offset = item["MTStopwatchOffset"] as? Double, offset.isFinite else { return nil }
         let paused = state == 1
         let start = item["MTStopwatchStartDate"] as? Date ?? now
         let elapsed = offset + (paused ? 0 : max(0, now.timeIntervalSince(start)))
-        guard elapsed >= 0, elapsed < 31536000, !paused || elapsed > 0 else { return nil }
+        guard elapsed.isFinite, elapsed >= 0, elapsed < 31536000, !paused || elapsed > 0 else { return nil }
         return ClockReading(seconds: Int(elapsed), paused: paused, stopwatch: true)
+    }
+
+    private static func readBoundedData(from url: URL, maxBytes: Int) -> Data? {
+        guard url.isFileURL else { return nil }
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size >= 0,
+              info.st_size <= Int64(maxBytes) else { return nil }
+        var data = Data()
+        data.reserveCapacity(Int(info.st_size))
+        var buffer = [UInt8](repeating: 0, count: min(16_384, max(1, maxBytes + 1)))
+        while true {
+            let count = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress, raw.count)
+            }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if count == 0 { break }
+            if data.count + count > maxBytes { return nil }
+            data.append(contentsOf: buffer[..<count])
+        }
+        return data
     }
 
     var text: String {
@@ -46,6 +78,7 @@ struct ClockReading: Equatable, Sendable {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw ReadError.unavailable }
+        sqlite3_busy_timeout(db, 100)
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         let sql = "SELECT ZSTATE,ZFIRETIME,ZLASTMODIFIEDDATE,ZDURATION FROM ZMTCDTIMER WHERE ZSTATE IN (3,2) AND ZDISMISSEDDATE IS NULL ORDER BY ZSTATE DESC"
@@ -102,34 +135,69 @@ final class ClockActivity: ObservableObject {
     private let worker = DispatchQueue(label: "NotchIsland.Clock", qos: .userInitiated)
     nonisolated(unsafe) private var sources: [DispatchSourceFileSystemObject] = []
     nonisolated(unsafe) private var poll: DispatchSourceTimer?
+    private var powerLifecycle: SystemPowerLifecycle?
     private var reading = false
     private var pending = false
     private let path: String
     private let preferences: URL
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    init(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        distributedCenter: NotificationCenter = DistributedNotificationCenter.default()
+    ) {
         path = home.appendingPathComponent("Library/Group Containers/group.com.apple.mobiletimerd/local.sqlite").path
         preferences = home.appendingPathComponent("Library/Preferences/com.apple.mobiletimerd.plist")
         watchFiles()
+        startPolling(immediately: true)
+        powerLifecycle = SystemPowerLifecycle(
+            workspaceCenter: workspaceCenter,
+            distributedCenter: distributedCenter
+        ) { [weak self] suspended in
+            guard let self else { return }
+            if suspended {
+                stopPolling()
+            } else {
+                refresh()
+                startPolling(immediately: false)
+            }
+        }
+    }
+
+    private func startPolling(immediately: Bool) {
+        guard poll == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(20))
+        let deadline: DispatchTime = immediately ? .now() : .now() + .milliseconds(250)
+        timer.schedule(deadline: deadline, repeating: .milliseconds(250), leeway: .milliseconds(20))
         timer.setEventHandler { [weak self] in self?.refresh() }
         timer.resume()
         poll = timer
+    }
+
+    private func stopPolling() {
+        poll?.cancel()
+        poll = nil
     }
 
     private func watchFiles() {
         sources.forEach { $0.cancel() }
         sources.removeAll()
         for file in [path, path + "-wal", (path as NSString).deletingLastPathComponent] {
-            let fd = open(file, O_EVTONLY)
+            let fd = open(file, O_EVTONLY | O_CLOEXEC)
             guard fd >= 0 else { continue }
             let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
                 eventMask: [.write, .extend, .rename, .delete], queue: .main)
             source.setCancelHandler { close(fd) }
             let directory = !file.hasSuffix(".sqlite") && !file.hasSuffix("-wal")
-            source.setEventHandler { [weak self] in
-                if directory { self?.watchFiles() }
-                self?.refresh()
+            source.setEventHandler { [weak self, weak source] in
+                guard let self else { return }
+                if directory, let source {
+                    let events = source.data
+                    if !events.isDisjoint(with: [.rename, .delete]) {
+                        self.watchFiles()
+                    }
+                }
+                guard self.powerLifecycle?.isSuspended != true else { return }
+                self.refresh()
             }
             sources.append(source)
             source.resume()
