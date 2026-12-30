@@ -27,7 +27,6 @@ enum ActivityTab: String, CaseIterable, Identifiable {
 final class ActivityModel: ObservableObject {
     let media: MediaRemoteController
     let lyrics: LyricsController
-    let sensors = SensorActivityMonitor()
     let airDrop = AirDropController()
     let receipts: AirDropReceipts
     let tray: DropTrayManager
@@ -71,7 +70,7 @@ final class ActivityModel: ObservableObject {
         }
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
 
-        for updates in [clock.objectWillChange, media.objectWillChange, sensors.objectWillChange,
+        for updates in [clock.objectWillChange, media.objectWillChange,
                         airDrop.objectWillChange, receipts.objectWillChange, battery.objectWillChange,
                         updater.objectWillChange] {
             updates.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
@@ -235,7 +234,6 @@ final class ActivityModel: ObservableObject {
                              timer: clockValue?.text,
                              paused: clockValue?.paused ?? false,
                              stopwatch: clockValue?.stopwatch ?? false,
-                             mic: sensors.isMicrophoneActive, camera: sensors.isCameraActive,
                              powerConnected: activeBattery?.isConnected ?? false,
                              isCharging: battery.onExternalPower,
                              batteryBanner: activeBattery,

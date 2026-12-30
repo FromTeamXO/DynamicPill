@@ -31,7 +31,7 @@ final class AudioBeatMonitor: Sendable {
     private let lifecycleLock = OSAllocatedUnfairLock(initialState: LifecycleState())
     private let analyzer = SpectralBeatAnalyzer()
 
-    func ensureStarted(now: Double = ProcessInfo.processInfo.systemUptime) {
+    func ensureStarted(processes: [AudioObjectID]? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
         let startGeneration: UInt64? = lifecycleLock.withLock { state in
             guard !state.started, !state.isStarting, now - state.lastAttemptTime > 5 else {
                 return nil
@@ -42,7 +42,7 @@ final class AudioBeatMonitor: Sendable {
         }
         guard let startGeneration else { return }
         if #available(macOS 14.2, *) {
-            startProcessTap(expectedGeneration: startGeneration)
+            startProcessTap(expectedGeneration: startGeneration, processes: processes)
         } else {
             lifecycleLock.withLock { state in
                 state.isStarting = false
@@ -62,6 +62,7 @@ final class AudioBeatMonitor: Sendable {
                 state.tapID = kAudioObjectUnknown
                 state.aggregateDeviceID = kAudioObjectUnknown
                 state.ioProcID = nil
+                state.lastAttemptTime = -100
                 state.started = false
                 return snapshot
             }
@@ -107,7 +108,7 @@ final class AudioBeatMonitor: Sendable {
     }
 
     @available(macOS 14.2, *)
-    private func startProcessTap(expectedGeneration: UInt64) {
+    private func startProcessTap(expectedGeneration: UInt64, processes: [AudioObjectID]?) {
         var committed = false
         defer {
             if !committed {
@@ -117,7 +118,13 @@ final class AudioBeatMonitor: Sendable {
             }
         }
 
-        let tapDesc = CATapDescription(monoGlobalTapButExcludeProcesses: [])
+        let tapDesc: CATapDescription
+        if let processes {
+            guard !processes.isEmpty else { return }
+            tapDesc = CATapDescription(monoMixdownOfProcesses: processes)
+        } else {
+            tapDesc = CATapDescription(monoGlobalTapButExcludeProcesses: [])
+        }
         tapDesc.name = "Dynamic Pill Beat Tap"
         tapDesc.muteBehavior = .unmuted
 
@@ -217,7 +224,7 @@ final class AudioBeatMonitor: Sendable {
         }
     }
 
-    private func ingest(samples: UnsafeBufferPointer<Float>) {
+    func ingest(samples: UnsafeBufferPointer<Float>, sampleRate: Double? = nil) {
         let count = samples.count
         guard count > 0 else { return }
         var peak: Float = 0
@@ -227,15 +234,16 @@ final class AudioBeatMonitor: Sendable {
         }
         let now = ProcessInfo.processInfo.systemUptime
         lock.withLockUnchecked { state in
+            if let sampleRate { state.sampleRate = sampleRate }
             let ringCount = state.ring.count
             let start = max(0, count - ringCount)
             var idx = state.writeIndex
             for i in start..<count {
-                state.ring[idx] = samples[i]
+                state.ring[idx] = samples[i] * (sampleRate == nil ? 1 : 16)
                 idx = (idx + 1) % ringCount
             }
             state.writeIndex = idx
-            if peak > 0.00025 {
+            if peak > (sampleRate == nil ? 0.00025 : 0.00008) {
                 state.lastNonZeroTime = now
             }
         }
@@ -332,6 +340,7 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
             let lowBin = max(1, Int(floor(range.0 / hzPerBin)))
             let highBin = min(Self.halfN - 1, max(lowBin, Int(ceil(range.1 / hzPerBin))))
             var sum: Float = 0
+            guard lowBin <= highBin else { continue }
             for k in lowBin...highBin { sum += mags[k] }
             let mean = (sum / Float(highBin - lowBin + 1)) * normScale
             rawBands[bandIndex] = sqrt(max(0, mean)) * range.2

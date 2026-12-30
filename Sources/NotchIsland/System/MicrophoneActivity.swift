@@ -62,6 +62,18 @@ extension MicrophoneActivity {
         return unsafeBitCast(symbol, to: (@convention(c) (pid_t) -> pid_t).self)
     }()
 
+    @MainActor static func musicOutputs(_ bundle: String) -> [AudioObjectID] {
+        guard #available(macOS 14.2, *), [PlaybackDeck.music, PlaybackDeck.spotify].contains(bundle),
+              let processes = ids(kAudioHardwarePropertyProcessObjectList) else { return [] }
+        let players = NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+        return processes.filter { process in
+            guard read(process, kAudioProcessPropertyIsRunningOutput) == 1,
+                  let pid = read(process, kAudioProcessPropertyPID), pid > 0 else { return false }
+            let client = pid_t(bitPattern: pid)
+            return players.contains { $0.processIdentifier == client || responsiblePID?(client) == $0.processIdentifier }
+        }.sorted()
+    }
+
     @MainActor static func playbackApps() -> [String: NSRunningApplication]? {
         guard #available(macOS 14.2, *),
               let processes = ids(kAudioHardwarePropertyProcessObjectList) else { return nil }

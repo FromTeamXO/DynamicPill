@@ -88,7 +88,7 @@ struct WelcomeView: View {
                 }
                 Divider()
                 if #available(macOS 14.2, *) {
-                    row("waveform", .mint, "Audio-reactive bars", "Analyze all system playback locally, including calls. No mic.") {
+                    row("waveform", .mint, "Audio-reactive bars", "Isolate Music or Spotify. Other players use all system audio, including calls.") {
                         choice("Audio-reactive bars", $audio)
                     }
                     Divider()

@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+- Added six tapered waveform bars and player-specific audio analysis for Apple Music and Spotify.
+- Added optional microphone input with permission and signal feedback.
+- Removed Dynamic Pill’s microphone and camera badges. macOS privacy indicators remain visible.
+
 ## 3.13.0
 
 - Show Spotify album artwork and matching colours in the pill and player. Cache recent covers and ignore late images from previous tracks.

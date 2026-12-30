@@ -123,3 +123,13 @@ struct AudioBeatTests {
         #expect(monitor.sampleBands(now: 0) == nil)
     }
 }
+
+@Test func microphoneSamplesDriveBarsAndExpire() {
+    let meter = AudioBeatMonitor()
+    let samples = (0..<1024).map { Float(sin(Double($0) * 0.2)) }
+    samples.withUnsafeBufferPointer { meter.ingest(samples: $0, sampleRate: 44100) }
+    let bands = meter.sampleBands()
+    #expect(bands?.count == 5)
+    #expect(bands?.contains(where: { $0 > 0 }) == true)
+    #expect(meter.sampleBands(now: ProcessInfo.processInfo.systemUptime + 1) == nil)
+}

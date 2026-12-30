@@ -90,8 +90,7 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(2))
                 let last = model.media.state
                 print("Status item and shared popover", rendered, "media", last.hasMedia,
-                      "playing", last.isPlaying, "position changed", first.elapsedTime != last.elapsedTime,
-                      "microphone", model.sensors.isMicrophoneActive, "camera", model.sensors.isCameraActive)
+                      "playing", last.isPlaying, "position changed", first.elapsedTime != last.elapsedTime)
                 try? FileManager.default.removeItem(at: fixture)
                 NSApp.terminate(nil)
             }
@@ -122,10 +121,10 @@ private final class PillImage: NSImageView {
             for meter in meters { meter.isHidden = true }
             return
         }
-        let width: CGFloat = 2.15
+        let width: CGFloat = 1.6
         if meters.isEmpty {
             wantsLayer = true
-            meters = (0..<5).map { _ in
+            meters = (0..<6).map { _ in
                 let meter = CALayer()
                 meter.backgroundColor = NSColor.white.withAlphaComponent(0.76).cgColor
                 meter.zPosition = 1 // Above the backing image, including after AppKit relayout.
@@ -135,8 +134,8 @@ private final class PillImage: NSImageView {
             }
         }
         for (index, meter) in meters.enumerated() {
-            let height = WaveformView.barHeight(index, factor: values[index], width: width, height: 15)
-            let x = bounds.maxX - image.size.width + origin + CGFloat(index) * width * 1.65
+            let height = WaveformView.barHeight(index, bars: values, width: width, height: 13)
+            let x = bounds.maxX - image.size.width + origin + CGFloat(index) * width * 1.8
             meter.isHidden = false
             meter.frame = CGRect(x: x, y: bounds.midY - height / 2, width: width, height: height)
         }
@@ -245,6 +244,7 @@ final class ActivityBar: NSObject {
             guard let self else { return }
             if suspended {
                 self.stopPointerTimer()
+                self.levels.reset()
                 self.visualizer = nil
             } else {
                 self.refitIfNeeded()
@@ -441,7 +441,8 @@ final class ActivityBar: NSObject {
         visualizerRate = rate
         visualizer = Timer.publish(every: 1.0 / Double(rate), tolerance: 0.002, on: .main, in: .common)
             .autoconnect().sink { [weak self] _ in
-                guard let self, self.item.isVisible else { return }
+                guard let self else { return }
+                guard self.item.isVisible else { self.levels.reset(); return }
                 var needsRedraw = self.compact.transfer && self.compact.transferStatus == .active && !self.reducedMotion
                 let barsVisible = self.compression < 1 && self.fitted.showBars &&
                     self.item.button?.window?.occlusionState.contains(.visible) == true
@@ -1145,7 +1146,7 @@ final class ActivityBar: NSObject {
         try? await Task.sleep(for: .milliseconds(280))
         testInside = nil
         let closed = !popup.isShown && reveal == 0
-        print("Hover opened", opened, "collapsed", closed, "audio changes", changedFrames, "input client", model.sensors.microphoneUser ?? "none")
+        print("Hover opened", opened, "collapsed", closed, "audio changes", changedFrames)
         return opened && closed && inline && feedbackCount == before + 1
     }
 

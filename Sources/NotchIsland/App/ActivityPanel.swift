@@ -92,7 +92,6 @@ private struct LyricsDrawer<Content: View>: View {
 
 struct ActivityPanel: View {
     @ObservedObject var model: ActivityModel
-    @ObservedObject var sensors: SensorActivityMonitor
     @ObservedObject var battery: BatteryMonitor
     @ObservedObject var receipts: AirDropReceipts
     @ObservedObject var lyrics: LyricsController
@@ -112,7 +111,6 @@ struct ActivityPanel: View {
         self.pinTray = pinTray
         self.levels = levels
         self.model = model
-        sensors = model.sensors
         battery = model.battery
         receipts = model.receipts
         lyrics = model.lyrics
@@ -227,7 +225,7 @@ struct ActivityPanel: View {
                 BatteryControlSection(battery: battery)
                     .transition(.opacity)
             } else if model.showSettings {
-                ActivitySettings(model: model, receipts: receipts, updater: updater)
+                ActivitySettings(microphone: levels.microphone, model: model, receipts: receipts, updater: updater)
                     .transition(.opacity)
             } else {
                 if updater.shouldShowBanner {
@@ -275,26 +273,7 @@ struct ActivityPanel: View {
                 }
                 .clipped()
 
-                if sensors.hasActiveSensor {
-                    separator
-                    HStack(spacing: 14) {
-                        if let user = sensors.microphoneUser {
-                            HStack(spacing: 5) {
-                                Image(systemName: "mic.fill").foregroundStyle(.orange)
-                                Text(user == "In use" ? "Microphone in use" : user)
-                                    .lineLimit(1).truncationMode(.tail)
-                            }
-                            .help("Microphone · \(user)")
-                        }
-                        Spacer(minLength: 0)
-                        if sensors.isCameraActive {
-                            Label("Camera in use", systemImage: "video.fill")
-                                .labelStyle(SensorLabelStyle()).fixedSize()
-                        }
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.84))
-                }
+
             }
         }
         .padding(.horizontal, 18)
@@ -316,7 +295,6 @@ struct ActivityPanel: View {
         .animation(tabSlideAnimation, value: model.selectedTab)
         .animation(drawerAnimation, value: showingLyrics)
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: media.state.accentColor)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: sensors.hasActiveSensor)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: targeted)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             model.showBattery = false
@@ -472,6 +450,8 @@ struct ActivityPanel: View {
 }
 
 private struct ActivitySettings: View {
+    @ObservedObject var microphone: MicrophoneWaveform
+    @AppStorage("microphoneWaveform") private var microphoneWaveform = false
     @AppStorage("allowPlaybackAnalysis") private var analyzePlayback = false
     @ObservedObject var model: ActivityModel
     @ObservedObject var receipts: AirDropReceipts
@@ -480,8 +460,24 @@ private struct ActivitySettings: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Always show battery % when idle", isOn: Binding(
                 get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
-            Toggle("Audio-reactive bars", isOn: $analyzePlayback)
-                .help("Uses system audio, including calls. Turn off to animate from playback timing alone.")
+            Toggle("Microphone waveform", isOn: $microphoneWaveform)
+                .onChange(of: microphoneWaveform) { _, enabled in
+                    if enabled { microphone.requestPermission() } else { microphone.stop() }
+                }
+            if microphoneWaveform {
+                Text(microphone.status).font(.caption).foregroundStyle(.mint)
+                if microphone.status == "Microphone access blocked" {
+                    Button("Open Microphone Settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                    }
+                }
+            }
+            Text("Uses room sound for Music and Spotify while bars are visible. Audio stays on this Mac.")
+                .font(.caption).foregroundStyle(.secondary)
+            if !microphoneWaveform {
+                Toggle("Audio-reactive bars", isOn: $analyzePlayback)
+                    .help("Isolates Music or Spotify. Other players use system audio, including calls. Protected tracks may be silent.")
+            }
             Toggle("Synchronized lyrics button", isOn: Binding(
                 get: { model.lyricsEnabled }, set: { model.setLyricsEnabled($0) }))
             Button("Welcome & Permissions…") {

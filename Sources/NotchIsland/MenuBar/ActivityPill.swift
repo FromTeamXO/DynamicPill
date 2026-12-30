@@ -246,7 +246,7 @@ struct ActivityPill: View {
                                 .padding(.leading, padLead)
                         }
                         if state.showBars {
-                            WaveformView(bars: bars, height: 15, width: 2.15)
+                            WaveformView(bars: bars, height: 13, width: 1.6)
                                 .opacity(separateBars ? 0 : 1)
                                 .padding(.leading, barPadding)
                         }

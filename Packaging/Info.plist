@@ -26,6 +26,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Show the current song, artwork and playback progress in the menu bar and control playback in Music, supported browsers, Spotify and VLC.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Animate the music waveform using nearby sound. No audio is saved or sent.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>React the dynamic equalizer bars in real time to the audio beats playing on your Mac.</string>
 	<key>NSDownloadsFolderUsageDescription</key>

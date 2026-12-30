@@ -170,7 +170,7 @@ When nothing is playing, open the **Music** tab and click **Music** or **Spotify
 
 | Activity | What to try |
 | --- | --- |
-| [Music](docs/player.png) | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. For streaming tracks, the player can recover missing covers from Music’s local cache using the exact song, artist and album. The bars use a gentle fallback when playback audio is unavailable. |
+| [Music](docs/player.png) | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. For streaming tracks, the player can recover missing covers from Music’s local cache using the exact song, artist and album. See [Waveform settings](#waveform-settings) for live audio options. |
 | Bluetooth headphones | Connect a headset to see its name and a green check. If macOS reports charge, the pill shows a battery ring and percentage. The ring and percentage turn red at 20% or below. For separate earbuds it uses the lower reading. |
 | Galaxy Buds FE | The earbud ring shows the lower bud charge. The case percentage appears beside it before the Mac battery. Click the battery group for separate Left, Right and Case readings. Battery and Settings each replace the tabs until you click ×. Allow Bluetooth access when prompted. Open the lid and use Refresh for a new reading. A dash means the device did not report that level. |
 | Clock | Start, pause, resume or cancel timers in the Mac Clock app. The ring tracks remaining time and shows a pause symbol when paused. |
@@ -179,6 +179,14 @@ When nothing is playing, open the **Music** tab and click **Music** or **Spotify
 | Crowded menu bar | The pill shrinks to icons as space runs out. Select **Icons only** in the panel menu to keep it compact. macOS controls final placement. |
 
 <img src="docs/power.png" width="235" alt="Idle on battery power and plugged in at 78 percent">
+
+### Waveform settings
+
+The menu bar and player share six tapered bars. Open **Settings** to choose how they move.
+
+- **Audio-reactive bars** isolates Apple Music or Spotify. Protected streams can leave the bars still. Other players use system-wide audio, including calls. macOS may show a purple privacy dot.
+- **Microphone waveform** takes priority when enabled. It responds to nearby sound during Music or Spotify playback, including background noise. Settings shows signal and permission status. macOS displays its microphone indicator.
+- Turn both options off for animated bars driven by playback timing without audio capture.
 
 ## Compatibility and privacy
 
