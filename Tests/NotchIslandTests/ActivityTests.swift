@@ -555,7 +555,7 @@ extension ActivityTests {
 
         let bassAnalyzer = SpectralBeatAnalyzer()
         let bassBands = bassAnalyzer.analyze(samples: sine(frequency: 80), sampleRate: sampleRate)
-        #expect(bassBands.count == 5)
+        #expect(bassBands.count == 6)
         #expect(bassBands[0] > bassBands[4] + 0.3)
 
         let trebleAnalyzer = SpectralBeatAnalyzer()
@@ -1089,4 +1089,21 @@ extension ActivityTests {
         }
         #expect(frames.first?.tiffRepresentation != frames.last?.tiffRepresentation)
     }
+}
+
+@MainActor @Test func artworkPaletteIgnoresSmallBrightMarks() throws {
+    func sample(_ base: NSColor) throws -> NSColor {
+        let image = NSImage(size: NSSize(width: 100, height: 100))
+        image.lockFocus()
+        base.setFill()
+        NSRect(x: 0, y: 0, width: 100, height: 100).fill()
+        NSColor.red.setFill()
+        NSRect(x: 0, y: 0, width: 8, height: 8).fill()
+        image.unlockFocus()
+        return try #require(NSColor(ArtworkColorExtractor.extractAccent(from: image)).usingColorSpace(.sRGB))
+    }
+    let blue = try sample(NSColor(srgbRed: 0.19, green: 0.31, blue: 0.45, alpha: 1))
+    #expect(blue.blueComponent > blue.greenComponent && blue.greenComponent > blue.redComponent)
+    let gray = try sample(.darkGray)
+    #expect(abs(gray.redComponent - gray.blueComponent) < 0.02)
 }

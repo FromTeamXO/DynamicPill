@@ -48,8 +48,8 @@ private struct FrostedSurface: View {
                     if let tint {
                         shape.fill(
                             RadialGradient(
-                                colors: [tint.opacity(0.34), tint.opacity(0.14), .clear],
-                                center: UnitPoint(x: 0.5, y: 0.14),
+                                colors: [tint.opacity(0.25), tint.opacity(0.10), .clear],
+                                center: UnitPoint(x: 0.14, y: 0.18),
                                 startRadius: 12,
                                 endRadius: 420
                             )
@@ -225,7 +225,7 @@ struct ActivityPanel: View {
                 BatteryControlSection(battery: battery)
                     .transition(.opacity)
             } else if model.showSettings {
-                ActivitySettings(microphone: levels.microphone, model: model, receipts: receipts, updater: updater)
+                ActivitySettings(model: model, receipts: receipts, updater: updater)
                     .transition(.opacity)
             } else {
                 if updater.shouldShowBanner {
@@ -281,7 +281,7 @@ struct ActivityPanel: View {
         .frame(width: panelWidth)
         .background {
             FrostedSurface(
-                tint: showingLyrics && media.state.hasMedia ? media.state.accentColor : nil,
+                tint: model.selectedTab == .music && !model.showBattery && !model.showSettings && media.state.artwork != nil ? media.state.accentColor : nil,
                 cornerRadius: panelCornerRadius
             )
         }
@@ -450,8 +450,6 @@ struct ActivityPanel: View {
 }
 
 private struct ActivitySettings: View {
-    @ObservedObject var microphone: MicrophoneWaveform
-    @AppStorage("microphoneWaveform") private var microphoneWaveform = false
     @AppStorage("allowPlaybackAnalysis") private var analyzePlayback = false
     @ObservedObject var model: ActivityModel
     @ObservedObject var receipts: AirDropReceipts
@@ -460,24 +458,8 @@ private struct ActivitySettings: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Always show battery % when idle", isOn: Binding(
                 get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
-            Toggle("Microphone waveform", isOn: $microphoneWaveform)
-                .onChange(of: microphoneWaveform) { _, enabled in
-                    if enabled { microphone.requestPermission() } else { microphone.stop() }
-                }
-            if microphoneWaveform {
-                Text(microphone.status).font(.caption).foregroundStyle(.mint)
-                if microphone.status == "Microphone access blocked" {
-                    Button("Open Microphone Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-                    }
-                }
-            }
-            Text("Uses room sound for Music and Spotify while bars are visible. Audio stays on this Mac.")
-                .font(.caption).foregroundStyle(.secondary)
-            if !microphoneWaveform {
-                Toggle("Audio-reactive bars", isOn: $analyzePlayback)
-                    .help("Isolates Music or Spotify. Other players use system audio, including calls. Protected tracks may be silent.")
-            }
+            Toggle("Audio-reactive bars on hover", isOn: $analyzePlayback)
+                .help("Away from the pill, bars animate using playback timing without audio capture.")
             Toggle("Synchronized lyrics button", isOn: Binding(
                 get: { model.lyricsEnabled }, set: { model.setLyricsEnabled($0) }))
             Button("Welcome & Permissions…") {
@@ -872,7 +854,7 @@ struct MusicPreview: View {
     var body: some View {
         PlayerSection(mediaController: media, levels: levels, preview: true)
             .frame(width: 288)
-            .background { if media.otherPlayers.isEmpty { FrostedSurface() } }
+            .background { if media.otherPlayers.isEmpty { FrostedSurface(tint: media.state.artwork == nil ? nil : media.state.accentColor) } }
             .environment(\.colorScheme, .dark)
     }
 }

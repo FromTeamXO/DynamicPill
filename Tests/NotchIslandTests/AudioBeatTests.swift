@@ -12,6 +12,20 @@ struct AudioBeatTests {
         }
     }
 
+    @Test func quieterLayersRemainVisibleUnderBass() {
+        let analyzer = SpectralBeatAnalyzer()
+        let bass = Self.sine(frequency: 93.75, amplitude: 0.65)
+        let voice = Self.sine(frequency: 750, amplitude: 0.075)
+        let air = Self.sine(frequency: 10500, amplitude: 0.045)
+        let mix = bass.indices.map { bass[$0] + voice[$0] + air[$0] }
+        let baseline = analyzer.analyze(samples: bass, sampleRate: Self.sampleRate)
+        var result = baseline
+        for _ in 0..<30 { result = analyzer.analyze(samples: mix, sampleRate: Self.sampleRate) }
+        #expect(result[0] > 0.5)
+        #expect(result[2] > baseline[2] + 0.2)
+        #expect(result[5] > baseline[5] + 0.15)
+    }
+
     @Test func spectralBeatAnalyzerConcurrentAnalyzeAndReset() async {
         let analyzer = SpectralBeatAnalyzer()
         let signals: [[Float]] = [
@@ -28,7 +42,7 @@ struct AudioBeatTests {
                     for i in 0..<150 {
                         let samples = signals[(worker + i) % signals.count]
                         let bands = analyzer.analyze(samples: samples, sampleRate: Self.sampleRate)
-                        guard bands.count == 5,
+                        guard bands.count == 6,
                               bands.allSatisfy({ $0.isFinite && $0 >= minBand && $0 <= 1.0 }) else {
                             return bands
                         }
@@ -53,7 +67,7 @@ struct AudioBeatTests {
         #expect(invalidBands == nil)
         analyzer.reset()
         let bassBands = analyzer.analyze(samples: signals[0], sampleRate: Self.sampleRate)
-        #expect(bassBands.count == 5)
+        #expect(bassBands.count == 6)
         #expect(bassBands[0] > bassBands[4] + 0.3)
     }
 
@@ -75,7 +89,7 @@ struct AudioBeatTests {
 
     @Test func spectralBeatAnalyzerRejectsInvalidSampleCount() {
         let analyzer = SpectralBeatAnalyzer()
-        #expect(analyzer.analyze(samples: [0.1, 0.2], sampleRate: Self.sampleRate) == [0, 0, 0, 0, 0])
+        #expect(analyzer.analyze(samples: [0.1, 0.2], sampleRate: Self.sampleRate) == [0, 0, 0, 0, 0, 0])
     }
 
     @Test func audioBeatMonitorConcurrentSampleBandsStopAndThrottledStart() async {
@@ -124,12 +138,39 @@ struct AudioBeatTests {
     }
 }
 
-@Test func microphoneSamplesDriveBarsAndExpire() {
+@Test func audioSamplesDriveBarsAndExpire() {
     let meter = AudioBeatMonitor()
     let samples = (0..<1024).map { Float(sin(Double($0) * 0.2)) }
     samples.withUnsafeBufferPointer { meter.ingest(samples: $0, sampleRate: 44100) }
     let bands = meter.sampleBands()
-    #expect(bands?.count == 5)
+    #expect(bands?.count == 6)
     #expect(bands?.contains(where: { $0 > 0 }) == true)
     #expect(meter.sampleBands(now: ProcessInfo.processInfo.systemUptime + 1) == nil)
+}
+
+@MainActor @Test func barsAnimateOutsidePillAndStopOnPause() {
+    let defaults = UserDefaults(suiteName: UUID().uuidString)!
+    defaults.set(true, forKey: "allowPlaybackAnalysis")
+    let levels = MusicLevels(defaults: defaults)
+    var track = NowPlayingState()
+    track.title = "Test"
+    track.isPlaying = true
+    levels.tick(track, hovering: true, tempo: 120)
+    #expect(levels.bars.contains { $0 > 0 })
+    levels.tick(track, hovering: false, tempo: 120, now: 1)
+    let first = levels.bars
+    levels.tick(track, hovering: false, tempo: 120, now: 1.2)
+    #expect(first != levels.bars)
+    #expect(levels.bars.allSatisfy { $0 > 0 })
+    track.isPlaying = false
+    levels.tick(track, hovering: false, tempo: 120)
+    #expect(levels.bars.allSatisfy { $0 == 0 })
+}
+
+@MainActor @Test func compactMeterProfile() {
+    let middle = (0..<6).map { WaveformView.compactHeight($0, bars: Array(repeating: 0.6, count: 6)) }
+    #expect(middle[2] > middle[1] && middle[1] > middle[0])
+    #expect(middle[3] > middle[4] && middle[4] > middle[5])
+    #expect(WaveformView.compactHeight(2, bars: Array(repeating: 0, count: 6)) == 1.6)
+    #expect(WaveformView.compactHeight(2, bars: Array(repeating: 1, count: 6)) <= 13)
 }

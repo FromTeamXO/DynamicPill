@@ -17,6 +17,12 @@ struct HeadphoneTests {
         #expect(reading(#""device_batteryLevelMain":"255%""#)?.battery == nil)
     }
 
+    @Test func mainAndCase() {
+        let value = reading(#""device_batteryLevelMain":"68%", "device_batteryLevelCase":"12%""#)
+        #expect(value?.battery == 68)
+        #expect(value?.details?.enclosure == 12)
+    }
+
     @Test func matchOnlyConnectedDevice() {
         let data = Data(#"{"SPBluetoothDataType":[{"device_connected":[{"Buds":{"device_address":"AA:BB:CC:DD:EE:FF","device_batteryLevelMain":"45%"}},{"Buds":{"device_batteryLevelMain":"70%"}}]}]}"#.utf8)
         #expect(HeadphoneConnection.reading(data, name:"Buds", uid:"unknown") == nil)

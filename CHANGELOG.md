@@ -1,9 +1,15 @@
 # Release notes
 
-## Unreleased
+## 3.14.0
+
+- Check GitHub for updates manually or daily and verify the downloaded DMG against its checksum.
+- See Bluetooth headphone names and battery levels on connection. Check the Battery page for separate readings when available.
+- Show Galaxy Buds FE charging indicators and hide unreliable case readings when both buds are out.
+- Open Battery or Settings as a dedicated page. Close it to return to Music and File Tray.
+- Recover missing Apple Music covers from the local cache and update pill colors from artwork.
 
 - Added six tapered waveform bars and player-specific audio analysis for Apple Music and Spotify.
-- Added optional microphone input with permission and signal feedback.
+- Live analysis runs only on hover. The bars animate without microphone access.
 - Removed Dynamic Pill’s microphone and camera badges. macOS privacy indicators remain visible.
 
 ## 3.13.0

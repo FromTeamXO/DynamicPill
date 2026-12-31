@@ -265,20 +265,23 @@ final class AudioBeatMonitor: Sendable {
     }
 }
 
-/// Computes 5 beat-reactive frequency-band levels from PCM audio frames.
+/// Computes six beat-reactive frequency-band levels from PCM audio frames.
 final class SpectralBeatAnalyzer: @unchecked Sendable {
     private static let fftSize = 1024
     private static let halfN = fftSize / 2
     private static let bandRanges: [(Double, Double, Float)] = [
-        (35, 110, 0.85),    // Sub-bass / 808
-        (110, 260, 1.00),   // Bass / Kick punch
-        (260, 950, 1.35),   // Core beat / Vocals
-        (950, 2800, 1.85),  // Snare / Presence
-        (2800, 8500, 2.40)  // Hi-hat / Air
+        (35, 130, 0.85),      // Kick and bass
+        (130, 350, 1.0),      // Lower harmonics
+        (350, 1200, 1.45),    // Vocal body and instruments
+        (1200, 3400, 2.0),    // Vocal presence
+        (3400, 7500, 2.6),    // Percussion and consonants
+        (7500, 16000, 3.2)    // Cymbals and high-frequency detail
     ]
 
     private struct State: Sendable {
-        var energyAvg = [Float](repeating: 0.008, count: 5)
+        var previous = [Float](repeating: 0, count: 6)
+        var energyAvg = [Float](repeating: 0.008, count: 6)
+        var peaks = [Float](repeating: 0.02, count: 6)
         var agcPeak: Float = 0.04
     }
 
@@ -304,6 +307,8 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
     func reset() {
         stateLock.withLock { state in
             for i in state.energyAvg.indices {
+                state.peaks[i] = 0.02
+                state.previous[i] = 0
                 state.energyAvg[i] = 0.008
             }
             state.agcPeak = 0.04
@@ -311,7 +316,7 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
     }
 
     func analyze(samples: [Float], sampleRate: Double) -> [CGFloat] {
-        guard samples.count == Self.fftSize, let fftSetup else { return [0, 0, 0, 0, 0] }
+        guard samples.count == Self.fftSize, let fftSetup else { return [0, 0, 0, 0, 0, 0] }
 
         var windowed = [Float](repeating: 0, count: Self.fftSize)
         vDSP.multiply(samples, window, result: &windowed)
@@ -335,7 +340,7 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
         let normScale: Float = 1.0 / Float(Self.fftSize * Self.fftSize)
         let hzPerBin = sampleRate / Double(Self.fftSize)
 
-        var rawBands = [Float](repeating: 0, count: 5)
+        var rawBands = [Float](repeating: 0, count: 6)
         for (bandIndex, range) in Self.bandRanges.enumerated() {
             let lowBin = max(1, Int(floor(range.0 / hzPerBin)))
             let highBin = min(Self.halfN - 1, max(lowBin, Int(ceil(range.1 / hzPerBin))))
@@ -352,13 +357,19 @@ final class SpectralBeatAnalyzer: @unchecked Sendable {
             let nextPeak = max(0.012, max(frameMax, state.agcPeak * 0.985))
             state.agcPeak = nextPeak
 
-            return (0..<5).map { i in
+            return (0..<6).map { i in
                 let energy = bands[i]
                 let avg = state.energyAvg[i] * 0.88 + energy * 0.12
                 state.energyAvg[i] = avg
-                let normalized = min(1.0, energy / max(nextPeak, 0.012))
-                let onsetBoost = max(0, (energy / max(avg, 0.002)) - 1.0) * 0.28
-                let shaped = min(1.0, pow(normalized, 0.72) + onsetBoost)
+                // Preserve quieter layers beneath the bass while keeping a shared noise floor.
+                let peak = max(energy, state.peaks[i] * 0.975, nextPeak * 0.065, 0.001)
+                state.peaks[i] = peak
+                let normalized = 0.75 * energy / peak + 0.25 * energy / nextPeak
+                // Emphasize sudden increases without holding sustained notes at full height.
+                let flux = max(0, energy - state.previous[i])
+                state.previous[i] = energy
+                let onsetBoost = min(0.45, flux / max(avg, peak * 0.25) * (i == 0 || i == 4 ? 0.24 : 0.09))
+                let shaped = min(1.0, pow(normalized, 0.85) * 0.78 + onsetBoost)
                 return CGFloat(min(1.0, max(0.08, shaped)))
             }
         }

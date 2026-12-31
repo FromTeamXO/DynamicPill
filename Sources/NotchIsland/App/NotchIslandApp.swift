@@ -126,7 +126,7 @@ private final class PillImage: NSImageView {
             wantsLayer = true
             meters = (0..<6).map { _ in
                 let meter = CALayer()
-                meter.backgroundColor = NSColor.white.withAlphaComponent(0.76).cgColor
+                meter.backgroundColor = NSColor.white.withAlphaComponent(0.58).cgColor
                 meter.zPosition = 1 // Above the backing image, including after AppKit relayout.
                 meter.cornerRadius = width / 2
                 layer?.addSublayer(meter)
@@ -134,7 +134,7 @@ private final class PillImage: NSImageView {
             }
         }
         for (index, meter) in meters.enumerated() {
-            let height = WaveformView.barHeight(index, bars: values, width: width, height: 13)
+            let height = WaveformView.compactHeight(index, bars: values)
             let x = bounds.maxX - image.size.width + origin + CGFloat(index) * width * 1.8
             meter.isHidden = false
             meter.frame = CGRect(x: x, y: bounds.midY - height / 2, width: width, height: height)
@@ -448,7 +448,7 @@ final class ActivityBar: NSObject {
                     self.item.button?.window?.occlusionState.contains(.visible) == true
                 if self.compact.showMusic && !self.reducedMotion && (barsVisible || self.popup.isShown) {
                     let old = self.levels.bars
-                    self.levels.tick(self.model.media.state, tempo: self.model.media.musicActive ? self.model.media.tempo : 0)
+                    self.levels.tick(self.model.media.state, hovering: self.insideButton && !self.simulatedPointer && !self.dragHover, tempo: self.model.media.musicActive ? self.model.media.tempo : 0)
                     if old != self.levels.bars {
                         self.changedFrames &+= 1
                         if self.artwork.meterOrigin != nil {

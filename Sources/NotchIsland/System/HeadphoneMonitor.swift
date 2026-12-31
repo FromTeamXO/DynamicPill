@@ -4,6 +4,7 @@ import Foundation
 struct HeadphoneConnection: Equatable, Sendable {
     let name: String
     let battery: Int?
+    var details: BudsLevels? = nil
 
     var symbol: String {
         let model = name.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -42,9 +43,12 @@ struct HeadphoneConnection: Equatable, Sendable {
             guard let value = Int(text), (0...100).contains(value) else { return nil }
             return value
         }
-        let buds = ["device_batteryLevelLeft","device_batteryLevelRight"].compactMap(percent)
-        let battery = buds.min() ?? percent("device_batteryLevelMain") ?? percent("device_batteryLevel")
-        return Self(name: displayName.isEmpty ? name : displayName, battery: battery)
+        let levels = BudsLevels(left: percent("device_batteryLevelLeft"),
+                                right: percent("device_batteryLevelRight"),
+                                enclosure: percent("device_batteryLevelCase"),
+                                main: percent("device_batteryLevelMain") ?? percent("device_batteryLevel"))
+        return Self(name: displayName.isEmpty ? name : displayName, battery: levels.lowest,
+                    details: levels.lowest == nil && levels.enclosure == nil ? nil : levels)
     }
 }
 
@@ -109,6 +113,8 @@ final class HeadphoneMonitor {
         lookup?.cancel()
         active = uid
         show(HeadphoneConnection(name: name, battery: nil))
+        // The battery panel already requests system information for this device.
+        if buds.name == name && !buds.samsung { return }
         lookup = Task { [weak self] in
             for attempt in 0..<2 {
                 if attempt > 0 { try? await Task.sleep(for: .milliseconds(900)) }

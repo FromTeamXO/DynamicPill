@@ -246,7 +246,7 @@ struct ActivityPill: View {
                                 .padding(.leading, padLead)
                         }
                         if state.showBars {
-                            WaveformView(bars: bars, height: 13, width: 1.6)
+                            WaveformView(bars: bars, compact: true, height: 13, width: 1.6)
                                 .opacity(separateBars ? 0 : 1)
                                 .padding(.leading, barPadding)
                         }
@@ -392,7 +392,7 @@ struct ActivityPill: View {
                     .opacity(opaque ? 1 : (state.hasAlbumColor ? 0.90 - 0.08 * reveal : 0.80 - 0.10 * reveal)))
                 if let glow = colors.glow {
                     Capsule().fill(LinearGradient(
-                        colors: [glow.opacity(0.54 + 0.12 * reveal), .clear],
+                        colors: [glow.opacity(0.62 + 0.08 * reveal), glow.opacity(0.19), .clear],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ))
@@ -411,7 +411,7 @@ struct ActivityPill: View {
                         .opacity(smoothBatteryReveal)
                     }
                 }
-                Capsule().fill(LinearGradient(colors: [.white.opacity(0.055 + 0.09 * smoothReveal), .clear],
+                Capsule().fill(LinearGradient(colors: [.white.opacity(0.045 + 0.045 * smoothReveal), .clear],
                                                startPoint: .top, endPoint: .bottom))
             }
             .overlay { outlineOverlay }
@@ -429,9 +429,9 @@ struct ActivityPill: View {
         }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         srgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        let saturation = s > 0.08 ? min(1.0, max(Double(s) * 0.95, 0.46)) : Double(s)
-        let base = Color(hue: Double(h), saturation: saturation, brightness: 0.25)
-        let glow = Color(hue: Double(h), saturation: saturation, brightness: 0.50)
+        let saturation = min(0.86, Double(s) * 0.98)
+        let base = Color(hue: Double(h), saturation: saturation * 0.78, brightness: 0.155)
+        let glow = Color(hue: Double(h), saturation: saturation, brightness: 0.42 + Double(b) * 0.10)
         return (base, glow)
     }
 
@@ -442,7 +442,8 @@ struct ActivityPill: View {
             let tint = state.hasAlbumColor
                 ? state.accent.opacity(0.28 + 0.10 * reveal)
                 : .white.opacity(0.15 + 0.11 * reveal)
-            Capsule().strokeBorder(tint, lineWidth: 0.75)
+            Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.32), tint, .white.opacity(0.09), tint],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.7)
         case .power, .clock:
             let accent = state.outlineMode == .clock
                 ? Color(red: 1.0, green: 0.60, blue: 0.12)

@@ -3,7 +3,7 @@ import SwiftUI
 // Drive both displays smoothly with live speaker-beat analysis when permitted,
 // or an expressive beat-envelope curve synced to track tempo.
 @MainActor final class MusicLevels: ObservableObject {
-    @Published private(set) var bars: [CGFloat] = [0,0,0,0,0]
+    @Published private(set) var bars: [CGFloat] = [0,0,0,0,0,0]
     private var previousTick: Double?
     private var sampleDate = 0.0
     private var samplePosition = -1.0
@@ -12,13 +12,6 @@ import SwiftUI
     private var outputs: [UInt32]?
     private var nextProbe = 0.0
     private let beatMonitor: AudioBeatMonitor?
-    let microphone = MicrophoneWaveform()
-    private var useMicrophone = false {
-        didSet {
-            if !useMicrophone { microphone.stop() }
-            else { beatMonitor?.stop() }
-        }
-    }
     private let defaults: UserDefaults
     private var allowPlaybackAnalysis: Bool {
         didSet {
@@ -31,14 +24,7 @@ import SwiftUI
         self.defaults = defaults
         beatMonitor = liveAudio ? AudioBeatMonitor() : nil
         allowPlaybackAnalysis = defaults.bool(forKey: "allowPlaybackAnalysis")
-        useMicrophone = defaults.bool(forKey: "microphoneWaveform")
         if liveAudio {
-            if useMicrophone {
-                Task { @MainActor [weak self] in
-                    guard let self, self.useMicrophone else { return }
-                    self.microphone.requestPermission()
-                }
-            }
             defaultsObserver = NotificationCenter.default.addObserver(
                 forName: UserDefaults.didChangeNotification,
                 object: defaults,
@@ -48,13 +34,11 @@ import SwiftUI
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         self.allowPlaybackAnalysis = self.defaults.bool(forKey: "allowPlaybackAnalysis")
-                        self.useMicrophone = self.defaults.bool(forKey: "microphoneWaveform")
                     }
                 } else {
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         self.allowPlaybackAnalysis = self.defaults.bool(forKey: "allowPlaybackAnalysis")
-                        self.useMicrophone = self.defaults.bool(forKey: "microphoneWaveform")
                     }
                 }
             }
@@ -68,17 +52,18 @@ import SwiftUI
     }
 
     func reset() {
-        microphone.stop()
         nextProbe = 0
         samplePosition = -1
         previousTick = nil
         beatMonitor?.stop()
-        if bars.contains(where: { $0 != 0 }) { bars = [0,0,0,0,0] }
+        if bars.contains(where: { $0 != 0 }) { bars = [0,0,0,0,0,0] }
     }
 
-    func tick(_ state: NowPlayingState, tempo: Double,
+    func tick(_ state: NowPlayingState, hovering: Bool = false, tempo: Double,
               now: Double = ProcessInfo.processInfo.systemUptime) {
         guard state.isPlaying, state.hasMedia else { reset(); return }
+        // Opening the player alone must never keep a live audio tap running.
+        let live = hovering && allowPlaybackAnalysis
         if state.elapsedTime != samplePosition || previousTitle != state.title {
             samplePosition = state.elapsedTime
             sampleDate = now
@@ -89,23 +74,24 @@ import SwiftUI
         // uneven run-loop intervals. The visual rhythm stays tied to playback.
         let dt = min(0.10, max(0, now - (previousTick ?? (now - 1.0 / 30))))
         previousTick = now
-        let rise = 1 - exp(-dt / (useMicrophone || allowPlaybackAnalysis ? 0.045 : 0.13))
-        let fall = 1 - exp(-dt / (useMicrophone || allowPlaybackAnalysis ? 0.095 : 0.27))
+        let rise = 1 - exp(-dt / (live ? 0.032 : 0.065))
+        let fall = 1 - exp(-dt / (live ? 0.095 : 0.14))
         func approach(_ targets: [CGFloat]) {
-            let next = zip(bars, targets).map { current, target in
-                current + (target - current) * (target > current ? rise : fall)
+            // The two low bands move independently. Share a little of the
+            // upper spectrum's envelope across the other four bars.
+            let shared = targets[2...5].reduce(0, +) / 4
+            let next = zip(bars, targets).enumerated().map { index, pair in
+                let (current, raw) = pair
+                let target = index < 2 ? raw : raw * 0.48 + shared * 0.52
+                let sustain = live && (index == 2 || index == 3 || index == 5)
+                let release = sustain ? 1 - exp(-dt / 0.16) : fall
+                return current + (target - current) * (target > current ? rise : release)
             }
             if next != bars { bars = next }
         }
 
         if let beatMonitor {
-            if useMicrophone && [PlaybackDeck.music, PlaybackDeck.spotify].contains(state.sourceBundleID) {
-                approach(microphone.bands(now: now) ?? [0,0,0,0,0])
-                return
-            } else {
-                microphone.stop()
-            }
-            if allowPlaybackAnalysis && !useMicrophone {
+            if live {
                 let id = state.sourceBundleID
                 let isolated = [PlaybackDeck.music, PlaybackDeck.spotify].contains(id)
                 if player != id || now >= nextProbe {
@@ -125,11 +111,12 @@ import SwiftUI
                     return
                 }
                 if isolated {
-                    approach([0,0,0,0,0])
+                    approach([0,0,0,0,0,0])
                     return
                 }
             } else {
                 beatMonitor.stop()
+                nextProbe = 0
             }
         }
 
@@ -137,42 +124,19 @@ import SwiftUI
         let rate = state.playbackRate > 0 ? state.playbackRate : 1
         let position = samplePosition + min(1.2, max(0, now - sampleDate)) * rate
         let bpm = (35...250).contains(tempo) ? tempo : 112
-        let beat = position * (bpm / 120)
-
-        let targets = (0..<5).map { i -> CGFloat in
-            let subPhase: Double
-            let decayRate: Double
-            switch i {
-            case 0:
-                // Kick / sub-bass pulse on every downbeat.
-                subPhase = beat.truncatingRemainder(dividingBy: 1.0)
-                decayRate = 4.0
-            case 1:
-                // Punchy bass groove.
-                subPhase = (beat + 0.08).truncatingRemainder(dividingBy: 1.0)
-                decayRate = 3.4
-            case 2:
-                // Core beat & vocal swell.
-                let half = (beat * 0.5).truncatingRemainder(dividingBy: 1.0)
-                let swell = 0.28 + 0.22 * (0.5 + 0.5 * cos(half * 2 * .pi))
-                let hit = exp(-3.0 * beat.truncatingRemainder(dividingBy: 1.0))
-                return CGFloat(min(0.95, swell + 0.44 * hit))
-            case 3:
-                // Snare backbeat accent.
-                subPhase = (beat * 0.5 + 0.5).truncatingRemainder(dividingBy: 1.0)
-                decayRate = 3.8
-            default:
-                // Crisp eighth-note hi-hat shimmer.
-                subPhase = (beat * 2.0).truncatingRemainder(dividingBy: 1.0)
-                decayRate = 4.6
-            }
-            let normalized = subPhase < 0 ? subPhase + 1.0 : subPhase
-            let punch = exp(-decayRate * normalized)
-            let floorGlow = 0.14 + 0.08 * sin((beat * 0.35 + Double(i) * 0.28) * 2 * .pi)
-            return CGFloat(min(0.96, max(0.12, floorGlow + 0.72 * punch)))
-        }
-
-        approach(targets)
+        // Playback-timed motion only. No audio capture outside hover.
+        let phase = position * (bpm / 60) * 2 * Double.pi
+        let swell = 0.46 + 0.17 * sin(phase * 0.51) + 0.12 * sin(phase * 1.12)
+        let kick = pow(max(0, cos(phase)), 4)
+        let bass = pow(max(0, sin(phase * 0.75)), 3)
+        approach([
+            0.37 + 0.43 * kick + 0.09 * sin(phase * 0.37),
+            0.41 + 0.39 * bass + 0.10 * cos(phase * 0.63),
+            swell + 0.14 * cos(phase * 1.4),
+            swell + 0.17 * sin(phase * 1.9),
+            swell + 0.16 * cos(phase * 2.0),
+            swell + 0.14 * sin(phase * 1.6)
+        ].map { CGFloat($0) })
     }
 }
 
@@ -182,27 +146,40 @@ struct LiveWaveform: View {
 }
 
 struct WaveformView: View {
-    // Interpolate five frequency bands into six tapered capsules.
+    // Each live frequency band drives its own capsule.
     static func barHeight(_ index: Int, bars: [CGFloat], width: CGFloat, height: CGFloat) -> CGFloat {
-        let shape: [CGFloat] = [0.34, 0.68, 1, 0.95, 0.66, 0.33]
-        let x = CGFloat(index) * 0.8
+        let shape: [CGFloat] = [0.69, 0.82, 1, 0.78, 0.75, 0.62]
+        let x = CGFloat(index) * CGFloat(bars.count - 1) / 5
         let low = Int(x)
-        let value = bars[low] + (bars[min(4, low + 1)] - bars[low]) * (x - CGFloat(low))
-        let envelope = 0.68 * value + 0.32 * (bars.max() ?? 0)
+        let value = bars[low] + (bars[min(bars.count - 1, low + 1)] - bars[low]) * (x - CGFloat(low))
+        let envelope = value
         let level = max(0, min(1, (envelope - 0.08) / 0.92))
         return width + (height - width) * shape[index] * level
     }
 
+    // Compact menu-bar profile, measured separately from the expanded player.
+    static func compactHeight(_ index: Int, bars: [CGFloat]) -> CGFloat {
+        let width: CGFloat = 1.6
+        guard bars.count == 6 else { return width }
+        let profile: [CGFloat] = [0.67, 0.77, 1, 0.72, 0.58, 0.55]
+        let group = index < 2 ? 0..<2 : 2..<6
+        let mean = bars[group].reduce(0, +) / CGFloat(group.count)
+        let amplitude = min(1, max(0, 0.72 * bars[index] + 0.28 * mean))
+        let level = min(1, max(0, (amplitude - 0.18) / 0.82))
+        return width + 11.4 * profile[index] * level * (0.55 + 0.45 * level)
+    }
+
     let bars: [CGFloat]
-    var height: CGFloat = 21
-    var width: CGFloat = 2.6
+    var compact = false
+    var height: CGFloat = 15
+    var width: CGFloat = 2.2
     @Environment(\.accessibilityReduceMotion) var reduce
     var body: some View {
         HStack(spacing: width * 0.8) {
             ForEach(0..<6) { i in
-                let values = reduce ? [CGFloat](repeating: 0.65, count: 5) : bars
-                Capsule().fill(.white.opacity(0.76))
-                    .frame(width: width, height: Self.barHeight(i, bars: values, width: width, height: height))
+                let values = reduce ? [CGFloat](repeating: 0.65, count: 6) : bars
+                Capsule().fill(.white.opacity(compact ? 0.58 : 0.76))
+                    .frame(width: width, height: compact ? Self.compactHeight(i, bars: values) : Self.barHeight(i, bars: values, width: width, height: height))
             }
         }.frame(height: height).accessibilityHidden(true)
     }

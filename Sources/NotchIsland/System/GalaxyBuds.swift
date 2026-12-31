@@ -5,7 +5,9 @@ import IOBluetooth
 // Samsung modern SPP extended status (GalaxyBudsClient, ExtendedStatusUpdateDecoder).
 struct BudsLevels: Equatable {
     let left, right, enclosure: Int?
-    var lowest: Int? { [left, right].compactMap { $0 }.min() }
+    var main: Int? = nil
+    var charging: UInt8? = nil
+    var lowest: Int? { [left, right].compactMap { $0 }.min() ?? main }
 
     static func consume(_ bytes: inout [UInt8]) -> Self? {
         while bytes.count >= 7 {
@@ -27,7 +29,12 @@ struct BudsLevels: Equatable {
                 let raw = packet[4+offset]
                 return raw <= 100 ? Int(raw) : nil
             }
-            return Self(left: level(2), right: level(3), enclosure: level(7))
+            // FE reports a placeholder case byte while both earbuds are out.
+            // The high and low nibbles encode left and right placement.
+            let placement = packet[4 + 6]
+            let docked = placement >> 4 >= 3 || (placement & 0x0f) >= 3
+            return Self(left: level(2), right: level(3), enclosure: docked ? level(7) : nil,
+                        charging: size >= 47 && packet[47] != 255 ? packet[4 + 43] : nil)
         }
         return nil
     }
@@ -45,12 +52,18 @@ final class GalaxyBuds: NSObject, ObservableObject, @preconcurrency CBCentralMan
     private var channel: IOBluetoothRFCOMMChannel?
     private var timeout: Task<Void, Never>?
     private var buffer = [UInt8]()
+    private var systemRead: Task<Void, Never>?
+    private(set) var samsung = false
+    var symbol: String { HeadphoneConnection(name: name ?? "", battery: nil).symbol }
     private var identifier: String?
 
     func update(_ outputs: [String:String]) {
         let matches = outputs.filter { $0.value.lowercased().filter(\.isLetter).contains("budsfe") }
-        let match = matches.count == 1 ? matches.first : nil
+        let match = matches.count == 1 ? matches.first : (outputs.count == 1 ? outputs.first : nil)
         guard identifier != match?.key || name != match?.value else { return }
+        systemRead?.cancel()
+        awaitingAccess = false
+        samsung = matches.count == 1
         finish("")
         levels = nil
         identifier = match?.key
@@ -69,6 +82,10 @@ final class GalaxyBuds: NSObject, ObservableObject, @preconcurrency CBCentralMan
         lastAttempt = Date()
         reading = true
         message = "Reading batteries…"
+        if !samsung {
+            readSystem()
+            return
+        }
         if let manager {
             centralManagerDidUpdateState(manager)
         } else {
@@ -76,7 +93,29 @@ final class GalaxyBuds: NSObject, ObservableObject, @preconcurrency CBCentralMan
         }
     }
 
+    private func readSystem() {
+        guard let name, let identifier else { return }
+        systemRead = Task { [weak self] in
+            for attempt in 0..<2 {
+                if attempt == 1 { try? await Task.sleep(for: .seconds(1)) }
+                guard !Task.isCancelled else { return }
+                let response = try? await ProcessRunner.runAsync("/usr/sbin/system_profiler",
+                    arguments: ["SPBluetoothDataType", "-json"], timeout: 3)
+                guard !Task.isCancelled, let self, self.identifier == identifier else { return }
+                if let response, response.exitCode == 0,
+                   let reading = HeadphoneConnection.reading(response.stdout, name: name, uid: identifier),
+                   let details = reading.details {
+                    self.accept(details, name: name)
+                    return
+                }
+            }
+            self?.levels = nil
+            self?.finish("Battery level unavailable")
+        }
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard samsung else { return }
         if awaitingAccess && central.state == .poweredOn && name != nil {
             awaitingAccess = false
             reading = true
@@ -123,6 +162,10 @@ final class GalaxyBuds: NSObject, ObservableObject, @preconcurrency CBCentralMan
         guard channel === self.channel, let data, length > 0 else { return }
         buffer.append(contentsOf: UnsafeRawBufferPointer(start: data, count: length))
         guard let result = BudsLevels.consume(&buffer), let name else { return }
+        accept(result, name: name)
+    }
+
+    private func accept(_ result: BudsLevels, name: String) {
         levels = result
         if let value = result.lowest { received?(name, value) }
         finish("Updated " + Date().formatted(date: .omitted, time: .shortened))
@@ -150,29 +193,46 @@ struct GalaxyBatteryRow: View {
         if let name = buds.name {
             VStack(spacing: 8) {
                 HStack {
-                    Label(name, systemImage: "airpodspro").lineLimit(1)
+                    Label(name, systemImage: buds.symbol).lineLimit(1)
                     Spacer()
                     Button { buds.refresh() } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(.plain).disabled(buds.reading)
                         .accessibilityLabel("Refresh earbud batteries")
                 }
                 HStack {
-                    gauge("Left", buds.levels?.left)
-                    gauge("Right", buds.levels?.right)
-                    gauge("Case", buds.levels?.enclosure)
+                    if let levels = buds.levels {
+                        if levels.left != nil || levels.right != nil {
+                            gauge("Left", levels.left, mask: 0x10)
+                            gauge("Right", levels.right, mask: 0x04)
+                        } else if let main = levels.main {
+                            gauge("Battery", main)
+                        }
+                        if levels.enclosure != nil {
+                            gauge("Case", levels.enclosure, mask: 1)
+                        }
+                    }
+                }
+                if buds.samsung, let levels = buds.levels, levels.enclosure == nil {
+                    Text("For case charge, dock one bud and refresh with the lid open.")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 Text(buds.message).font(.caption).foregroundStyle(.secondary)
             }
             .font(.system(size: 13, weight: .semibold))
             .padding(12).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 17))
             .padding(.bottom, 10)
-            .onAppear { buds.refresh() }
+            .onAppear { buds.refreshIfNeeded() }
         }
     }
 
-    private func gauge(_ label: String, _ percent: Int?) -> some View {
+    private func gauge(_ label: String, _ percent: Int?, mask: UInt8 = 0) -> some View {
         VStack(spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 3) {
+                Text(label).foregroundStyle(.secondary)
+                if (buds.levels?.charging ?? 0) & mask != 0 {
+                    Image(systemName: "bolt.fill").foregroundStyle(.green).accessibilityLabel("Charging")
+                }
+            }.font(.caption)
             Text(percent.map { "\($0)%" } ?? "—").monospacedDigit()
                 .foregroundStyle((percent ?? 100) <= 20 ? Color.red : Color.white)
         }.frame(maxWidth: .infinity)
@@ -191,7 +251,7 @@ struct BudsHeader: View {
                         Circle().trim(from: 0, to: CGFloat(charge) / 100)
                             .stroke(charge <= 20 ? Color.red : .green, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                        Image(systemName: "airpodspro").font(.system(size: 12))
+                        Image(systemName: buds.symbol).font(.system(size: 12))
                     }
                     .frame(width: 22, height: 22)
                     .help("Earbuds \(charge)%")

@@ -519,7 +519,7 @@ enum LRCLIBClientError: Error, Equatable, Sendable {
 }
 
 struct LRCLIBClient: Sendable {
-    static let userAgent = "DynamicPill/3.13.0 (+https://github.com/FromTeamXO/DynamicPill)"
+    static let userAgent = "DynamicPill/3.14.0 (+https://github.com/FromTeamXO/DynamicPill)"
     static let defaultMaxResponseBytes = 2 * 1024 * 1024
     static let defaultMaxRetries = 2
     static let defaultBaseRetryDelay: TimeInterval = 0.2

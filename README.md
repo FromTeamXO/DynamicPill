@@ -2,15 +2,15 @@
 
 # Dynamic Pill
 
-[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.13.0/Dynamic-Pill-3.13.0-arm64.dmg)
+[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-DMG-13776D?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.14.0/Dynamic-Pill-3.14.0-arm64.dmg)
 
-**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.13.0)
+**Apple Silicon · macOS 14 or later** · [Release notes and checksum](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.14.0)
 
 A compact macOS menu bar for music, Clock timers, AirDrop and power. Hover to reveal the track title. Click to open playback controls, follow lyrics or share files without switching apps.
 
 ![Dynamic Pill showing external power, a running and paused timer, and AirDrop in progress, completed and failed](docs/activities.png)
 
-**New in 3.13.0** · Spotify album covers and playback timing, direct controls for more players, fewer idle browser cards and quick access to Music and Spotify. [Set up your players](#other-players).
+**New in 3.14.0** · Six animated bars, artwork-based colors, Bluetooth headphone alerts and separate earbud and case readings. [Configure the waveform](#waveform-settings) or [review permissions](PRIVACY.md).
 
 [Install the app](#install-and-launch) · [Connect Spotify](#spotify-setup) · [Set up Safari](#safari-playback) · [Learn the gestures](#two-finger-swipes) · [Build from source](#build-from-source)
 
@@ -71,13 +71,17 @@ Drag a file onto the pill and release when the outline turns blue. This adds the
 
 ## Install and launch
 
-1. [Download the 3.13.0 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.13.0/Dynamic-Pill-3.13.0-arm64.dmg) and open it.
+1. [Download the 3.14.0 disk image](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.14.0/Dynamic-Pill-3.14.0-arm64.dmg) and open it.
 2. Quit any older copy, drag **Dynamic Pill** into **Applications**, then eject the disk image.
 3. Open **Dynamic Pill** from Applications. Choose your permissions and look for the pill in the menu bar.
 
 This Apple Silicon build is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch. No Terminal or Xcode is required for the DMG.
 
-**Optional download check** — Download the [checksum file](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.13.0/Dynamic-Pill-3.13.0-arm64.dmg.sha256) alongside the DMG. From the folder containing both files, run `shasum -a 256 -c Dynamic-Pill-3.13.0-arm64.dmg.sha256`. If verification fails, discard the download.
+**Optional download check** — Download the [checksum file](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.14.0/Dynamic-Pill-3.14.0-arm64.dmg.sha256) alongside the DMG. From the folder containing both files, run `shasum -a 256 -c Dynamic-Pill-3.14.0-arm64.dmg.sha256`. If verification fails, discard the download.
+
+### Update an existing install
+
+Click the pill, open **Settings** using **•••** and select **Check for Updates…**. Enable **Check for updates automatically** for daily checks. The in-app installer checks the DMG against the release’s SHA-256 file. If your version lacks this option, quit Dynamic Pill and follow the installation steps above.
 
 ### Build from source
 
@@ -171,8 +175,8 @@ When nothing is playing, open the **Music** tab and click **Music** or **Spotify
 | Activity | What to try |
 | --- | --- |
 | [Music](docs/player.png) | Start playback, hover for the title, then click to scrub or skip. Artwork tints the pill. For streaming tracks, the player can recover missing covers from Music’s local cache using the exact song, artist and album. See [Waveform settings](#waveform-settings) for live audio options. |
-| Bluetooth headphones | Connect a headset to see its name and a green check. If macOS reports charge, the pill shows a battery ring and percentage. The ring and percentage turn red at 20% or below. For separate earbuds it uses the lower reading. |
-| Galaxy Buds FE | The earbud ring shows the lower bud charge. The case percentage appears beside it before the Mac battery. Click the battery group for separate Left, Right and Case readings. Battery and Settings each replace the tabs until you click ×. Allow Bluetooth access when prompted. Open the lid and use Refresh for a new reading. A dash means the device did not report that level. |
+| Bluetooth headphones | Connect a headset to see its name and a green check. If macOS reports charge, the pill shows a battery ring and percentage. The ring and percentage turn red at 20% or below. For separate earbuds it uses the lower reading. With one connected headset, open Battery for the main or separate earbud levels and case charge when macOS reports them. |
+| Galaxy Buds FE | The earbud ring shows the lower bud charge. The case percentage appears beside it before the Mac battery. Click the battery group for separate Left, Right and Case readings. Lightning bolts mark components reporting that they are charging. Battery and Settings each replace the tabs until you click ×. Allow Bluetooth access when prompted. To see case charge, dock one bud, leave the lid open and click Refresh. The case reading hides when both buds are out. A dash means the device did not report that level. |
 | Clock | Start, pause, resume or cancel timers in the Mac Clock app. The ring tracks remaining time and shows a pause symbol when paused. |
 | File Tray | Drop files onto the pill or use **Paste** for copied files, text or images. Click the AirDrop icon on one file or **AirDrop All** for the whole tray, then choose a recipient. |
 | Power | Click the battery readout to inspect the power source, charge status and high-CPU apps. A bolt means external power is connected, even when charging is on hold. |
@@ -182,11 +186,16 @@ When nothing is playing, open the **Music** tab and click **Music** or **Spotify
 
 ### Waveform settings
 
-The menu bar and player share six tapered bars. Open **Settings** to choose how they move.
+With **Audio-reactive bars** enabled, hover during playback to start live analysis. Dynamic Pill no longer uses the microphone. Moving away stops capture and keeps the six bars moving with playback timing. Open **Settings** to choose how they move.
 
-- **Audio-reactive bars** isolates Apple Music or Spotify. Protected streams can leave the bars still. Other players use system-wide audio, including calls. macOS may show a purple privacy dot.
-- **Microphone waveform** takes priority when enabled. It responds to nearby sound during Music or Spotify playback, including background noise. Settings shows signal and permission status. macOS displays its microphone indicator.
-- Turn both options off for animated bars driven by playback timing without audio capture.
+- The **Audio-reactive bars** setting isolates Apple Music or Spotify. Protected streams can leave the bars still. Other players use system-wide audio, including calls. macOS may show a purple privacy dot.
+- Turn this option off for animated bars driven by playback timing without audio capture.
+
+### Check headphone batteries
+
+Click the battery group in the panel header. If your headset reports a single percentage, the Battery page shows that value. With separate earbud readings, the ring uses the lower charge. A red ring means 20% or less.
+
+For Galaxy Buds FE, keep “Buds FE” in the device name, connect the paired earbuds to your Mac and allow Bluetooth access. Dock one earbud with the case open and click the refresh arrow. A missing case reading while wearing both earbuds is expected. The app only requests battery status.
 
 ## Compatibility and privacy
 

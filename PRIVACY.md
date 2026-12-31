@@ -1,6 +1,6 @@
 # Permissions and local data
 
-Dynamic Pill 3.13.0 has no analytics service or account requirement. The following features interact with macOS and other apps.
+Dynamic Pill 3.14.0 has no analytics service or account requirement. The following features interact with macOS and other apps.
 
 | Feature | Access and purpose |
 | --- | --- |
@@ -9,10 +9,9 @@ Dynamic Pill 3.13.0 has no analytics service or account requirement. The followi
 | Artwork | Up to twelve recent covers per player and their title, artist, album and tint stay in memory. For uncached Music tracks, Dynamic Pill reads recent entries in Music’s local HTTP cache to match title, artist and album to an existing image. It never fetches the cached URL. If no image matches, Dynamic Pill checks the local Music library and in-memory covers for the same artist and album. No track details are sent to an artwork search service. Missing covers are retried with increasing delays. The cache clears when the app quits. |
 | Direct player controls | Dynamic Pill sends fixed AppleScript commands through macOS to control Spotify and VLC or to run media controls in supported browsers. Automation access can be granted per app. |
 | Swipes | Horizontal gestures request track changes. Vertical gestures adjust volume on the pill and switch players on the card stack. Track and volume gestures have independent switches. |
-| Bluetooth audio | When a Bluetooth audio output appears, Dynamic Pill checks local System Information for its battery level. Device names and identifiers are matched in memory. This does not open an audio stream. |
+| Bluetooth audio | Dynamic Pill checks local System Information for Bluetooth battery levels on launch, connection and battery panel refresh. Device names and identifiers are matched in memory. This does not open an audio stream. |
 | Galaxy Buds FE | With Bluetooth permission, Dynamic Pill briefly opens the connected, paired earbuds’ status service on connection, app launch, or battery panel refresh. It requests battery status locally, without scanning nearby devices or changing settings. |
-| Equalizer | Music and Spotify use a player-specific audio tap. For other players a global Core Audio tap can receive system playback from **all apps**, including calls. It computes frequency levels in memory. It does not use the microphone or save audio files. Turn off **Audio-reactive bars** in the pill settings to use animated bars without the audio tap. |
-| Microphone waveform | Off by default. With permission, the default microphone captures room sound while Music or Spotify plays with visible bars. Samples are processed in memory and never saved or uploaded. This mode replaces system audio analysis. macOS shows its own microphone indicator. |
+| Equalizer | Live analysis runs only while hovering over the pill during playback. Music and Spotify use a player-specific audio tap. For other players a global Core Audio tap can receive system playback from **all apps**, including calls. It computes frequency levels in memory. It does not use the microphone or save audio files. Turn off **Audio-reactive bars** in the pill settings to use animated bars without the audio tap. |
 | Clock | The app reads the local mobiletimerd database and stopwatch preferences. Manage timers in Mac Clock. |
 | AirDrop | The optional **Show incoming AirDrops** setting watches Downloads for new files and inspects transfer metadata. Sending files uses the system sharing service. |
 | Battery | The app checks system power and CPU usage. CPU usage is an estimate of energy impact. Changing Energy Mode runs pmset for all power sources and may require administrator authorization. |
