@@ -55,6 +55,11 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
         model.onRequestQuit = { [weak self] in
             self?.requestExplicitQuit()
         }
+        model.onOpenCommandPalette = { [weak self] in
+            guard let self else { return }
+            self.activeHost()?.hidePanel()
+            self.palette?.show(on: self.activeHost()?.primaryAnchorScreen())
+        }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willPowerOffNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in

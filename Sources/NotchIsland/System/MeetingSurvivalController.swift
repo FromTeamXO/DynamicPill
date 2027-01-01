@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import CoreAudio
 import CoreMediaIO
@@ -120,6 +121,19 @@ final class MeetingSurvivalController: ObservableObject {
     func restoreMuteIfNeeded() {
         guard mutedByUs && isMicMuted else { return }
         _ = toggleMicMute()
+    }
+
+    var cameraStatusTooltip: String {
+        if isCameraActive {
+            return "Camera in use — click for Camera Privacy settings"
+        }
+        return "Camera off — click for Camera Privacy settings (macOS blocks hardware camera kill by third-party apps)"
+    }
+
+    func openCameraPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func startPolling() {

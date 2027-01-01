@@ -86,6 +86,7 @@ final class ActivityModel: ObservableObject {
     @Published private(set) var lyricsEnabled = true
     var onLyricsPinChanged: ((Bool) -> Void)?
     var onPreviewLiquidReveal: (() -> Void)?
+    var onOpenCommandPalette: (() -> Void)?
     var onRequestQuit: (() -> Void)?
     var hasAvailableUpdate: Bool { updater.isUpdateReadyToPrompt }
     private var iconsOnly: Bool

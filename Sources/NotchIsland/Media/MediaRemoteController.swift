@@ -51,6 +51,7 @@ final class MediaRemoteController: ObservableObject {
     @Published private(set) var state = NowPlayingState()
     @Published private(set) var musicAccessDenied = false
     @Published private(set) var trackChangeToken: Int = 0
+    @Published private(set) var isCurrentTrackFavorited = false
 
     private typealias RegisterNotificationsFn = @convention(c) (DispatchQueue) -> Void
     private typealias GetNowPlayingInfoFn = @convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void
@@ -284,6 +285,9 @@ final class MediaRemoteController: ObservableObject {
         if next.isPlaying && (!state.isPlaying || state.title != next.title ||
             state.artist != next.artist || state.sourceBundleID != next.sourceBundleID) {
             trackChangeToken += 1
+        }
+        if state.title != next.title || state.sourceBundleID != next.sourceBundleID {
+            isCurrentTrackFavorited = false
         }
         if state.sourceBundleID != next.sourceBundleID { toggleHint = nil }
         if state != next { state = next }
@@ -996,6 +1000,79 @@ final class MediaRemoteController: ObservableObject {
         setElapsedTimeFn?(clamped)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             self?.refreshNowPlaying()
+        }
+    }
+
+    func toggleFavorite() {
+        guard state.hasMedia else { return }
+        guard state.sourceBundleID == PlaybackDeck.music else {
+            toggleHint = "Favorite works with Apple Music"
+            let currentHint = toggleHint
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2.2))
+                if self?.toggleHint == currentHint {
+                    self?.toggleHint = nil
+                }
+            }
+            return
+        }
+        guard UserDefaults.standard.bool(forKey: "allowMusicAutomation"), !musicAccessDenied else {
+            toggleHint = "Enable Apple Music access in Settings"
+            return
+        }
+        let targetBundle = state.sourceBundleID
+        let targetTitle = state.title
+        let script = """
+        if application id "com.apple.Music" is not running then return "stopped"
+        with timeout of 3 seconds
+            tell application id "com.apple.Music"
+                if player state is stopped then return "stopped"
+                try
+                    set nextState to not (favorited of current track)
+                    set favorited of current track to nextState
+                    return nextState as text
+                on error
+                    try
+                        set nextLoved to not (loved of current track)
+                        set loved of current track to nextLoved
+                        return nextLoved as text
+                    on error
+                        return "error"
+                    end try
+                end try
+            end tell
+        end timeout
+        """
+        Task { @MainActor [weak self] in
+            let output = try? await ProcessRunner.runAsync(
+                "/usr/bin/osascript",
+                arguments: ["-e", script],
+                timeout: 4,
+                maxOutputBytes: 4096
+            )
+            guard let self,
+                  self.state.sourceBundleID == targetBundle,
+                  self.state.title == targetTitle else { return }
+            guard let output, output.exitCode == 0 else {
+                let errText = output.map { String(decoding: $0.stderr, as: UTF8.self) } ?? ""
+                if errText.contains("-1743") || errText.contains("-1744") {
+                    self.musicAccessDenied = true
+                    self.toggleHint = "Allow Music in Privacy & Security → Automation"
+                } else {
+                    self.toggleHint = "Could not toggle favorite"
+                }
+                return
+            }
+            let raw = String(decoding: output.stdout, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if raw == "true" {
+                self.isCurrentTrackFavorited = true
+                self.toggleHint = nil
+            } else if raw == "false" {
+                self.isCurrentTrackFavorited = false
+                self.toggleHint = nil
+            }
         }
     }
 }

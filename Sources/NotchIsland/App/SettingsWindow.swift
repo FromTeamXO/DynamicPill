@@ -7,6 +7,7 @@ final class SettingsWindow {
 
     enum Pane: String, CaseIterable, Identifiable {
         case welcome
+        case actions
         case general
         case notch
         case modules
@@ -20,6 +21,7 @@ final class SettingsWindow {
         var title: String {
             switch self {
             case .welcome: return "Welcome"
+            case .actions: return "Quick Actions"
             case .general: return "General"
             case .notch: return "Notch & Liquid"
             case .modules: return "Modules"
@@ -33,6 +35,7 @@ final class SettingsWindow {
         var symbol: String {
             switch self {
             case .welcome: return "sparkles"
+            case .actions: return "magnifyingglass"
             case .general: return "gearshape"
             case .notch: return "rectangle.topthird.inset.filled"
             case .modules: return "square.grid.2x2"
@@ -138,6 +141,11 @@ private struct SettingsRootView: View {
                                 UserDefaults.standard.set(true, forKey: "welcomeCompleted")
                                 state.selectedPane = .notch
                             }
+                        )
+                    case .actions:
+                        SettingsActionsPane(
+                            model: model,
+                            onSelectPane: { state.selectedPane = $0 }
                         )
                     case .general:
                         SettingsGeneralPane(
@@ -654,7 +662,7 @@ private struct SettingsGeneralPane: View {
                 get: { workspace.showInDock },
                 set: { workspace.setShowInDock($0) }
             ))
-            Text("When off, Dynamic Pill stays in the notch or menu bar. Closing this window keeps it running in the background.")
+            Text("Off by default so Dynamic Pill stays cleanly in the notch. Use the Power button in the notch header to Quit.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1348,6 +1356,99 @@ private struct SettingsUtilitiesPane: View {
                     if panel.runModal() == .OK, let url = panel.url {
                         _ = snippets.addApp(url: url)
                     }
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsActionsPane: View {
+    @ObservedObject var model: ActivityModel
+    let onSelectPane: (SettingsWindow.Pane) -> Void
+    @State private var query = ""
+
+    private var actions: [WorkspaceAction] {
+        let callbacks = WorkspaceActionRegistry.HostCallbacks(
+            openPanel: { model.onOpenCommandPalette?() },
+            openTab: { tab in
+                model.selectTab(tab)
+            },
+            openSettings: { onSelectPane(.general) },
+            openBattery: { onSelectPane(.powerAudio) }
+        )
+        let all = WorkspaceActionRegistry.actions(for: model, host: callbacks)
+        return WorkspaceActionRegistry.filter(actions: all, query: query)
+    }
+
+    var body: some View {
+        SettingsCard {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Search actions, tools, snippets, pinned apps…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            Text("Every Dynamic Pill action is clickable here — shortcut \(model.workspace.commandPaletteShortcut.displayString) is purely optional.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        SettingsCard("Available Actions (\(actions.count))") {
+            if actions.isEmpty {
+                Text("No matching actions.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(actions) { action in
+                    Button {
+                        action.handler()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: action.systemImage)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(action.isEnabled ? Color.mint : Color.secondary)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(action.title)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(action.isEnabled ? Color.primary : Color.secondary)
+                                    .lineLimit(1)
+                                if let detail = action.isEnabled ? action.subtitle : (action.disabledReason ?? action.subtitle) {
+                                    Text(detail)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(action.isEnabled ? Color.secondary : Color.orange.opacity(0.85))
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if let module = action.moduleID {
+                                Text(module.title)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(.white.opacity(0.06), in: Capsule())
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!action.isEnabled)
                 }
             }
         }

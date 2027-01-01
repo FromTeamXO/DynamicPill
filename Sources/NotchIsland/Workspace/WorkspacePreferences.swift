@@ -491,7 +491,7 @@ public final class WorkspacePreferences: ObservableObject {
         if let defaults, defaults.object(forKey: Keys.showInDock) != nil {
             self.showInDock = defaults.bool(forKey: Keys.showInDock)
         } else {
-            self.showInDock = true
+            self.showInDock = false
         }
 
         if let defaults, defaults.object(forKey: Keys.underNotchWaveformEnabled) != nil {

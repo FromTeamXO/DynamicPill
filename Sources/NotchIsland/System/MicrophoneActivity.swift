@@ -47,9 +47,29 @@ enum MicrophoneActivity {
     }
 
     static func isClient(name: String, identifier: String) -> Bool {
-        let source = (name + " " + identifier).lowercased()
-        return identifier != "com.dev.NotchIsland" && name != "NotchIsland" && name != "Dynamic Pill" && !name.isEmpty && !["corespeech", "siri", "voicetrigger", "assistantd",
-            "coreaudiod", "audiomxd", "speechrecognitiond", "soundanalysisd"].contains(where: source.contains)
+        let invisible: Set<Unicode.Scalar> = [
+            "\u{200B}", "\u{200C}", "\u{200D}", "\u{200E}", "\u{200F}",
+            "\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
+            "\u{2060}", "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}",
+            "\u{FEFF}"
+        ]
+        let cleanedName = String(name.unicodeScalars.filter { !invisible.contains($0) })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedName.isEmpty else { return false }
+        guard identifier != "com.dev.NotchIsland",
+              cleanedName != "NotchIsland",
+              cleanedName != "Dynamic Pill" else {
+            return false
+        }
+        let source = (cleanedName + " " + identifier).lowercased()
+        let excluded = [
+            "corespeech", "siri", "voicetrigger", "assistantd",
+            "coreaudiod", "audiomxd", "speechrecognitiond", "soundanalysisd",
+            "mediaremoteuiservice", "controlcenter", "windowserver", "replayd",
+            "callservicesd", "telephonyutilities", "bluetoothd", "universalaccess",
+            "audioaccessory", "loginwindow"
+        ]
+        return !excluded.contains(where: source.contains)
     }
 }
 

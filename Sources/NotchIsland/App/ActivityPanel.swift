@@ -194,11 +194,38 @@ struct ActivityPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Text(model.showBattery ? "Battery" : "Dynamic Pill")
                     .font(.system(size: 13.5, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                headerIconButton(
+                    symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                    tint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .white.opacity(0.82)),
+                    background: meetingKit.isMicMuted ? Color.red.opacity(0.18) : (meetingKit.isMicActive ? Color.orange.opacity(0.18) : Color.white.opacity(0.10)),
+                    help: meetingKit.isMicMuted ? "Unmute Microphones" : "Mute All Microphones"
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                    _ = meetingKit.toggleMicMute()
+                }
+                headerIconButton(
+                    symbol: meetingKit.isCameraActive ? "video.fill" : "video.slash",
+                    tint: meetingKit.isCameraActive ? .green : .white.opacity(0.72),
+                    background: meetingKit.isCameraActive ? Color.green.opacity(0.18) : Color.white.opacity(0.10),
+                    help: meetingKit.cameraStatusTooltip
+                ) {
+                    meetingKit.openCameraPrivacySettings()
+                }
+                headerIconButton(
+                    symbol: "magnifyingglass",
+                    tint: .white.opacity(0.82),
+                    background: Color.white.opacity(0.10),
+                    help: "Quick Actions (⌃⌥K)"
+                ) {
+                    model.showSettings = false
+                    onCloseHost?()
+                    model.onOpenCommandPalette?()
+                }
                 Button {
                     if model.showBattery {
                         withAnimation(drawerAnimation) {
@@ -212,8 +239,9 @@ struct ActivityPanel: View {
                 } label: {
                     Image(systemName: model.showBattery ? "xmark" : "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 22, height: 22)
-                        .background(.white.opacity(0.1), in: Circle())
+                        .foregroundStyle(.white.opacity(0.82))
+                        .frame(width: 24, height: 24)
+                        .background(.white.opacity(0.10), in: Circle())
                         .overlay(alignment: .topTrailing) {
                             if model.hasAvailableUpdate && !model.showBattery {
                                 Circle()
@@ -227,6 +255,13 @@ struct ActivityPanel: View {
                 .focusEffectDisabled()
                 .help(model.showBattery ? "Back to Live Activities" : "Open Settings")
                 .accessibilityLabel(model.showBattery ? "Back to Live Activities" : "Open Settings")
+                QuitHeaderButton {
+                    if let quit = model.onRequestQuit {
+                        quit()
+                    } else {
+                        NSApp.terminate(nil)
+                    }
+                }
             }
             .padding(.bottom, 8)
 
@@ -464,6 +499,26 @@ struct ActivityPanel: View {
                 keepAwake.toggle()
             }
         }
+    }
+
+    private func headerIconButton(
+        symbol: String,
+        tint: Color,
+        background: Color,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+                .background(background, in: Circle())
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private func quickHubPill(_ title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1073,10 +1128,26 @@ private struct PlayerSection: View {
                             mediaController.nextTrack()
                         }.help("Next track")
                     }
-                    if !preview && lyricsEnabled {
-                        HStack {
+                    if !preview {
+                        HStack(spacing: 2) {
                             Spacer()
-                            lyricsButton
+                            Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                                mediaController.toggleFavorite()
+                            } label: {
+                                Image(systemName: mediaController.isCurrentTrackFavorited ? "heart.fill" : "heart")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(mediaController.isCurrentTrackFavorited ? Color.pink : Color.white.opacity(0.72))
+                                    .frame(width: 26, height: 26)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .focusEffectDisabled()
+                            .help(state.sourceBundleID == PlaybackDeck.music ? (mediaController.isCurrentTrackFavorited ? "Remove Favorite" : "Favorite Track") : "Favorite works with Apple Music")
+                            .accessibilityLabel(mediaController.isCurrentTrackFavorited ? "Remove Favorite" : "Favorite Track")
+                            if lyricsEnabled {
+                                lyricsButton
+                            }
                         }
                     }
                 }
@@ -1667,6 +1738,26 @@ private struct FileSection: View {
     }
 
 }
+private struct QuitHeaderButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "power")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(hovering ? Color.red : Color.white.opacity(0.72))
+                .frame(width: 24, height: 24)
+                .background(hovering ? Color.red.opacity(0.18) : Color.white.opacity(0.10), in: Circle())
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
+        .onHover { hovering = $0 }
+        .help("Quit Dynamic Pill")
+        .accessibilityLabel("Quit Dynamic Pill")
+    }
+}
+
 private struct LyricsToggleButton: View {
     @ObservedObject var lyrics: LyricsController
     let accentColor: Color
