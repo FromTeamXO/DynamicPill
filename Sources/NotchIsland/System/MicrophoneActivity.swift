@@ -138,9 +138,14 @@ extension MicrophoneActivity {
             let category = app.bundleURL.flatMap { Bundle(url: $0) }?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String
             if ["public.app-category.music", "public.app-category.video", "public.app-category.entertainment"].contains(category)
                 || ["com.apple.Music", "com.apple.TV", "com.apple.podcasts", "com.spotify.client",
-                    "org.videolan.vlc", "com.colliderli.iina", "com.apple.QuickTimePlayerX", "com.apple.Safari",
-                    "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox", "com.microsoft.edgemac",
-                    "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"].contains(id) {
+                    "org.videolan.vlc", "com.colliderli.iina", "com.apple.QuickTimePlayerX",
+                    "com.apple.Safari", "com.google.Chrome", "company.thebrowser.Browser",
+                    "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser",
+                    "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium",
+                    "app.zen-browser.zen", "com.kagi.kagimacOS",
+                    "com.hnc.Discord", "com.tinyspeck.slackmacgap", "us.zoom.xos",
+                    "com.apple.FaceTime", "com.netflix.desktop", "com.linear.electron",
+                    "ru.keepcoder.Telegram"].contains(id) {
                 result[id] = app
             }
         }

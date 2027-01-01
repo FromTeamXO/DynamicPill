@@ -330,20 +330,52 @@ final class MediaRemoteController: ObservableObject {
         lastProbe[id] = started
         readingTiming.insert(id)
         let title = deck.sessions[id]?.state.title
+        let appName = app.localizedName ?? id
+        let needsTabTitle = PlayerCommand.isBrowser(id) && (title == nil || title?.isEmpty == true || title == appName || title == id)
         Task {
-            let timing = await Task.detached(priority: .utility) { PlayerCommand.timing(id) }.value
+            let (timing, tabTitle) = await Task.detached(priority: .utility) { () -> (PlayerCommand.Timing?, String?) in
+                let t = PlayerCommand.timing(id)
+                let fetchedTitle = (needsTabTitle || t == nil) && PlayerCommand.isBrowser(id)
+                    ? PlayerCommand.activeTabTitle(for: id)
+                    : nil
+                return (t, fetchedTitle)
+            }.value
             readingTiming.remove(id)
             guard lastProbe[id] == started, !app.isTerminated, previousOutputs.contains(id),
                   pendingPlayer != id, deck.sessions[id]?.state.title == title,
                   powerLifecycle?.isSuspended != true, scrubID != id else { return }
             guard let timing else {
-                if PlayerCommand.isBrowser(id), deck.sessions[id]?.outputOnly == true, deck.held != id {
-                    deck.remove(id)
+                // Keep actively-outputting browser sessions alive using active tab title fallback
+                // even when JS from Apple Events is disabled.
+                if PlayerCommand.isBrowser(id), previousOutputs.contains(id) {
+                    let existing = deck.sessions[id]?.state
+                    let resolvedTitle = (tabTitle?.isEmpty == false ? tabTitle : nil) ?? existing?.title ?? appName
+                    let icon = existing?.sourceAppIcon ?? appIcon(id)
+                    var sessionState = existing ?? NowPlayingState(
+                        title: resolvedTitle,
+                        artist: "Audio output",
+                        sourceBundleID: id,
+                        sourceAppName: appName,
+                        sourceAppIcon: icon,
+                        accentColor: ArtworkColorExtractor.extractAccent(from: icon)
+                    )
+                    if let tabTitle, !tabTitle.isEmpty {
+                        sessionState.title = tabTitle
+                    }
+                    sessionState.isPlaying = true
+                    sessionState.playbackRate = 1
+                    deck.update(sessionState, outputOnly: existing == nil ? true : (deck.sessions[id]?.outputOnly ?? true))
                     publish()
                 }
                 return
             }
-            applyTiming(timing, id: id, name: app.localizedName ?? id)
+            applyTiming(timing, id: id, name: appName)
+            if let tabTitle, !tabTitle.isEmpty, var updated = deck.sessions[id]?.state,
+               updated.title.isEmpty || updated.title == appName || updated.title == id {
+                updated.title = tabTitle
+                deck.update(updated, outputOnly: deck.sessions[id]?.outputOnly ?? true)
+                publish()
+            }
         }
     }
 

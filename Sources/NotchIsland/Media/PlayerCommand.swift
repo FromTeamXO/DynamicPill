@@ -135,9 +135,44 @@ extension PlayerCommand {
         case next, previous, seek(Double), jump(Double)
     }
 
-    static let webPlayers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.Browser"]
+    static let webPlayers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.Browser", "org.chromium.Chromium"]
     static func isBrowser(_ id: String) -> Bool {
-        webPlayers.contains(id) || id == "org.mozilla.firefox"
+        webPlayers.contains(id) || id == "org.mozilla.firefox" || id == "app.zen-browser.zen" || id == "com.kagi.kagimacOS"
+    }
+
+    /// Reads ONLY the frontmost/active tab's title (never URLs, HTML, or unrelated tabs).
+    static func activeTabTitle(for id: String) -> String? {
+        let source: String
+        if id == "com.apple.Safari" {
+            source = """
+            if application id "com.apple.Safari" is not running then return ""
+            tell application id "com.apple.Safari"
+              if (count of windows) is 0 then return ""
+              return title of current tab of front window
+            end tell
+            """
+        } else if webPlayers.contains(id) {
+            source = """
+            if application id "\(id)" is not running then return ""
+            tell application id "\(id)"
+              if (count of windows) is 0 then return ""
+              return title of active tab of front window
+            end tell
+            """
+        } else {
+            return nil
+        }
+        guard let output = try? ProcessRunner.run(
+            "/usr/bin/osascript",
+            arguments: ["-e", source],
+            timeout: 2.5,
+            maxOutputBytes: 64 * 1024
+        ), output.exitCode == 0 else {
+            return nil
+        }
+        let title = String(decoding: output.stdout, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
     }
 
     static func hasTransport(_ id: String) -> Bool {

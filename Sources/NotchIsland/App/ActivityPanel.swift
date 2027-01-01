@@ -416,13 +416,20 @@ struct ActivityPanel: View {
         var chips: [LiveActivityChip] = []
 
         for other in media.otherPlayers where other.isPlaying && other.hasMedia {
-            let name = media.playerName(other.sourceBundleID)
-            let label = other.title.isEmpty ? name : name
+            let appName = media.playerName(other.sourceBundleID)
+            let otherTheme = MediaPlatformTheme.detect(
+                bundleID: other.sourceBundleID,
+                appName: appName,
+                title: other.title,
+                artist: other.artist,
+                album: other.album
+            )
+            let label = otherTheme?.displayName ?? appName
             chips.append(LiveActivityChip(
                 id: "other.\(other.sourceBundleID)",
-                symbol: "play.circle.fill",
+                symbol: otherTheme?.symbol ?? "play.circle.fill",
                 title: label,
-                color: .mint,
+                color: otherTheme?.primaryColor ?? .mint,
                 isSelected: false,
                 action: {
                     model.media.selectPlayer(other.sourceBundleID)
@@ -491,21 +498,36 @@ struct ActivityPanel: View {
     }
 
     private var idleQuickHub: some View {
-        HStack(spacing: 5) {
-            quickHubPill("Music", symbol: "music.note") {
-                model.media.openPlayer(PlaybackDeck.music)
+        VStack(spacing: 6) {
+            if !model.snippets.pinnedApps.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(model.snippets.pinnedApps) { app in
+                            PinnedAppIconButton(app: app) {
+                                model.snippets.openApp(app)
+                                onCloseHost?()
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
             }
-            quickHubPill("Spotify", symbol: "play.circle") {
-                model.media.openPlayer(PlaybackDeck.spotify)
-            }
-            quickHubPill("Color", symbol: "eyedropper") {
-                model.pickColor()
-            }
-            quickHubPill(meetingKit.isMicMuted ? "Unmute" : "Mic", symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill", active: meetingKit.isMicMuted) {
-                _ = meetingKit.toggleMicMute()
-            }
-            quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
-                keepAwake.toggle()
+            HStack(spacing: 5) {
+                quickHubPill("Music", symbol: "music.note") {
+                    model.media.openPlayer(PlaybackDeck.music)
+                }
+                quickHubPill("Spotify", symbol: "play.circle") {
+                    model.media.openPlayer(PlaybackDeck.spotify)
+                }
+                quickHubPill("Color", symbol: "eyedropper") {
+                    model.pickColor()
+                }
+                quickHubPill(meetingKit.isMicMuted ? "Unmute" : "Mic", symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill", active: meetingKit.isMicMuted) {
+                    _ = meetingKit.toggleMicMute()
+                }
+                quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
+                    keepAwake.toggle()
+                }
             }
         }
     }
@@ -1189,7 +1211,7 @@ private struct PlayerSection: View {
             if let message = mediaController.toggleHint {
                 Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            if mediaController.idle && !preview {
+            if !state.hasMedia && !preview {
                 HStack(spacing: 8) {
                     shortcut("Music", id: PlaybackDeck.music)
                     shortcut("Spotify", id: PlaybackDeck.spotify)
@@ -1822,6 +1844,34 @@ private struct FileSection: View {
     }
 
 }
+private struct PinnedAppIconButton: View {
+    let app: PinnedApp
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 24, height: 24)
+                .padding(3)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(hovering ? 0.16 : 0.06))
+                )
+                .scaleEffect(hovering && !reduceMotion ? 1.14 : 1.0)
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
+        .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: hovering)
+        .help("Open \(app.name)")
+        .accessibilityLabel("Open \(app.name)")
+    }
+}
+
 private struct HeaderIconButton: View {
     let symbol: String
     let baseTint: Color
