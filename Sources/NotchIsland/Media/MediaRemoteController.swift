@@ -96,6 +96,7 @@ final class MediaRemoteController: ObservableObject {
     private var waitingForSilence = Set<String>()
     private var outputIDs = Set<String>()
     private var independent = Set<String>()
+    private var synthesizedSessionIDs = Set<String>()
     static let maxRemoteArtworkBytes = 10 * 1024 * 1024
 
     private static func finiteNonNegative(_ value: Double) -> Double {
@@ -778,14 +779,16 @@ final class MediaRemoteController: ObservableObject {
             else { id = PlaybackDeck.anonymous }
         }
         let isBrowserApp = PlayerCommand.isBrowser(id)
-        let isActive = isBrowserApp ? playing : (rate > 0 || playing)
+        let isWhatsApp = MediaPlatformTheme.isWhatsAppBundle(id)
+            || (activeHosts[id]?.lowercased().contains("whatsapp") == true)
+        let isActive = (isBrowserApp || isWhatsApp) ? playing : (rate > 0 || playing)
         // Short looping clips (e.g. WhatsApp statuses on Desktop or Web) often emit
         // active MediaRemote updates with an empty title. Synthesize a clean app label
-        // instead of dropping the session so the waveform and controls keep working.
+        // instead of dropping the session so the waveform and controls keep working,
+        // and track synthesized IDs so they tear down immediately once silent/paused.
         let fallbackTitle: String?
         if rawTitle.isEmpty && isActive && !id.isEmpty && id != PlaybackDeck.anonymous {
-            if MediaPlatformTheme.isWhatsAppBundle(id)
-                || (activeHosts[id]?.lowercased().contains("whatsapp") == true) {
+            if isWhatsApp {
                 fallbackTitle = "WhatsApp"
             } else if isBrowserApp || duration > 0 {
                 let resolvedName = appName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -801,17 +804,49 @@ final class MediaRemoteController: ObservableObject {
         } else {
             fallbackTitle = nil
         }
-        let title = rawTitle.isEmpty ? (fallbackTitle ?? "") : rawTitle
+
+        if !rawTitle.isEmpty {
+            synthesizedSessionIDs.remove(id)
+        } else if fallbackTitle != nil {
+            synthesizedSessionIDs.insert(id)
+        }
+
+        let shouldDropSynthesized = !isActive && (synthesizedSessionIDs.contains(id) || (rawTitle.isEmpty && isWhatsApp))
+        if shouldDropSynthesized {
+            synthesizedSessionIDs.remove(id)
+            deck.remove(id)
+        }
+
+        let title = (rawTitle.isEmpty && !shouldDropSynthesized) ? (fallbackTitle ?? "") : (shouldDropSynthesized ? "" : rawTitle)
         let prior = remoteBundleID
         remoteBundleID = title.isEmpty ? "" : id
         remoteAppName = appName
         remotePlaying = playing
         remoteTitle = title
-        if !prior.isEmpty && prior != remoteBundleID && prior != deck.held && !independent.contains(prior) && (PlayerCommand.isBrowser(prior) || !outputIDs.contains(prior)) {
+        if !prior.isEmpty && prior != remoteBundleID && prior != deck.held && !independent.contains(prior) && (PlayerCommand.isBrowser(prior) || synthesizedSessionIDs.contains(prior) || MediaPlatformTheme.isWhatsAppBundle(prior) || !outputIDs.contains(prior)) {
+            synthesizedSessionIDs.remove(prior)
             deck.remove(prior)
         }
         if !title.isEmpty { apply(info: info, fallbackTitle: fallbackTitle) }
-        if prior != remoteBundleID { objectWillChange.send() }
+        if prior != remoteBundleID || shouldDropSynthesized { objectWillChange.send() }
+        publish()
+    }
+
+    /// Tears down any title-synthesized media session (e.g. untitled WhatsApp status clips)
+    /// when global CoreAudio output becomes silent so waveforms never get stuck ON.
+    func clearSynthesizedIfSilent() {
+        guard !synthesizedSessionIDs.isEmpty else { return }
+        let staleIDs = synthesizedSessionIDs
+        synthesizedSessionIDs.removeAll()
+        for id in staleIDs {
+            deck.remove(id)
+            if remoteBundleID == id {
+                remoteBundleID = ""
+                remoteTitle = ""
+                remotePlaying = false
+            }
+        }
+        objectWillChange.send()
         publish()
     }
 
@@ -927,8 +962,11 @@ final class MediaRemoteController: ObservableObject {
         let same = prior?.title == title && (artist.isEmpty || prior?.artist.isEmpty == true || prior?.artist == artist)
             && (album.isEmpty || prior?.album.isEmpty == true || prior?.album == album)
         let browser = PlayerCommand.isBrowser(id)
-        let active = browser ? remotePlaying : (rate > 0 || remotePlaying)
-        if browser && !active && !same {
+        let isWhatsApp = MediaPlatformTheme.isWhatsAppBundle(id)
+            || (activeHosts[id]?.lowercased().contains("whatsapp") == true)
+        let active = (browser || isWhatsApp) ? remotePlaying : (rate > 0 || remotePlaying)
+        if (browser || isWhatsApp) && !active && (!same || synthesizedSessionIDs.contains(id)) {
+            synthesizedSessionIDs.remove(id)
             deck.remove(id)
             return
         }

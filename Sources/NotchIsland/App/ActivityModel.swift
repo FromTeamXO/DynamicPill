@@ -93,6 +93,7 @@ final class ActivityModel: ObservableObject {
     let haptics: HapticFeedbackManager
     let localization: LocalizationSettings
     let settingsTheme: SettingsThemeStore
+    let globalAudioOutput: GlobalAudioOutputMonitor
     var isAnyToolPresented: Bool {
         teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen || terminal.isRunning || keystrokeHUD.isEnabled
     }
@@ -159,6 +160,7 @@ final class ActivityModel: ObservableObject {
             self.haptics = HapticFeedbackManager(defaults: nil)
             self.localization = LocalizationSettings(defaults: nil)
             self.settingsTheme = SettingsThemeStore(defaults: nil)
+            self.globalAudioOutput = GlobalAudioOutputMonitor(observeSystem: false)
         } else {
             self.teleprompter = TeleprompterController()
             self.focusTimer = FocusTimerController()
@@ -183,6 +185,7 @@ final class ActivityModel: ObservableObject {
             self.haptics = HapticFeedbackManager(defaults: defaults)
             self.localization = LocalizationSettings(defaults: defaults)
             self.settingsTheme = SettingsThemeStore(defaults: defaults)
+            self.globalAudioOutput = GlobalAudioOutputMonitor(observeSystem: true)
         }
         let trayRef = self.tray
         var screenshotNotifier: (@MainActor (URL) -> Void)?
@@ -320,6 +323,9 @@ final class ActivityModel: ObservableObject {
                 seconds: notif.duration
             )
         }
+        if defaults != nil {
+            globalAudioOutput.start()
+        }
         if defaults != nil && developerAPI.isEnabled {
             developerAPI.start()
         }
@@ -405,6 +411,7 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        globalAudioOutput.stop()
         windowDragSnap.stop()
         menuBarSeparator.stop()
         systemPulse.stop()

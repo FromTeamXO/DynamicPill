@@ -106,6 +106,7 @@ final class NotchOverlayHost: ActivityHost {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        model.globalAudioOutput.start()
         bindObservers()
         rebuildCapsules()
         syncVisualizerTimer()
@@ -141,6 +142,7 @@ final class NotchOverlayHost: ActivityHost {
         model.terminal.stop()
         model.systemPulse.stop()
         model.windowDragSnap.stop()
+        model.globalAudioOutput.stop()
         model.developerAPI.stop()
         model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
@@ -442,6 +444,7 @@ final class NotchOverlayHost: ActivityHost {
             model.terminal.stop()
             model.systemPulse.stop()
             model.windowDragSnap.stop()
+            model.globalAudioOutput.stop()
             model.developerAPI.stop()
             model.cleaningLock.unlock()
             revealState.isAppsDockOpen = false
@@ -449,6 +452,7 @@ final class NotchOverlayHost: ActivityHost {
             hidePanel()
             for panel in capsulePanels.values { panel.orderOut(nil) }
         } else {
+            model.globalAudioOutput.start()
             rebuildCapsules()
             syncVisualizerTimer()
             syncUnderNotchWaveform()
@@ -628,6 +632,19 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncSnapZoneOverlay() }
             .store(in: &cancellables)
+
+        model.globalAudioOutput.$isAudioOutputActive
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] active in
+                guard let self else { return }
+                if !active {
+                    self.model.media.clearSynthesizedIfSilent()
+                }
+                self.syncVisualizerTimer()
+                self.syncUnderNotchWaveform()
+            }
+            .store(in: &cancellables)
     }
 
     private func syncTeleprompterOverlay() {
@@ -697,7 +714,8 @@ final class NotchOverlayHost: ActivityHost {
     private func syncVisualizerTimer() {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let musicPlaying = model.workspace.isEnabled(.music) && model.media.state.isPlaying && model.media.state.hasMedia
-        let shouldRun = isStarted && !isFullscreenHidden && !powerLifecycle.isSuspended && !reduced && musicPlaying
+        let audioActive = model.globalAudioOutput.isAudioOutputActive
+        let shouldRun = isStarted && !isFullscreenHidden && !powerLifecycle.isSuspended && !reduced && (audioActive || musicPlaying)
         syncUnderNotchWaveform()
         guard shouldRun else {
             stopVisualizerTimer()
@@ -721,20 +739,28 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     private func syncUnderNotchWaveform() {
+        let audioActive = model.globalAudioOutput.isAudioOutputActive
         let shouldShow = isStarted
             && !isFullscreenHidden
             && !powerLifecycle.isSuspended
             && !stateMachine.isExpanded
             && model.compact.headphone == nil
-            && model.workspace.isEnabled(.music)
             && model.workspace.underNotchWaveformEnabled
-            && model.media.state.isPlaying
-            && model.media.state.hasMedia
+            && audioActive
 
         guard shouldShow, let targetDisplay = resolveTargetDisplay(for: expandedDisplayID) else {
             underNotchWave.hide()
             return
         }
+        let accent: Color = {
+            if model.media.state.isPlaying && model.media.state.hasMedia {
+                return model.media.state.accentColor
+            }
+            if MediaPlatformTheme.isWhatsAppBundle(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "") {
+                return Color(red: 0.145, green: 0.827, blue: 0.400)
+            }
+            return PremiumPalette.slateBlue
+        }()
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
@@ -743,7 +769,7 @@ final class NotchOverlayHost: ActivityHost {
             display: targetDisplay,
             capsuleRect: capsuleRect,
             bars: levels.bars,
-            accent: model.media.state.accentColor,
+            accent: accent,
             isPlaying: true,
             onTap: { [weak self] in
                 self?.expandedDisplayID = targetDisplay.id

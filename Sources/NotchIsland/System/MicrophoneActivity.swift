@@ -145,8 +145,7 @@ extension MicrophoneActivity {
                     "app.zen-browser.zen", "com.kagi.kagimacOS",
                     "com.hnc.Discord", "com.tinyspeck.slackmacgap", "us.zoom.xos",
                     "com.apple.FaceTime", "com.netflix.desktop", "com.linear.electron",
-                    "ru.keepcoder.Telegram", "net.whatsapp.WhatsApp",
-                    "com.whatsapp.WhatsApp", "com.whatsapp.desktop"].contains(id) {
+                    "ru.keepcoder.Telegram"].contains(id) {
                 result[id] = app
             }
         }
