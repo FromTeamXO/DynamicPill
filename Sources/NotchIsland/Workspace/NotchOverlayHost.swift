@@ -53,7 +53,9 @@ final class NotchOverlayHost: ActivityHost {
     private var isPointerOverCapsule = false
     private var stateMachine = NotchStateMachine()
     private var outsideClickMonitor: Any?
+    private var panelClickMonitor: Any?
     private var keyMonitor: Any?
+    private var hoverCollapseTask: Task<Void, Never>?
     private var isStarted = false
     private var isFullscreenHidden = false
 
@@ -118,6 +120,8 @@ final class NotchOverlayHost: ActivityHost {
 
         pendingRevealTask?.cancel()
         pendingRevealTask = nil
+        hoverCollapseTask?.cancel()
+        hoverCollapseTask = nil
         hoverOpenTask?.cancel()
         hoverOpenTask = nil
         if reason != .hover {
@@ -160,7 +164,7 @@ final class NotchOverlayHost: ActivityHost {
                 self.updateExpandedPanelFrame(panel: panel, on: targetDisplay)
                 panel.makeKeyAndOrderFront(nil)
                 self.installPanelMonitors()
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
                     self.revealState.isRevealed = true
                 }
                 if !self.isPinnedByClick && !self.isPointerOverCapsule {
@@ -176,20 +180,45 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     func hidePanel() {
+        hidePanel(animated: false)
+    }
+
+    private func hidePanel(animated: Bool) {
         pendingRevealTask?.cancel()
         pendingRevealTask = nil
+        hoverCollapseTask?.cancel()
+        hoverCollapseTask = nil
         cancelHoverTimers()
         isPinnedByClick = false
         stateMachine.close()
-        revealState.isRevealed = false
-        liquidSplash.cancel()
-        expandedPanel?.orderOut(nil)
-        model.media.panelVisible = false
-        model.collapseSubpanels()
-        removePanelMonitors()
-        syncVisualizerTimer()
-        syncUnderNotchWaveform()
-        syncBluetoothAlert()
+
+        let finalize: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.revealState.isRevealed = false
+            self.liquidSplash.cancel()
+            self.expandedPanel?.orderOut(nil)
+            self.model.media.panelVisible = false
+            self.model.collapseSubpanels()
+            self.removePanelMonitors()
+            self.syncVisualizerTimer()
+            self.syncUnderNotchWaveform()
+            self.syncBluetoothAlert()
+        }
+
+        let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animated && !reducedMotion && expandedPanel?.isVisible == true {
+            withAnimation(.easeOut(duration: 0.11)) {
+                revealState.isRevealed = false
+            }
+            hoverCollapseTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(110))
+                guard !Task.isCancelled, let self, !self.stateMachine.isExpanded else { return }
+                self.hoverCollapseTask = nil
+                finalize()
+            }
+        } else {
+            finalize()
+        }
     }
 
     func previewLiquidReveal() {
@@ -233,7 +262,7 @@ final class NotchOverlayHost: ActivityHost {
             guard !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
             hoverOpenTask?.cancel()
             hoverOpenTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(80))
+                try? await Task.sleep(for: .milliseconds(40))
                 guard !Task.isCancelled, let self,
                       self.isPointerOverCapsule,
                       !self.stateMachine.isExpanded,
@@ -255,7 +284,7 @@ final class NotchOverlayHost: ActivityHost {
     private func startHoverExitMonitor() {
         guard hoverCloseTimer == nil else { return }
         hoverOutsideSince = nil
-        hoverCloseTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
+        hoverCloseTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.checkHoverExit()
             }
@@ -280,8 +309,8 @@ final class NotchOverlayHost: ActivityHost {
             return
         }
         let mouse = NSEvent.mouseLocation
-        let overCapsule = capsulePanels.values.contains { $0.frame.insetBy(dx: -10, dy: -10).contains(mouse) }
-        let overPanel = expandedPanel?.frame.insetBy(dx: -12, dy: -12).contains(mouse) ?? false
+        let overCapsule = capsulePanels.values.contains { $0.frame.insetBy(dx: -6, dy: -4).contains(mouse) }
+        let overPanel = expandedPanel?.frame.insetBy(dx: -6, dy: -6).contains(mouse) ?? false
         if overCapsule || overPanel {
             hoverOutsideSince = nil
             return
@@ -289,8 +318,8 @@ final class NotchOverlayHost: ActivityHost {
         let now = ProcessInfo.processInfo.systemUptime
         let since = hoverOutsideSince ?? now
         hoverOutsideSince = since
-        if now - since >= 0.24 {
-            hidePanel()
+        if now - since >= 0.03 {
+            hidePanel(animated: true)
         }
     }
 
@@ -680,6 +709,14 @@ final class NotchOverlayHost: ActivityHost {
                 self.hidePanel()
             }
         }
+        panelClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let panel = self.expandedPanel, panel.isVisible, !self.isPinnedByClick else { return event }
+            if panel.frame.contains(NSEvent.mouseLocation) {
+                self.isPinnedByClick = true
+                self.stopHoverExitMonitor()
+            }
+            return event
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.expandedPanel?.isVisible == true else { return event }
             if event.keyCode == 53 { // Escape
@@ -700,6 +737,10 @@ final class NotchOverlayHost: ActivityHost {
         if let outsideClickMonitor {
             NSEvent.removeMonitor(outsideClickMonitor)
             self.outsideClickMonitor = nil
+        }
+        if let panelClickMonitor {
+            NSEvent.removeMonitor(panelClickMonitor)
+            self.panelClickMonitor = nil
         }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
@@ -744,7 +785,7 @@ private struct ResizableExpandedPanelView: View {
         }
         .frame(width: width)
         .frame(minHeight: minHeight, alignment: .top)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .opacity(revealState.isRevealed ? 1 : 0)
         .scaleEffect(x: revealState.isRevealed ? 1 : 0.91, y: revealState.isRevealed ? 1 : 0.85, anchor: .top)
         .offset(y: revealState.isRevealed ? 0 : -8)
@@ -950,7 +991,11 @@ private struct NotchCapsuleView: View {
             }
             Divider()
             Button("Quit Dynamic Pill") {
-                NSApp.terminate(nil)
+                if let quit = model.onRequestQuit {
+                    quit()
+                } else {
+                    NSApp.terminate(nil)
+                }
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in

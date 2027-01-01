@@ -57,6 +57,7 @@ final class ActivityModel: ObservableObject {
     let keepAwake = KeepAwakeController()
     let audioOutputs = AudioOutputSwitcher()
     let peripherals = PeripheralBatteryMonitor()
+    let systemStats = SystemStatsReader()
     let updater: UpdateManager
     let workspace: WorkspacePreferences
     @Published private(set) var compact = PillState()
@@ -79,6 +80,7 @@ final class ActivityModel: ObservableObject {
     @Published private(set) var lyricsEnabled = true
     var onLyricsPinChanged: ((Bool) -> Void)?
     var onPreviewLiquidReveal: (() -> Void)?
+    var onRequestQuit: (() -> Void)?
     var hasAvailableUpdate: Bool { updater.isUpdateReadyToPrompt }
     private var iconsOnly: Bool
     private let defaults: UserDefaults?
@@ -209,6 +211,14 @@ final class ActivityModel: ObservableObject {
         audioOutputs.setMonitoringEnabled(false)
         hud.setMonitoringEnabled(false)
         media.setMonitoringEnabled(false)
+    }
+
+    func showRunningInNotchNotice() {
+        show(BriefStatus(
+            symbol: "rectangle.topthird.inset.filled",
+            text: "Running in notch",
+            color: .cyan
+        ), seconds: 2.5)
     }
 
     func showConnection(_ connection: HeadphoneConnection?) {

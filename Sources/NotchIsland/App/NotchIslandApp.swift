@@ -19,6 +19,7 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
     private var sharedLevels: MusicLevels?
     private var sharedPowerLifecycle: SystemPowerLifecycle?
     private var forceMenuBarForChecks = false
+    private var allowTerminate = false
 
     static func main() {
         let application = NSApplication.shared
@@ -51,6 +52,15 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
         model.onPreviewLiquidReveal = { [weak self] in
             self?.notchHost?.previewLiquidReveal()
         }
+        model.onRequestQuit = { [weak self] in
+            self?.requestExplicitQuit()
+        }
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willPowerOffNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.allowTerminate = true
+            }
+            .store(in: &workspaceObservations)
 
         let commandPalette = CommandPaletteController(model: model) { [weak self] in
             self?.makeHostCallbacks(model: model) ?? .init()
@@ -215,6 +225,22 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
                 NSApp.terminate(nil)
             }
         }
+    }
+
+    func requestExplicitQuit() {
+        allowTerminate = true
+        NSApp.terminate(nil)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if allowTerminate || forceMenuBarForChecks { return .terminateNow }
+        for window in NSApp.windows where window.title == "Dynamic Pill" || window.title == "Dynamic Pill Settings" {
+            window.orderOut(nil)
+        }
+        NSApp.setActivationPolicy(.accessory)
+        model?.workspace.setShowInDock(false)
+        model?.showRunningInNotchNotice()
+        return .terminateCancel
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -1054,7 +1080,11 @@ final class ActivityBar: NSObject, ActivityHost {
     }
 
     @objc private func quitApp() {
-        NSApp.terminate(nil)
+        if let delegate = NSApp.delegate as? NotchIslandApp {
+            delegate.requestExplicitQuit()
+        } else {
+            NSApp.terminate(nil)
+        }
     }
 
     private func fullPanel() {

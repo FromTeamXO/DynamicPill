@@ -205,10 +205,10 @@ public final class WorkspacePreferences: ObservableObject {
         .systemHUD, .power, .clock, .music, .fileTray, .lyrics
     ]
 
-    public static let defaultPanelWidth: Double = 392
-    public static let defaultPanelHeight: Double = 340
-    public static let panelWidthRange: ClosedRange<Double> = 360...680
-    public static let panelHeightRange: ClosedRange<Double> = 240...720
+    public static let defaultPanelWidth: Double = 342
+    public static let defaultPanelHeight: Double = 228
+    public static let panelWidthRange: ClosedRange<Double> = 308...680
+    public static let panelHeightRange: ClosedRange<Double> = 180...720
     public static let fullChargeThresholdRange: ClosedRange<Int> = 80...100
     public static let lowPeripheralBatteryThresholdRange: ClosedRange<Int> = 5...50
     public static let wingPaddingRange: ClosedRange<Double> = 0.0...80.0

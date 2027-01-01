@@ -270,13 +270,13 @@ struct Milestone2Tests {
 
         // Clamping bounds
         prefs.setPanelWidth(100)
-        #expect(prefs.panelWidth == 360)
+        #expect(prefs.panelWidth == 308)
         prefs.setPanelWidth(999)
         #expect(prefs.panelWidth == 680)
         prefs.setPanelWidth(512)
 
         prefs.setPanelHeight(80)
-        #expect(prefs.panelHeight == 240)
+        #expect(prefs.panelHeight == 180)
         prefs.setPanelHeight(1200)
         #expect(prefs.panelHeight == 720)
         prefs.setPanelHeight(480)

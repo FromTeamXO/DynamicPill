@@ -109,6 +109,8 @@ struct ActivityPanel: View {
     @ObservedObject var tray: DropTrayManager
     @ObservedObject var airDrop: AirDropController
     @ObservedObject var updater: UpdateManager
+    @ObservedObject var systemStats: SystemStatsReader
+    @ObservedObject var keepAwake: KeepAwakeController
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -119,7 +121,7 @@ struct ActivityPanel: View {
     let panelWidth: CGFloat
     let pinTray: () -> Void
     let onCloseHost: (() -> Void)?
-    init(model: ActivityModel, levels: MusicLevels, panelWidth: CGFloat = 358, pinTray: @escaping () -> Void, onCloseHost: (() -> Void)? = nil) {
+    init(model: ActivityModel, levels: MusicLevels, panelWidth: CGFloat = 342, pinTray: @escaping () -> Void, onCloseHost: (() -> Void)? = nil) {
         self.pinTray = pinTray
         self.onCloseHost = onCloseHost
         self.levels = levels
@@ -132,6 +134,8 @@ struct ActivityPanel: View {
         tray = model.tray
         airDrop = model.airDrop
         updater = model.updater
+        systemStats = model.systemStats
+        keepAwake = model.keepAwake
     }
 
     private var showingLyrics: Bool {
@@ -146,7 +150,7 @@ struct ActivityPanel: View {
         reduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.84)
     }
 
-    private var panelCornerRadius: CGFloat { showingLyrics ? 32 : 28 }
+    private var panelCornerRadius: CGFloat { showingLyrics ? 26 : 22 }
 
     private var tabTransition: AnyTransition {
         if reduceMotion { return .opacity }
@@ -170,6 +174,10 @@ struct ActivityPanel: View {
 
     private func ensureValidSelectedTab() {
         let tabs = availableTabs
+        if !media.state.isPlaying && !media.state.hasMedia && tabs.contains(.fileTray) && model.selectedTab == .music {
+            model.selectTab(.fileTray)
+            return
+        }
         guard !tabs.contains(model.selectedTab) else { return }
         if media.state.isPlaying && media.state.hasMedia && tabs.contains(.music) {
             model.selectTab(.music)
@@ -182,9 +190,9 @@ struct ActivityPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(model.showBattery ? "Battery" : "Live Activities")
-                    .font(.system(size: 15, weight: .semibold))
+            HStack(spacing: 6) {
+                Text(model.showBattery ? "Battery" : "Dynamic Pill")
+                    .font(.system(size: 13.5, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 if battery.hasBattery {
@@ -198,13 +206,13 @@ struct ActivityPanel: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             BudsHeader(buds: model.buds)
                             BatteryReadout(percent: battery.percentage, powered: battery.onExternalPower)
                         }
                             .fixedSize()
                             .padding(.horizontal, 5)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 2)
                             .background(model.showBattery ? .white.opacity(0.14) : .clear, in: Capsule())
                     }
                     .buttonStyle(PressStyle())
@@ -212,6 +220,32 @@ struct ActivityPanel: View {
                     .help("Battery & Energy Mode")
                     .accessibilityLabel("Battery controls")
                 }
+                Button {
+                    systemStats.sampleNow()
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "gauge.with.dots.needle.33percent")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        if let snap = systemStats.snapshot {
+                            Text("\(snap.cpuPercent)% · \(snap.memoryPercent)%")
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        } else {
+                            Text("Stats")
+                                .font(.system(size: 9.5, weight: .medium))
+                        }
+                    }
+                    .foregroundStyle(systemStats.snapshot != nil ? Color.cyan : Color.white.opacity(0.75))
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(systemStats.snapshot != nil ? Color.cyan.opacity(0.16) : Color.white.opacity(0.08))
+                    )
+                }
+                .buttonStyle(PressStyle())
+                .focusEffectDisabled()
+                .help("Sample CPU & RAM once (0% background polling)")
+                .accessibilityLabel("Sample CPU and RAM")
                 Button {
                     if model.showBattery {
                         withAnimation(drawerAnimation) {
@@ -224,14 +258,14 @@ struct ActivityPanel: View {
                     SettingsWindow.shared.show(model)
                 } label: {
                     Image(systemName: model.showBattery ? "xmark" : "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 24, height: 24)
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
                         .background(.white.opacity(0.1), in: Circle())
                         .overlay(alignment: .topTrailing) {
                             if model.hasAvailableUpdate && !model.showBattery {
                                 Circle()
                                     .fill(.mint)
-                                    .frame(width: 7, height: 7)
+                                    .frame(width: 6, height: 6)
                                     .offset(x: 1, y: -1)
                             }
                         }
@@ -241,7 +275,7 @@ struct ActivityPanel: View {
                 .help(model.showBattery ? "Back to Live Activities" : "Open Settings")
                 .accessibilityLabel(model.showBattery ? "Back to Live Activities" : "Open Settings")
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
 
             if model.showBattery && battery.hasBattery {
                 GalaxyBatteryRow(buds: model.buds)
@@ -250,18 +284,18 @@ struct ActivityPanel: View {
             } else {
                 if updater.shouldShowBanner {
                     UpdateBannerSection(updater: updater)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, 8)
                         .transition(.opacity)
                 }
 
                 if !liveActivityChips.isEmpty {
                     liveActivitiesStrip
-                        .padding(.bottom, 10)
+                        .padding(.bottom, 7)
                         .transition(.opacity)
                 }
 
                 tabBar
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 8)
 
                 ZStack(alignment: .top) {
                     switch model.selectedTab {
@@ -291,24 +325,30 @@ struct ActivityPanel: View {
 
                     case .fileTray:
                         FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
-                            .padding(14)
+                            .padding(11)
                             .background { tabCardBackground }
                             .id("tab-fileTray")
                             .transition(tabTransition)
 
                     case .clock:
                         ClockSection(clock: model.clock, controls: model.clockControls)
-                            .padding(14)
+                            .padding(11)
                             .background { tabCardBackground }
                             .id("tab-clock")
                             .transition(tabTransition)
                     }
                 }
                 .clipped()
+
+                if !media.state.isPlaying && !media.state.hasMedia {
+                    idleQuickHub
+                        .padding(.top, 7)
+                        .transition(.opacity)
+                }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
         .frame(width: panelWidth)
         .background {
             FrostedSurface(
@@ -422,25 +462,49 @@ struct ActivityPanel: View {
             ))
         }
 
-        if battery.hasBattery && (battery.onExternalPower || battery.percentage <= 20) {
-            let color: Color = battery.percentage <= 20 ? .red : .green
-            chips.append(LiveActivityChip(
-                id: "power.live",
-                symbol: battery.onExternalPower ? "bolt.fill" : "battery.25",
-                title: "\(battery.percentage)%",
-                color: color,
-                isSelected: model.showBattery,
-                action: {
-                    withAnimation(drawerAnimation) {
-                        model.showBattery = true
-                        model.closeLyrics()
-                        battery.refreshEnergyDetails()
-                    }
-                }
-            ))
-        }
-
         return chips
+    }
+
+    private var idleQuickHub: some View {
+        HStack(spacing: 6) {
+            quickHubPill("Music", symbol: "music.note") {
+                model.media.openPlayer(PlaybackDeck.music)
+            }
+            quickHubPill("Spotify", symbol: "play.circle") {
+                model.media.openPlayer(PlaybackDeck.spotify)
+            }
+            quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
+                keepAwake.toggle()
+            }
+            quickHubPill("Stats", symbol: "gauge.with.dots.needle.33percent", active: systemStats.snapshot != nil) {
+                systemStats.sampleNow()
+            }
+        }
+    }
+
+    private func quickHubPill(_ title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.78))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(active ? Color.cyan.opacity(0.16) : Color.white.opacity(0.065))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(active ? Color.cyan.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 0.6)
+                    )
+            )
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
     }
 
     private var liveActivitiesStrip: some View {
@@ -585,7 +649,7 @@ struct ActivityPanel: View {
                     }
             )
         }
-        .frame(height: 33)
+        .frame(height: 28)
         .background {
             Capsule(style: .continuous)
                 .fill(Color.white.opacity(0.06))
@@ -951,9 +1015,11 @@ private struct PlayerSection: View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
                 Button { mediaController.openMusicApp() } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         PlayerCover(animator: mediaController.cover)
-                        VStack(alignment: .leading, spacing: 3) {
+                            .scaleEffect(46.0 / 55.0)
+                            .frame(width: 46, height: 46)
+                        VStack(alignment: .leading, spacing: 2) {
                             RollingTrackTitle(
                                 text: state.hasMedia ? state.title : mediaController.musicAccessDenied ? "Allow Music access" : "Not Playing",
                                 hovered: isHoveringHeader,
@@ -961,13 +1027,10 @@ private struct PlayerSection: View {
                             )
                             if !(mediaController.musicAccessDenied && !state.hasMedia) {
                                 Text(mediaSubtitle)
-                                    .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                                    .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
                             }
                         }
                         Spacer(minLength: 0)
-                        if state.isPlaying {
-                            LiveWaveform(levels: levels)
-                        }
                     }
                     .contentShape(Rectangle())
                     .onHover { hovering in
@@ -1009,20 +1072,20 @@ private struct PlayerSection: View {
                 }
                 ZStack {
                     // Keep the 5 transport buttons dead-centered inside the card.
-                    HStack(spacing: preview ? 40 : (lyricsEnabled ? 10 : 19)) {
-                        controlButton(systemName: "backward.fill", size: preview ? 23 : 17) {
+                    HStack(spacing: preview ? 36 : (lyricsEnabled ? 8 : 16)) {
+                        controlButton(systemName: "backward.fill", size: preview ? 21 : 15) {
                             mediaController.previousTrack()
                         }.help("Previous track")
                         if !preview {
-                            controlButton(systemName: "gobackward.10", size: 18) { mediaController.skipBackward(10) }
+                            controlButton(systemName: "gobackward.10", size: 15.5) { mediaController.skipBackward(10) }
                         }
-                        controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
+                        controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 22) {
                             mediaController.togglePlayPause()
                         }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
                         if !preview {
-                            controlButton(systemName: "goforward.10", size: 18) { mediaController.skipForward(10) }
+                            controlButton(systemName: "goforward.10", size: 15.5) { mediaController.skipForward(10) }
                         }
-                        controlButton(systemName: "forward.fill", size: preview ? 23 : 17) {
+                        controlButton(systemName: "forward.fill", size: preview ? 21 : 15) {
                             mediaController.nextTrack()
                         }.help("Next track")
                     }
@@ -1087,45 +1150,90 @@ private struct PlayerSection: View {
     }
 
     private var scrubberBar: some View {
-        GeometryReader { geo in
-            let width = max(geo.size.width, 1)
-            let fillWidth = max(0, min(width, width * CGFloat(displayedProgress)))
-            let barHeight: CGFloat = isHoveringScrubber || dragProgress != nil ? 11 : 9
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying || reduceMotion)) { timeline in
+            let wavePhase = timeline.date.timeIntervalSinceReferenceDate * 5.2
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let midY = geo.size.height * 0.5
+                let progress = CGFloat(min(max(displayedProgress, 0), 1))
+                let splitX = width * progress
+                let amplitude: CGFloat = (state.isPlaying && !reduceMotion) ? (isHoveringScrubber || dragProgress != nil ? 3.2 : 2.6) : 0
+                let thumbRadius: CGFloat = isHoveringScrubber || dragProgress != nil ? 5.0 : 4.0
 
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(.white.opacity(0.18))
-                    .frame(height: barHeight)
+                Canvas { context, _ in
+                    // Remaining straight track line.
+                    if splitX < width {
+                        var remaining = Path()
+                        remaining.move(to: CGPoint(x: splitX, y: midY))
+                        remaining.addLine(to: CGPoint(x: width, y: midY))
+                        context.stroke(
+                            remaining,
+                            with: .color(.white.opacity(0.22)),
+                            style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                        )
+                    }
 
-                Capsule(style: .continuous)
-                    .fill(.white.opacity(0.57))
-                    .frame(width: fillWidth, height: barHeight)
-                    .animation(!reduceMotion && dragProgress == nil ? .linear(duration: 0.11) : nil, value: fillWidth)
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
-                    isHoveringScrubber = hovering
-                }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        let pct = min(max(Double(value.location.x / width), 0), 1)
-                        if dragProgress == nil {
-                            mediaController.beginScrubbing()
+                    // Moto-style continuous sinusoidal wave along elapsed segment.
+                    if splitX > 0.5 {
+                        var wave = Path()
+                        let step: CGFloat = 1.5
+                        let wavelength: Double = 16.0
+                        var x: CGFloat = 0
+                        while x <= splitX {
+                            let y = midY + amplitude * CGFloat(sin((Double(x) / wavelength) * 2.0 * .pi - wavePhase))
+                            if x == 0 {
+                                wave.move(to: CGPoint(x: x, y: y))
+                            } else {
+                                wave.addLine(to: CGPoint(x: x, y: y))
+                            }
+                            x += step
                         }
-                        dragProgress = pct
-                        mediaController.updateScrubbing(progress: pct)
+                        if x - step < splitX {
+                            let y = midY + amplitude * CGFloat(sin((Double(splitX) / wavelength) * 2.0 * .pi - wavePhase))
+                            wave.addLine(to: CGPoint(x: splitX, y: y))
+                        }
+                        let strokeColor = state.accentColor == .clear ? Color.white : state.accentColor
+                        context.stroke(
+                            wave,
+                            with: .color(strokeColor.opacity(0.95)),
+                            style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
+                        )
                     }
-                    .onEnded { value in
-                        let pct = min(max(Double(value.location.x / width), 0), 1)
-                        dragProgress = nil
-                        mediaController.endScrubbing(progress: pct)
-                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
+
+                    // Smooth glowing thumb dot at splitX.
+                    let thumbY = midY + amplitude * CGFloat(sin((Double(splitX) / 16.0) * 2.0 * .pi - wavePhase))
+                    let dotRect = CGRect(
+                        x: splitX - thumbRadius,
+                        y: thumbY - thumbRadius,
+                        width: thumbRadius * 2,
+                        height: thumbRadius * 2
+                    )
+                    context.fill(Path(ellipseIn: dotRect), with: .color(.white))
+                }
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) {
+                        isHoveringScrubber = hovering
                     }
-            )
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let pct = min(max(Double(value.location.x / width), 0), 1)
+                            if dragProgress == nil {
+                                mediaController.beginScrubbing()
+                            }
+                            dragProgress = pct
+                            mediaController.updateScrubbing(progress: pct)
+                        }
+                        .onEnded { value in
+                            let pct = min(max(Double(value.location.x / width), 0), 1)
+                            dragProgress = nil
+                            mediaController.endScrubbing(progress: pct)
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
+                        }
+                )
+            }
         }
         .frame(height: 16)
     }
