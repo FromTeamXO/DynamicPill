@@ -1024,7 +1024,7 @@ final class MediaRemoteController: ObservableObject {
             sendingToggle = false
             lastProbe[id] = nil
             guard state.sourceBundleID == id else { return }
-            if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8) {
+            if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8 || result.code == -600) {
                 switch action {
                 case .next:
                     PlayerCommand.postMediaKey(.next)
@@ -1036,8 +1036,28 @@ final class MediaRemoteController: ObservableObject {
                     toggleHint = nil
                     refreshNowPlaying()
                     return
-                case .seek, .jump:
-                    break
+                case .seek(let time):
+                    if remoteBundleID == id {
+                        setElapsedTimeFn?(Self.finiteNonNegative(time))
+                        toggleHint = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                            self?.refreshNowPlaying()
+                        }
+                        return
+                    }
+                case .jump(let delta):
+                    if remoteBundleID == id {
+                        let base = Self.finiteNonNegative(state.elapsedTime)
+                        let dur = Self.finiteNonNegative(state.duration)
+                        let raw = max(0, base + delta)
+                        let target = dur > 0 ? min(raw, dur) : raw
+                        setElapsedTimeFn?(target)
+                        toggleHint = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                            self?.refreshNowPlaying()
+                        }
+                        return
+                    }
                 }
             }
             toggleHint = result.message
@@ -1048,10 +1068,34 @@ final class MediaRemoteController: ObservableObject {
 
     func togglePlayPause() {
         guard observeSystem else { return }
-        if !canControl || state.sourceBundleID == PlaybackDeck.spotify || state.sourceBundleID == "org.videolan.vlc"
-            || (PlayerCommand.webPlayers.contains(state.sourceBundleID) && PlayerCommand.authorized(state.sourceBundleID)) {
-            let id = state.sourceBundleID
-            let pause = state.isPlaying
+        let id = state.sourceBundleID
+        let pause = state.isPlaying
+
+        // Priority 1 for browsers: native macOS MediaRemote (works even with JS from Apple Events OFF).
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            _ = sendCommandFn?(MRCommand.togglePlayPause.rawValue, nil)
+            toggleHint = nil
+            if !pause { waitingForSilence.remove(id) }
+            lastProbe[id] = Date()
+            if let session = deck.sessions[id] {
+                var player = session.reading(at: Date())
+                player.isPlaying = !pause
+                player.playbackRate = pause ? 0 : 1
+                if pause {
+                    waitingForSilence.insert(id)
+                    deck.hold(id)
+                }
+                deck.update(player, outputOnly: session.outputOnly)
+                publish()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.refreshNowPlaying()
+            }
+            return
+        }
+
+        if !canControl || id == PlaybackDeck.spotify || id == "org.videolan.vlc"
+            || (PlayerCommand.webPlayers.contains(id) && PlayerCommand.authorized(id)) {
             guard !sendingToggle, let script = PlayerCommand.script(id: id, pause: pause),
                   !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
             if id == PlaybackDeck.spotify { spotifyRevision &+= 1 }
@@ -1062,7 +1106,7 @@ final class MediaRemoteController: ObservableObject {
                 let result = await Task.detached { PlayerCommand.failureCode(script, id: id) }.value
                 sendingToggle = false
                 pendingPlayer = nil
-                if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8) {
+                if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8 || result.code == -600) {
                     PlayerCommand.postMediaKey(.playPause)
                     if state.sourceBundleID == id {
                         toggleHint = nil
@@ -1071,6 +1115,10 @@ final class MediaRemoteController: ObservableObject {
                         var player = session.reading(at: Date())
                         player.isPlaying = !pause
                         player.playbackRate = pause ? 0 : 1
+                        if pause {
+                            waitingForSilence.insert(id)
+                            deck.hold(id)
+                        }
                         deck.update(player, outputOnly: session.outputOnly)
                         publish()
                     }
@@ -1129,17 +1177,27 @@ final class MediaRemoteController: ObservableObject {
 
     func skipBackward(_ seconds: TimeInterval = 10) {
         if !seconds.isFinite { return }
-        if sendDirect(.jump(-seconds)) { return }
+        let id = state.sourceBundleID
         let target = max(state.elapsedTime - seconds, 0)
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            seek(to: target)
+            return
+        }
+        if sendDirect(.jump(-seconds)) { return }
         seek(to: target)
     }
 
     func skipForward(_ seconds: TimeInterval = 10) {
         if !seconds.isFinite { return }
-        if sendDirect(.jump(seconds)) { return }
+        let id = state.sourceBundleID
         let target = state.duration > 0
             ? min(state.elapsedTime + seconds, state.duration)
             : state.elapsedTime + seconds
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            seek(to: target)
+            return
+        }
+        if sendDirect(.jump(seconds)) { return }
         seek(to: target)
     }
 
@@ -1169,11 +1227,21 @@ final class MediaRemoteController: ObservableObject {
 
     func seek(to time: TimeInterval) {
         guard canTransport else { return }
+        let id = state.sourceBundleID
         let safeTime = Self.finiteNonNegative(time)
         let safeDuration = Self.finiteNonNegative(state.duration)
         let clamped = safeDuration > 0 ? min(safeTime, safeDuration) : safeTime
         state.elapsedTime = clamped
         deck.update(state)
+        lastProbe[id] = Date()
+        // Priority 1 for browsers: native macOS MediaRemote seek (works even with JS disabled).
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            setElapsedTimeFn?(clamped)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.refreshNowPlaying()
+            }
+            return
+        }
         if sendDirect(.seek(clamped)) { return }
         if sendMusic("set player position to \(clamped)") { return }
         setElapsedTimeFn?(clamped)

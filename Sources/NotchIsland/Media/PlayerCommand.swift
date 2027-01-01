@@ -305,16 +305,16 @@ extension PlayerCommand {
             let target: String
             if case .jump = action {
                 target = "(\(position) + (\(value)))"
-                body = "if(!v.seekable.length)return false;v.currentTime=Math.max(0,v.currentTime+(\(value)));return true"
+                body = "if(!(v.duration>0||v.seekable.length>0))return false;const maxT=Number.isFinite(v.duration)&&v.duration>0?v.duration:Infinity;v.currentTime=Math.min(maxT,Math.max(0,v.currentTime+(\(value))));return true"
             } else {
                 guard time >= 0 else { return nil }
                 target = value
-                body = "if(!v.seekable.length)return false;v.currentTime=\(value);return true"
+                body = "if(!(v.duration>0||v.seekable.length>0))return false;const maxT=Number.isFinite(v.duration)&&v.duration>0?v.duration:Infinity;v.currentTime=Math.min(maxT,Math.max(0,\(value)));return true"
             }
             command = "set targetTime to \(target)\nif targetTime < 0 then set targetTime to 0\nset \(position) to targetTime"
         }
         if webPlayers.contains(id) {
-            let select = "const m=items.filter(v=>!v.ended&&(!v.paused||(v.__dynamicPillPausedSource&&v.__dynamicPillPausedSource===v.currentSrc)));if(m.length!==1)return false;const v=m[0];"
+            let select = "const m=items.filter(v=>!v.ended&&(!v.paused||(v.__dynamicPillPausedSource&&v.__dynamicPillPausedSource===v.currentSrc)));const cands=m.length?m:items.filter(v=>!v.ended&&v.duration>0&&v.readyState>0);if(!cands.length)return false;const v=cands.sort((a,b)=>(b.clientWidth*b.clientHeight)-(a.clientWidth*a.clientHeight))[0];"
             return webScript(id: id, body: select + body)
         }
         return """
