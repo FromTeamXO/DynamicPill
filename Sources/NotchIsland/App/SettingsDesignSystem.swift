@@ -300,12 +300,12 @@ struct CyberToggleRow: View {
         HStack(spacing: 11) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(accent.opacity(isOn ? 0.20 : 0.08))
+                    .fill(accent.opacity(isOn ? 0.28 : 0.16))
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(accent.opacity(isOn ? 0.45 : 0.16), lineWidth: 0.7)
+                    .strokeBorder(accent.opacity(isOn ? 0.55 : 0.30), lineWidth: 0.75)
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isOn ? accent : Color.white.opacity(0.60))
+                    .foregroundStyle(isOn ? accent : Color.white.opacity(0.84))
             }
             .frame(width: 26, height: 26)
 
@@ -470,5 +470,152 @@ struct CyberSidebarItem: View {
         .onHover { hovering in
             isHovered = hovering
         }
+    }
+}
+
+/// Pure-SwiftUI frosted obsidian dropdown menu — replaces native blue macOS `NSPopUpButton`
+/// and avoids blank popup rendering inside `.rotation3DEffect`.
+struct CyberMenuPicker<Selection: Hashable>: View {
+    let title: String
+    @Binding var selection: Selection
+    let options: [(value: Selection, label: String)]
+    let accent: Color
+    let subtitle: String?
+
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        _ title: String,
+        selection: Binding<Selection>,
+        options: [(value: Selection, label: String)],
+        accent: Color = CyberPalette.auroraCyan,
+        subtitle: String? = nil
+    ) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+        self.accent = accent
+        self.subtitle = subtitle
+    }
+
+    private var selectedLabel: String {
+        options.first(where: { $0.value == selection })?.label
+            ?? options.first?.label
+            ?? "Select"
+    }
+
+    var body: some View {
+        let borderColor: Color = accent.opacity(isHovered ? 0.58 : 0.24)
+        let fillColor: Color = isHovered ? Color.white.opacity(0.12) : Color.white.opacity(0.08)
+
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.94))
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.54))
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            Menu {
+                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                    Button {
+                        selection = option.value
+                    } label: {
+                        if option.value == selection {
+                            Label(option.label, systemImage: "checkmark")
+                        } else {
+                            Text(option.label)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Text(selectedLabel)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.95))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(fillColor))
+                .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.85))
+                .contentShape(Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.20, dampingFraction: 0.78), value: isHovered)
+        }
+    }
+}
+
+/// Pure-SwiftUI neon-glass segmented pill selector replacing default grey macOS `.segmented`.
+struct CyberSegmentedPicker<Selection: Hashable>: View {
+    @Binding var selection: Selection
+    let options: [(value: Selection, label: String)]
+    let accent: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pillNamespace
+
+    init(
+        selection: Binding<Selection>,
+        options: [(value: Selection, label: String)],
+        accent: Color = CyberPalette.auroraCyan
+    ) {
+        self._selection = selection
+        self.options = options
+        self.accent = accent
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let isSelected = option.value == selection
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.78)) {
+                        selection = option.value
+                    }
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: 11.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                        .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(accent.opacity(0.28))
+                                    .overlay(
+                                        Capsule().strokeBorder(accent.opacity(0.65), lineWidth: 0.85)
+                                    )
+                                    .matchedGeometryEffect(id: "cyber-segment-pill", in: pillNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(CyberPalette.obsidian.opacity(0.75)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
     }
 }

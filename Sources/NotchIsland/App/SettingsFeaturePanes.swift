@@ -26,12 +26,12 @@ struct SettingsModulesPane: View {
             subtitle: inPriority ? "Higher modules win compact notch space automatically." : "Drag-free arrow ordering for the resting notch.",
             icon: "list.bullet.indent",
             accent: CyberPalette.neonAmber,
-            interactiveTilt: true
+            interactiveTilt: false
         ) {
             ForEach(Array(order.enumerated()), id: \.element) { index, id in
                 moduleRow(id: id, index: index, total: order.count, inPriority: inPriority)
                 if index < order.count - 1 {
-                    Divider().overlay(Color.white.opacity(0.06))
+                    subtleHairline
                 }
             }
         }
@@ -52,7 +52,7 @@ struct SettingsModulesPane: View {
                     set: { model.setLyricsEnabled($0) }
                 )
             )
-            Divider().overlay(Color.white.opacity(0.06))
+            subtleHairline
             CyberToggleRow(
                 icon: "waveform",
                 title: "Audio-reactive bars on hover",
@@ -63,17 +63,23 @@ struct SettingsModulesPane: View {
         }
     }
 
+    private var subtleHairline: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.07))
+            .frame(height: 1)
+    }
+
     private func moduleRow(id: WorkspaceModuleID, index: Int, total: Int, inPriority: Bool) -> some View {
         let enabled = workspace.isEnabled(id)
         let always = workspace.alwaysShow(id)
         let accent: Color = enabled ? CyberPalette.neonMint : Color.white.opacity(0.42)
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(accent.opacity(enabled ? 0.16 : 0.06))
+                    .fill(accent.opacity(enabled ? 0.24 : 0.08))
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(accent.opacity(enabled ? 0.42 : 0.14), lineWidth: 0.7)
+                    .strokeBorder(accent.opacity(enabled ? 0.48 : 0.16), lineWidth: 0.7)
                 Image(systemName: id.symbol)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(accent)
@@ -81,8 +87,10 @@ struct SettingsModulesPane: View {
             .frame(width: 26, height: 26)
 
             Text(id.title)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(enabled ? Color.white.opacity(0.95) : Color.white.opacity(0.55))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
 
             Spacer(minLength: 4)
 
@@ -166,7 +174,7 @@ struct SettingsControlsPane: View {
             subtitle: "Instant keyboard triggers without touching the trackpad.",
             icon: "command",
             accent: CyberPalette.auroraViolet,
-            interactiveTilt: true
+            interactiveTilt: false
         ) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -185,34 +193,43 @@ struct SettingsControlsPane: View {
                 )
             }
 
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
 
-            Picker("Double-tap modifier (Knock)", selection: Binding(
-                get: { workspace.knockModifier },
-                set: { workspace.setKnockModifier($0) }
-            )) {
-                ForEach(KnockModifier.allCases) { mod in
-                    Text(mod == .off ? "Off" : "\(mod.symbol) \(mod.title)").tag(mod)
-                }
-            }
+            CyberMenuPicker(
+                "Double-tap modifier (Knock)",
+                selection: Binding(
+                    get: { workspace.knockModifier },
+                    set: { workspace.setKnockModifier($0) }
+                ),
+                options: KnockModifier.allCases.map { mod in
+                    (value: mod, label: mod == .off ? "Off" : "\(mod.symbol) \(mod.title)")
+                },
+                accent: CyberPalette.auroraViolet,
+                subtitle: "Quickly tap a modifier key twice to toggle Dynamic Pill."
+            )
         }
 
         CyberGlassCard(
             title: "HUD & Indicators",
             icon: "gauge.with.dots.needle.33percent",
-            accent: CyberPalette.neonSky
+            accent: CyberPalette.neonSky,
+            interactiveTilt: false
         ) {
-            Picker("Alternate HUD style", selection: Binding(
-                get: { workspace.altHUDStyle },
-                set: { workspace.setAltHUDStyle($0) }
-            )) {
-                ForEach(AltHUDStyle.allCases) { style in
-                    Text(style.title).tag(style)
+            HStack(spacing: 10) {
+                CyberSegmentedPicker(
+                    selection: Binding(
+                        get: { workspace.altHUDStyle },
+                        set: { workspace.setAltHUDStyle($0) }
+                    ),
+                    options: AltHUDStyle.allCases.map { (value: $0, label: $0.title) },
+                    accent: CyberPalette.neonSky
+                )
+                CyberPillButton("Preview HUD", icon: "eye.fill", accent: CyberPalette.auroraCyan) {
+                    model.showBriefNotice("Volume 68%", symbol: "speaker.wave.2.fill", color: CyberPalette.auroraCyan, seconds: 1.8)
                 }
             }
-            .pickerStyle(.segmented)
 
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
 
             CyberToggleRow(
                 icon: "capslock.fill",
@@ -247,7 +264,7 @@ struct SettingsControlsPane: View {
             .disabled(!tracks)
             .opacity(tracks ? 1.0 : 0.45)
 
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
 
             CyberToggleRow(
                 icon: "arrow.up.arrow.down",
@@ -322,7 +339,7 @@ struct SettingsPowerAudioPane: View {
             icon: "cup.and.saucer.fill",
             accent: CyberPalette.neonMint,
             badge: keepAwake.isActive ? "ACTIVE" : nil,
-            interactiveTilt: true
+            interactiveTilt: false
         ) {
             CyberToggleRow(
                 icon: "bolt.shield.fill",
@@ -391,7 +408,7 @@ struct SettingsPowerAudioPane: View {
                 CyberStatusChip(text: "\(workspace.fullChargeThreshold)%", color: CyberPalette.neonAmber)
             }
 
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
 
             CyberToggleRow(
                 icon: "speaker.wave.2.fill",
@@ -431,7 +448,7 @@ struct SettingsPowerAudioPane: View {
                     .font(.caption)
                     .foregroundStyle(Color.white.opacity(0.54))
             } else {
-                Divider().overlay(Color.white.opacity(0.06))
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
                 ForEach(peripherals.peripherals) { device in
                     peripheralRow(device)
                 }
@@ -531,7 +548,7 @@ struct SettingsUtilitiesPane: View {
             title: "Shelf, Capture & Alerts",
             icon: "tray.and.arrow.down.fill",
             accent: CyberPalette.auroraCyan,
-            interactiveTilt: true
+            interactiveTilt: false
         ) {
             CyberToggleRow(
                 icon: "doc.text.viewfinder",
@@ -543,7 +560,7 @@ struct SettingsUtilitiesPane: View {
                     set: { m3.setClipboardHistoryEnabled($0) }
                 )
             )
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberToggleRow(
                 icon: "camera.viewfinder",
                 title: "Screenshot Auto-Stage",
@@ -554,7 +571,7 @@ struct SettingsUtilitiesPane: View {
                     set: { m3.setScreenshotAutoStageEnabled($0) }
                 )
             )
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberToggleRow(
                 icon: "arrow.down.circle.fill",
                 title: "Download Finished Alerts",
@@ -565,7 +582,7 @@ struct SettingsUtilitiesPane: View {
                     set: { m3.setDownloadAlertsEnabled($0) }
                 )
             )
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberToggleRow(
                 icon: "externaldrive.fill",
                 title: "USB / DMG Mount Alerts",
@@ -576,7 +593,7 @@ struct SettingsUtilitiesPane: View {
                     set: { m3.setUSBMountAlertsEnabled($0) }
                 )
             )
-            Divider().overlay(Color.white.opacity(0.06))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberToggleRow(
                 icon: "mic.fill",
                 title: "Meeting Kit (Camera/Mic dot & Mute, 0 purple dot)",
@@ -626,7 +643,7 @@ struct SettingsUtilitiesPane: View {
                 }
             }
 
-            Divider().overlay(Color.white.opacity(0.08))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -634,7 +651,7 @@ struct SettingsUtilitiesPane: View {
                         .textFieldStyle(.roundedBorder)
                     TextField("Trigger (e.g. /sig)", text: $newTrigger)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 160)
+                        .frame(maxWidth: 150)
                 }
                 TextField("Snippet text…", text: $newBody)
                     .textFieldStyle(.roundedBorder)
@@ -906,7 +923,7 @@ struct SettingsAboutPane: View {
             title: "Engine Pillars",
             icon: "cpu.fill",
             accent: CyberPalette.neonMint,
-            interactiveTilt: true
+            interactiveTilt: false
         ) {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 118), spacing: 8, alignment: .leading)],

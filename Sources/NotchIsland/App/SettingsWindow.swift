@@ -156,61 +156,71 @@ private struct SettingsRootView: View {
             CyberAuroraBackdrop()
                 .ignoresSafeArea()
 
-            HStack(spacing: 0) {
-                sidebar
-                    .frame(width: 196)
-                    .background(Color.black.opacity(0.32))
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(width: 1)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        switch state.selectedPane {
-                        case .welcome:
-                            SettingsWelcomePane(
-                                model: model,
-                                workspace: workspace,
-                                receipts: receipts,
-                                media: model.media,
-                                onSelectPane: { state.selectedPane = $0 },
-                                onGetStarted: {
-                                    UserDefaults.standard.set(true, forKey: "welcomeCompleted")
-                                    state.selectedPane = .notch
-                                }
-                            )
-                        case .actions:
-                            SettingsActionsPane(model: model)
-                        case .general:
-                            SettingsGeneralPane(
-                                model: model,
-                                workspace: workspace,
-                                receipts: receipts,
-                                onOpenWelcome: { state.selectedPane = .welcome }
-                            )
-                        case .notch:
-                            SettingsNotchPane(model: model, workspace: workspace)
-                        case .modules:
-                            SettingsModulesPane(model: model, workspace: workspace)
-                        case .utilities:
-                            SettingsUtilitiesPane(model: model)
-                        case .controls:
-                            SettingsControlsPane(model: model, workspace: workspace)
-                        case .powerAudio:
-                            SettingsPowerAudioPane(model: model, workspace: workspace)
-                        case .about:
-                            SettingsAboutPane(model: model, updater: updater)
-                        }
+            VStack(spacing: 0) {
+                // Opaque translucent titlebar guard strip so scrolled content never bleeds behind the title.
+                Color.black.opacity(0.42)
+                    .frame(height: 38)
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.06))
+                            .frame(height: 1)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 20)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 0) {
+                    sidebar
+                        .frame(width: 196)
+                        .background(Color.black.opacity(0.32))
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: 1)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            switch state.selectedPane {
+                            case .welcome:
+                                SettingsWelcomePane(
+                                    model: model,
+                                    workspace: workspace,
+                                    receipts: receipts,
+                                    media: model.media,
+                                    onSelectPane: { state.selectedPane = $0 },
+                                    onGetStarted: {
+                                        UserDefaults.standard.set(true, forKey: "welcomeCompleted")
+                                        state.selectedPane = .notch
+                                    }
+                                )
+                            case .actions:
+                                SettingsActionsPane(model: model)
+                            case .general:
+                                SettingsGeneralPane(
+                                    model: model,
+                                    workspace: workspace,
+                                    receipts: receipts,
+                                    onOpenWelcome: { state.selectedPane = .welcome }
+                                )
+                            case .notch:
+                                SettingsNotchPane(model: model, workspace: workspace)
+                            case .modules:
+                                SettingsModulesPane(model: model, workspace: workspace)
+                            case .utilities:
+                                SettingsUtilitiesPane(model: model)
+                            case .controls:
+                                SettingsControlsPane(model: model, workspace: workspace)
+                            case .powerAudio:
+                                SettingsPowerAudioPane(model: model, workspace: workspace)
+                            case .about:
+                                SettingsAboutPane(model: model, updater: updater)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.top, 20)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.top, 28)
         }
         .frame(minWidth: 680, minHeight: 500)
     }
@@ -1082,52 +1092,57 @@ private struct SettingsGeneralPane: View {
             secondaryAccent: CyberPalette.auroraViolet
         )
 
-        CyberGlassCard(title: "Presentation", icon: "rectangle.on.rectangle.angled", accent: CyberPalette.neonSky, interactiveTilt: true) {
-            Picker("Mode", selection: Binding(
-                get: { workspace.presentationMode },
-                set: { workspace.setPresentationMode($0) }
-            )) {
-                ForEach(PresentationMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            Picker("Compact layout", selection: Binding(
-                get: { workspace.compactLayout },
-                set: { workspace.setCompactLayout($0) }
-            )) {
-                ForEach(CompactLayoutMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            Picker("Activity ordering", selection: Binding(
-                get: { workspace.orderMode },
-                set: { workspace.setOrderMode($0) }
-            )) {
-                ForEach(ActivityOrderMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
+        CyberGlassCard(title: "Presentation", icon: "rectangle.on.rectangle.angled", accent: CyberPalette.neonSky, interactiveTilt: false) {
+            CyberMenuPicker(
+                "Mode",
+                selection: Binding(
+                    get: { workspace.presentationMode },
+                    set: { workspace.setPresentationMode($0) }
+                ),
+                options: PresentationMode.allCases.map { ($0, $0.title) },
+                accent: CyberPalette.neonSky
+            )
+            CyberMenuPicker(
+                "Compact layout",
+                selection: Binding(
+                    get: { workspace.compactLayout },
+                    set: { workspace.setCompactLayout($0) }
+                ),
+                options: CompactLayoutMode.allCases.map { ($0, $0.title) },
+                accent: CyberPalette.auroraCyan
+            )
+            CyberMenuPicker(
+                "Activity ordering",
+                selection: Binding(
+                    get: { workspace.orderMode },
+                    set: { workspace.setOrderMode($0) }
+                ),
+                options: ActivityOrderMode.allCases.map { ($0, $0.title) },
+                accent: CyberPalette.auroraViolet
+            )
         }
 
-        CyberGlassCard(title: "Displays & Behavior", icon: "display", accent: CyberPalette.auroraCyan, interactiveTilt: true) {
+        CyberGlassCard(title: "Displays & Behavior", icon: "display", accent: CyberPalette.auroraCyan, interactiveTilt: false) {
             let displays = DisplayResolver.connectedDisplays()
-            Picker("Show on", selection: Binding(
-                get: { workspace.displaySelection },
-                set: { workspace.setDisplaySelection($0) }
-            )) {
-                ForEach(DisplaySelectionMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
+            CyberMenuPicker(
+                "Show on",
+                selection: Binding(
+                    get: { workspace.displaySelection },
+                    set: { workspace.setDisplaySelection($0) }
+                ),
+                options: DisplaySelectionMode.allCases.map { ($0, $0.title) },
+                accent: CyberPalette.auroraCyan
+            )
             if workspace.displaySelection == .specific && !displays.isEmpty {
-                Picker("Target display", selection: Binding(
-                    get: { workspace.preferredDisplayID ?? displays[0].id },
-                    set: { workspace.setPreferredDisplayID($0) }
-                )) {
-                    ForEach(displays) { display in
-                        Text(display.name).tag(display.id)
-                    }
-                }
+                CyberMenuPicker(
+                    "Target display",
+                    selection: Binding(
+                        get: { workspace.preferredDisplayID ?? displays[0].id },
+                        set: { workspace.setPreferredDisplayID($0) }
+                    ),
+                    options: displays.map { ($0.id, $0.name) },
+                    accent: CyberPalette.neonSky
+                )
             }
             CyberToggleRow(
                 icon: "arrow.up.left.and.arrow.down.right",
@@ -1149,7 +1164,7 @@ private struct SettingsGeneralPane: View {
                     set: { model.setIconsOnly($0) }
                 )
             )
-            Divider().overlay(.white.opacity(0.08))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberToggleRow(
                 icon: "dock.rectangle",
                 title: "Show Dynamic Pill in Dock",
@@ -1162,7 +1177,7 @@ private struct SettingsGeneralPane: View {
             )
         }
 
-        CyberGlassCard(title: "AirDrop & Permissions", icon: "dot.radiowaves.left.and.right", accent: CyberPalette.neonMint, interactiveTilt: true) {
+        CyberGlassCard(title: "AirDrop & Permissions", icon: "dot.radiowaves.left.and.right", accent: CyberPalette.neonMint, interactiveTilt: false) {
             CyberToggleRow(
                 icon: "tray.and.arrow.down.fill",
                 title: "Show incoming AirDrops",
@@ -1180,7 +1195,7 @@ private struct SettingsGeneralPane: View {
                     }
                 }
             }
-            Divider().overlay(.white.opacity(0.08))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberPillButton("Open Welcome & Feature Guide", icon: "sparkles", accent: CyberPalette.auroraCyan, style: .primary) {
                 onOpenWelcome()
             }
@@ -1221,16 +1236,17 @@ private struct SettingsNotchPane: View {
                 defaultFloatingTopInset: workspace.floatingTopInset
             )
 
-            CyberGlassCard(title: "Detected Hardware", icon: "display", accent: CyberPalette.neonMint, badge: "LIVE", interactiveTilt: true) {
+            CyberGlassCard(title: "Detected Hardware", icon: "display", accent: CyberPalette.neonMint, badge: "LIVE", interactiveTilt: false) {
                 CyberStatusChip(text: metrics.summary, color: CyberPalette.neonMint, icon: "cpu")
-                Picker("Device profile", selection: Binding(
-                    get: { workspace.deviceProfilePreset },
-                    set: { workspace.setDeviceProfilePreset($0) }
-                )) {
-                    ForEach(DeviceProfilePreset.allCases) { preset in
-                        Text(preset.title).tag(preset)
-                    }
-                }
+                CyberMenuPicker(
+                    "Device profile",
+                    selection: Binding(
+                        get: { workspace.deviceProfilePreset },
+                        set: { workspace.setDeviceProfilePreset($0) }
+                    ),
+                    options: DeviceProfilePreset.allCases.map { ($0, $0.title) },
+                    accent: CyberPalette.neonMint
+                )
                 let currentOverride = workspace.override(for: activeDisplay.id)
                 HStack(spacing: 18) {
                     manualMetricStepper(
@@ -1257,16 +1273,15 @@ private struct SettingsNotchPane: View {
             }
         }
 
-        CyberGlassCard(title: "Capsule Size & Shape", icon: "rectangle.topthird.inset.filled", accent: CyberPalette.auroraCyan, interactiveTilt: true) {
-            Picker("Size preset", selection: Binding(
-                get: { workspace.notchSizePreset },
-                set: { workspace.applyNotchSizePreset($0) }
-            )) {
-                ForEach(NotchSizePreset.allCases) { preset in
-                    Text(preset.title).tag(preset)
-                }
-            }
-            .pickerStyle(.segmented)
+        CyberGlassCard(title: "Capsule Size & Shape", icon: "rectangle.topthird.inset.filled", accent: CyberPalette.auroraCyan, interactiveTilt: false) {
+            CyberSegmentedPicker(
+                selection: Binding(
+                    get: { workspace.notchSizePreset },
+                    set: { workspace.applyNotchSizePreset($0) }
+                ),
+                options: NotchSizePreset.allCases.map { ($0, $0.title) },
+                accent: CyberPalette.auroraCyan
+            )
             .help("Compact keeps wing padding at 0 pt so dense menu bars like Blender stay unobstructed.")
 
             sliderRow(
@@ -1327,7 +1342,7 @@ private struct SettingsNotchPane: View {
             }
         }
 
-        CyberGlassCard(title: "Expanded Panel Size", icon: "arrow.up.left.and.arrow.down.right", accent: CyberPalette.auroraViolet, interactiveTilt: true) {
+        CyberGlassCard(title: "Expanded Panel Size", icon: "arrow.up.left.and.arrow.down.right", accent: CyberPalette.auroraViolet, interactiveTilt: false) {
             sliderRow(
                 "Panel width",
                 value: Binding(
@@ -1354,7 +1369,7 @@ private struct SettingsNotchPane: View {
             }
         }
 
-        CyberGlassCard(title: "Liquid-Glow Reveal", icon: "drop.fill", accent: CyberPalette.auroraPink, badge: "ZERO BLUR", interactiveTilt: true) {
+        CyberGlassCard(title: "Liquid-Glow Reveal", icon: "drop.fill", accent: CyberPalette.auroraPink, badge: "ZERO BLUR", interactiveTilt: false) {
             CyberToggleRow(
                 icon: "sparkles",
                 title: "Enable liquid-glow reveal on open",
@@ -1365,22 +1380,21 @@ private struct SettingsNotchPane: View {
                     set: { workspace.setLiquidRevealEnabled($0) }
                 )
             )
-            Picker("Glow style", selection: Binding(
-                get: { workspace.liquidGlowStyle },
-                set: { workspace.setLiquidGlowStyle($0) }
-            )) {
-                ForEach(LiquidGlowStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            }
-            .pickerStyle(.segmented)
+            CyberSegmentedPicker(
+                selection: Binding(
+                    get: { workspace.liquidGlowStyle },
+                    set: { workspace.setLiquidGlowStyle($0) }
+                ),
+                options: LiquidGlowStyle.allCases.map { ($0, $0.title) },
+                accent: CyberPalette.auroraPink
+            )
             HStack {
                 Spacer()
                 CyberPillButton("Preview Splash", icon: "sparkles", accent: CyberPalette.auroraCyan, style: .primary) {
                     model.onPreviewLiquidReveal?()
                 }
             }
-            Divider().overlay(.white.opacity(0.08))
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberToggleRow(
                 icon: "waveform",
                 title: "Under-Notch Silk Wave",
