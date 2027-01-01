@@ -601,10 +601,16 @@ struct SettingsUtilitiesPane: View {
     @ObservedObject var focusTimer: FocusTimerController
     @ObservedObject var shortcuts: ShortcutsRunner
     @ObservedObject var cleaningLock: KeyboardCleaningLock
+    @ObservedObject var calendar: CalendarUpcomingController
+    @ObservedObject var cameraMirror: CameraMirrorController
+    @ObservedObject var windowSnapper: WindowSnapper
+    @ObservedObject var aiUsage: AIUsageTracker
+    @ObservedObject var developerAPI: LocalDeveloperAPI
 
     @State private var newTitle = ""
     @State private var newTrigger = ""
     @State private var newBody = ""
+    @State private var copiedDevAPIItem: String?
 
     init(model: ActivityModel) {
         self.model = model
@@ -615,6 +621,11 @@ struct SettingsUtilitiesPane: View {
         self.focusTimer = model.focusTimer
         self.shortcuts = model.shortcuts
         self.cleaningLock = model.cleaningLock
+        self.calendar = model.calendar
+        self.cameraMirror = model.cameraMirror
+        self.windowSnapper = model.windowSnapper
+        self.aiUsage = model.aiUsage
+        self.developerAPI = model.developerAPI
     }
 
     var body: some View {
@@ -792,6 +803,11 @@ struct SettingsUtilitiesPane: View {
         focusStudioCard
         shortcutsCard
         cleaningLockCard
+        calendarCard
+        cameraMirrorCard
+        windowSnappingCard
+        aiUsageCard
+        developerAPICard
     }
 
     private var teleprompterCard: some View {
@@ -1128,6 +1144,388 @@ struct SettingsUtilitiesPane: View {
             .buttonStyle(.plain)
             .disabled(!canIncrement)
             .accessibilityLabel("Increase \(label)")
+        }
+    }
+
+    private var calendarCard: some View {
+        let statusText: String
+        let statusColor: Color
+        switch calendar.accessState {
+        case .authorized:
+            statusText = "AUTHORIZED"
+            statusColor = CyberPalette.neonMint
+        case .denied:
+            statusText = "ACCESS DENIED"
+            statusColor = CyberPalette.neonCoral
+        case .notDetermined:
+            statusText = "ON DEMAND"
+            statusColor = CyberPalette.neonSky
+        }
+
+        return CyberGlassCard(
+            title: "Calendar Up Next",
+            subtitle: "Read-only EventKit preview with one-tap meeting join.",
+            icon: "calendar",
+            accent: CyberPalette.neonSky,
+            badge: (calendar.isEnabled && calendar.accessState == .authorized) ? "LIVE" : nil
+        ) {
+            CyberToggleRow(
+                icon: "calendar.badge.clock",
+                title: "Enable Calendar Up Next",
+                subtitle: "Requests access only when toggled on; zero polling when off.",
+                accent: CyberPalette.neonSky,
+                isOn: Binding(
+                    get: { calendar.isEnabled },
+                    set: { calendar.setEnabled($0) }
+                )
+            )
+
+            HStack(spacing: 8) {
+                CyberStatusChip(text: statusText, color: statusColor)
+                Spacer()
+                if calendar.accessState == .denied {
+                    CyberPillButton("Open Calendar Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        calendar.openCalendarSettings()
+                    }
+                } else if calendar.isEnabled && calendar.accessState == .authorized {
+                    CyberPillButton("Refresh", icon: "arrow.clockwise", accent: CyberPalette.neonSky) {
+                        calendar.refresh()
+                    }
+                }
+            }
+
+            if let error = calendar.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+
+            if let next = calendar.nextEvent {
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(next.title)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.94))
+                            .lineLimit(1)
+                        Text(next.relativeLabel(now: Date()))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.white.opacity(0.56))
+                    }
+                    Spacer(minLength: 8)
+                    if next.meetingURL != nil {
+                        CyberPillButton(
+                            next.meetingProvider ?? "Join",
+                            icon: "video.fill",
+                            accent: CyberPalette.neonMint,
+                            style: .primary
+                        ) {
+                            calendar.join(next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var cameraMirrorCard: some View {
+        let statusText: String
+        let statusColor: Color
+        switch cameraMirror.permissionState {
+        case .authorized:
+            statusText = "AUTHORIZED"
+            statusColor = CyberPalette.neonMint
+        case .denied:
+            statusText = "PERMISSION DENIED"
+            statusColor = CyberPalette.neonCoral
+        case .notDetermined:
+            statusText = "ON DEMAND"
+            statusColor = CyberPalette.neonSky
+        }
+
+        return CyberGlassCard(
+            title: "Camera Mirror",
+            subtitle: "Pre-call mirrored preview below the notch; closes LED immediately.",
+            icon: "camera.fill",
+            accent: CyberPalette.auroraCyan,
+            badge: cameraMirror.isOpen ? "OPEN" : nil
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(text: statusText, color: statusColor)
+                Spacer()
+                if cameraMirror.permissionState == .denied {
+                    CyberPillButton("Open Camera Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        cameraMirror.openCameraSettings()
+                    }
+                }
+            }
+
+            if let error = cameraMirror.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+
+            HStack {
+                CyberPillButton(
+                    cameraMirror.isOpen ? "Close Mirror" : "Open Mirror",
+                    icon: cameraMirror.isOpen ? "video.slash.fill" : "camera.fill",
+                    accent: CyberPalette.auroraCyan,
+                    style: cameraMirror.isOpen ? .glass : .primary
+                ) {
+                    cameraMirror.toggle()
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var windowSnappingCard: some View {
+        let trusted = AXIsProcessTrusted() && !windowSnapper.permissionDenied
+        let statusText = trusted
+            ? "ACCESSIBILITY READY"
+            : (windowSnapper.permissionDenied ? "PERMISSION DENIED" : "ACCESSIBILITY NEEDED")
+        let statusColor = trusted ? CyberPalette.neonMint : CyberPalette.neonCoral
+
+        return CyberGlassCard(
+            title: "Window Snapping",
+            subtitle: "Snap the frontmost window via Accessibility — zero polling.",
+            icon: "uiwindow.split.2x1",
+            accent: CyberPalette.auroraViolet
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(
+                    text: statusText,
+                    color: statusColor,
+                    icon: trusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+                )
+                Spacer()
+                if !trusted {
+                    CyberPillButton("Open Accessibility Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        windowSnapper.openAccessibilitySettings()
+                    }
+                }
+            }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8)
+                ],
+                spacing: 8
+            ) {
+                ForEach(WindowSnapZone.allCases) { zone in
+                    Button {
+                        _ = windowSnapper.snapFrontmostWindow(to: zone)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: zone.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(zone.title)
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Color.white.opacity(0.90))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .padding(.horizontal, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(CyberPalette.auroraViolet.opacity(0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(CyberPalette.auroraViolet.opacity(0.28), lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let error = windowSnapper.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var aiUsageCard: some View {
+        CyberGlassCard(
+            title: "AI Usage (Local Only)",
+            subtitle: "Scans local logs on demand — zero network calls or invented quotas.",
+            icon: "sparkles",
+            accent: CyberPalette.neonAmber
+        ) {
+            HStack(spacing: 10) {
+                CyberPillButton(
+                    aiUsage.isRefreshing ? "Scanning…" : "Refresh Local Logs",
+                    icon: "arrow.clockwise",
+                    accent: CyberPalette.neonAmber
+                ) {
+                    Task { await aiUsage.refresh() }
+                }
+                .disabled(aiUsage.isRefreshing)
+                .opacity(aiUsage.isRefreshing ? 0.6 : 1.0)
+
+                if aiUsage.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Spacer()
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            ForEach(aiUsage.providers) { provider in
+                aiProviderRow(provider)
+            }
+        }
+    }
+
+    private func aiProviderRow(_ provider: AIProviderUsage) -> some View {
+        let chipText: String
+        let chipColor: Color
+        let detailText: String
+        switch provider.status {
+        case .observedLocal(let input, let output, let cacheRead, let sessions, let estCost):
+            let total = input + output + cacheRead
+            chipText = "\(Self.compactTokenString(total)) tok"
+            chipColor = CyberPalette.neonMint
+            let costPart = estCost.map { String(format: " · est. $%.2f", $0) } ?? ""
+            detailText = "\(sessions) sessions\(costPart) · \(provider.detailNote)"
+        case .detectedNoLogs:
+            chipText = "NO LOGS"
+            chipColor = CyberPalette.neonSky
+            detailText = provider.detailNote
+        case .notDetected:
+            chipText = "NOT DETECTED"
+            chipColor = Color.white.opacity(0.48)
+            detailText = provider.detailNote
+        }
+
+        return HStack(spacing: 10) {
+            Image(systemName: provider.id.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(chipColor)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(provider.id.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                Text(detailText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.white.opacity(0.54))
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            CyberStatusChip(text: chipText, color: chipColor)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private static func compactTokenString(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.1fM", Double(count) / 1_000_000.0)
+        }
+        if count >= 1_000 {
+            return String(format: "%.1fk", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+
+    private var developerAPICard: some View {
+        let badge = developerAPI.isRunning ? "127.0.0.1:\(developerAPI.port)" : "OFF"
+        return CyberGlassCard(
+            title: "Local Developer API",
+            subtitle: "Loopback-only HTTP notifications. Disabled by default.",
+            icon: "chevron.left.forwardslash.chevron.right",
+            accent: CyberPalette.neonMint,
+            badge: badge
+        ) {
+            CyberToggleRow(
+                icon: "network",
+                title: "Enable Local Developer API",
+                subtitle: "Binds strictly to 127.0.0.1 and requires a Bearer token.",
+                accent: CyberPalette.neonMint,
+                isOn: Binding(
+                    get: { developerAPI.isEnabled },
+                    set: { developerAPI.setEnabled($0) }
+                )
+            )
+
+            utilityStepperRow(
+                label: "Port",
+                valueText: "\(developerAPI.port)",
+                accent: CyberPalette.neonMint,
+                canDecrement: developerAPI.port > LocalDeveloperAPI.minPort,
+                canIncrement: developerAPI.port < LocalDeveloperAPI.maxPort,
+                onDecrement: {
+                    if developerAPI.port > LocalDeveloperAPI.minPort {
+                        developerAPI.port = LocalDeveloperAPI.clampedPort(developerAPI.port - 1)
+                    }
+                },
+                onIncrement: {
+                    if developerAPI.port < LocalDeveloperAPI.maxPort {
+                        developerAPI.port = LocalDeveloperAPI.clampedPort(developerAPI.port + 1)
+                    }
+                }
+            )
+
+            HStack(spacing: 8) {
+                CyberStatusChip(
+                    text: "127.0.0.1:\(developerAPI.port)",
+                    color: developerAPI.isRunning ? CyberPalette.neonMint : CyberPalette.neonSky
+                )
+                CyberStatusChip(
+                    text: "\(developerAPI.requestCount) reqs",
+                    color: CyberPalette.auroraCyan
+                )
+                if let copied = copiedDevAPIItem {
+                    CyberStatusChip(text: "Copied \(copied)", color: CyberPalette.neonMint, icon: "checkmark")
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                CyberPillButton("Copy Token", icon: "key.fill", accent: CyberPalette.neonSky) {
+                    copyDevAPIValue(developerAPI.bearerToken, label: "token")
+                }
+                CyberPillButton("Copy curl Example", icon: "terminal.fill", accent: CyberPalette.auroraCyan) {
+                    let curl = """
+                    curl -sS -X POST http://127.0.0.1:\(developerAPI.port)/v1/notify -H "Authorization: Bearer \(developerAPI.bearerToken)" -H "Content-Type: application/json" -d '{"title":"Build finished","subtitle":"All tests passed","symbol":"checkmark.circle.fill"}'
+                    """
+                    copyDevAPIValue(curl, label: "curl")
+                }
+                CyberPillButton("Regenerate Token", icon: "arrow.triangle.2.circlepath", accent: CyberPalette.neonAmber) {
+                    developerAPI.regenerateToken()
+                }
+                Spacer()
+            }
+
+            if let error = developerAPI.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private func copyDevAPIValue(_ value: String, label: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(value, forType: .string)
+        copiedDevAPIItem = label
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            if copiedDevAPIItem == label {
+                copiedDevAPIItem = nil
+            }
         }
     }
 

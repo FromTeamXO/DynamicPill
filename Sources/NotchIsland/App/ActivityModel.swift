@@ -75,8 +75,13 @@ final class ActivityModel: ObservableObject {
     let scratchpad: ScratchpadStore
     let shortcuts: ShortcutsRunner
     let cleaningLock: KeyboardCleaningLock
+    let calendar: CalendarUpcomingController
+    let cameraMirror: CameraMirrorController
+    let windowSnapper: WindowSnapper
+    let aiUsage: AIUsageTracker
+    let developerAPI: LocalDeveloperAPI
     var isAnyToolPresented: Bool {
-        teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked
+        teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen
     }
     @Published private(set) var compact = PillState()
     @Published var selectedTab: ActivityTab = .music
@@ -123,12 +128,22 @@ final class ActivityModel: ObservableObject {
             self.scratchpad = ScratchpadStore(storageURL: testDir.appendingPathComponent("scratchpad.json"))
             self.shortcuts = ShortcutsRunner(defaults: nil)
             self.cleaningLock = KeyboardCleaningLock(installTap: false)
+            self.calendar = CalendarUpcomingController(defaults: nil, autoReadSystemStatus: false)
+            self.cameraMirror = CameraMirrorController(startHardware: false)
+            self.windowSnapper = WindowSnapper()
+            self.aiUsage = AIUsageTracker(homeDirectory: testDir.appendingPathComponent("home", isDirectory: true))
+            self.developerAPI = LocalDeveloperAPI(defaults: nil)
         } else {
             self.teleprompter = TeleprompterController()
             self.focusTimer = FocusTimerController()
             self.scratchpad = ScratchpadStore()
             self.shortcuts = ShortcutsRunner(defaults: defaults)
             self.cleaningLock = KeyboardCleaningLock()
+            self.calendar = CalendarUpcomingController(defaults: defaults)
+            self.cameraMirror = CameraMirrorController()
+            self.windowSnapper = WindowSnapper()
+            self.aiUsage = AIUsageTracker()
+            self.developerAPI = LocalDeveloperAPI(defaults: defaults)
         }
         let trayRef = self.tray
         var screenshotNotifier: (@MainActor (URL) -> Void)?
@@ -257,6 +272,18 @@ final class ActivityModel: ObservableObject {
                 seconds: 2.5
             )
         }
+        developerAPI.onNotification = { [weak self] notif in
+            let text = notif.subtitle.map { "\(notif.title) · \($0)" } ?? notif.title
+            self?.showBriefNotice(
+                text,
+                symbol: notif.symbol,
+                color: PremiumPalette.pearl,
+                seconds: notif.duration
+            )
+        }
+        if defaults != nil && developerAPI.isEnabled {
+            developerAPI.start()
+        }
         syncWorkspaceSettings()
         syncM3Settings()
         refresh()
@@ -308,6 +335,8 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        cameraMirror.close()
+        developerAPI.stop()
         cleaningLock.unlock()
         teleprompter.hide()
         scratchpad.saveNow()

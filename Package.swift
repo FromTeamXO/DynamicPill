@@ -25,7 +25,9 @@ let package = Package(
                 .linkedFramework("Combine"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("CoreMediaIO"),
+                .linkedFramework("EventKit"),
                 .linkedFramework("IOKit"),
+                .linkedFramework("Network"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("UniformTypeIdentifiers"),
                 .linkedFramework("Vision")

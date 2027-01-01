@@ -66,6 +66,7 @@ final class NotchOverlayHost: ActivityHost {
     private let notificationDropdown = NotificationDropdownOverlayController()
     private let appsDock = PinnedAppsSideDockController()
     private let teleprompterOverlay = TeleprompterOverlayController()
+    private let cameraMirrorOverlay = CameraMirrorOverlayController()
     private let revealState = ExpandedRevealState()
     private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
@@ -107,6 +108,7 @@ final class NotchOverlayHost: ActivityHost {
         rebuildCapsules()
         syncVisualizerTimer()
         syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
     }
 
     func stop() {
@@ -127,6 +129,9 @@ final class NotchOverlayHost: ActivityHost {
         notificationDropdown.hide()
         appsDock.hide()
         teleprompterOverlay.hide()
+        cameraMirrorOverlay.hide()
+        model.cameraMirror.close()
+        model.developerAPI.stop()
         model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
         lastHeadphoneShown = nil
@@ -419,6 +424,9 @@ final class NotchOverlayHost: ActivityHost {
         notificationDropdown.hide()
             appsDock.hide()
             teleprompterOverlay.hide()
+            cameraMirrorOverlay.hide()
+            model.cameraMirror.close()
+            model.developerAPI.stop()
             model.cleaningLock.unlock()
             revealState.isAppsDockOpen = false
             lastHeadphoneShown = nil
@@ -430,6 +438,10 @@ final class NotchOverlayHost: ActivityHost {
             syncUnderNotchWaveform()
             syncBluetoothAlert()
             syncTeleprompterOverlay()
+            syncCameraMirrorOverlay()
+            if model.developerAPI.isEnabled {
+                model.developerAPI.start()
+            }
         }
     }
 
@@ -558,6 +570,21 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
             .store(in: &cancellables)
+
+        model.cameraMirror.$isOpen
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncCameraMirrorOverlay() }
+            .store(in: &cancellables)
+        model.cameraMirror.$permissionState
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncCameraMirrorOverlay() }
+            .store(in: &cancellables)
+        model.cameraMirror.$errorMessage
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncCameraMirrorOverlay() }
+            .store(in: &cancellables)
     }
 
     private func syncTeleprompterOverlay() {
@@ -574,6 +601,22 @@ final class NotchOverlayHost: ActivityHost {
         let anchor = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
         teleprompterOverlay.update(controller: model.teleprompter, on: screen, capsuleRect: anchor)
+    }
+
+    private func syncCameraMirrorOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.cameraMirror.isOpen,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            cameraMirrorOverlay.hide()
+            return
+        }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let anchor = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        cameraMirrorOverlay.update(controller: model.cameraMirror, on: screen, capsuleRect: anchor)
     }
 
     private func syncVisualizerTimer() {
@@ -721,6 +764,7 @@ final class NotchOverlayHost: ActivityHost {
         syncUnderNotchWaveform()
         syncBluetoothAlert()
         syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
     }
 
     private func repositionCapsules() {
@@ -737,6 +781,7 @@ final class NotchOverlayHost: ActivityHost {
         syncUnderNotchWaveform()
         syncBluetoothAlert()
         syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
     }
 
     private func syncBluetoothAlert() {
@@ -760,6 +805,7 @@ final class NotchOverlayHost: ActivityHost {
         }
         syncVisualizerTimer()
         syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
     }
 
     private func handleEventPopup(_ state: PillState) {

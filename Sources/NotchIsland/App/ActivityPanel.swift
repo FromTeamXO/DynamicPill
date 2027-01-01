@@ -74,6 +74,7 @@ struct ActivityPanel: View {
     @ObservedObject var focusTimer: FocusTimerController
     @ObservedObject var cleaningLock: KeyboardCleaningLock
     @ObservedObject var teleprompter: TeleprompterController
+    @ObservedObject var cameraMirror: CameraMirrorController
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -121,6 +122,7 @@ struct ActivityPanel: View {
         focusTimer = model.focusTimer
         cleaningLock = model.cleaningLock
         teleprompter = model.teleprompter
+        cameraMirror = model.cameraMirror
     }
 
     private var showingLyrics: Bool {
@@ -753,6 +755,7 @@ struct ActivityPanel: View {
             return model.clock.current != nil ? PremiumPalette.amber : nil
         case .tools:
             if cleaningLock.isLocked { return PremiumPalette.rose }
+            if cameraMirror.isOpen { return PremiumPalette.sage }
             if focusTimer.isRunning { return PremiumPalette.amber }
             if teleprompter.isVisible { return PremiumPalette.slateBlue }
             return nil

@@ -288,6 +288,87 @@ enum WorkspaceActionRegistry {
             handler: { _ = model.cleaningLock.start() }
         ))
         list.append(WorkspaceAction(
+            id: "mirror.toggle",
+            title: model.cameraMirror.isOpen ? "Close Camera Mirror" : "Toggle Camera Mirror",
+            subtitle: "Quick mirrored camera check below the notch",
+            keywords: ["camera", "mirror", "webcam", "pre-call", "video"],
+            systemImage: model.cameraMirror.isOpen ? "video.slash" : "video.fill",
+            handler: { model.cameraMirror.toggle() }
+        ))
+        list.append(WorkspaceAction(
+            id: "calendar.refresh",
+            title: "Refresh Upcoming Meetings",
+            subtitle: "Reload next 24h Calendar events",
+            keywords: ["calendar", "meetings", "up next", "refresh"],
+            systemImage: "calendar",
+            isEnabled: model.calendar.isEnabled,
+            disabledReason: "Enable Calendar Up Next in Tools or Settings",
+            handler: { model.calendar.refresh() }
+        ))
+        let nextMeeting = model.calendar.nextEvent
+        let hasMeetingLink = nextMeeting?.meetingURL != nil
+        list.append(WorkspaceAction(
+            id: "calendar.joinNext",
+            title: hasMeetingLink ? "Join Next Meeting: \(nextMeeting?.title ?? "")" : "Join Next Meeting",
+            subtitle: hasMeetingLink ? (nextMeeting?.meetingProvider ?? "Open meeting link") : "No upcoming meeting link",
+            keywords: ["calendar", "meeting", "join", "zoom", "meet", "teams", "facetime"],
+            systemImage: "video.badge.checkmark",
+            isEnabled: hasMeetingLink,
+            disabledReason: "No upcoming meeting link",
+            handler: {
+                guard let event = model.calendar.nextEvent else { return }
+                model.calendar.join(event)
+            }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.left",
+            title: "Snap Window Left Half",
+            subtitle: "Move focused window to left half of display",
+            keywords: ["snap", "window", "tile", "left", "half"],
+            systemImage: WindowSnapZone.leftHalf.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .leftHalf) }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.right",
+            title: "Snap Window Right Half",
+            subtitle: "Move focused window to right half of display",
+            keywords: ["snap", "window", "tile", "right", "half"],
+            systemImage: WindowSnapZone.rightHalf.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .rightHalf) }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.max",
+            title: "Maximize Window",
+            subtitle: "Fill the display visible frame",
+            keywords: ["snap", "window", "maximize", "full"],
+            systemImage: WindowSnapZone.maximize.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .maximize) }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.center",
+            title: "Center Window (70%)",
+            subtitle: "Center focused window at 70% × 80%",
+            keywords: ["snap", "window", "center", "focus"],
+            systemImage: WindowSnapZone.center70.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .center70) }
+        ))
+        list.append(WorkspaceAction(
+            id: "ai.refresh",
+            title: "Refresh AI Usage (Local Logs)",
+            subtitle: "Scan local Claude Code & Codex JSONL logs",
+            keywords: ["ai", "usage", "tokens", "claude", "codex", "cursor", "copilot"],
+            systemImage: "sparkles",
+            handler: { Task { await model.aiUsage.refresh() } }
+        ))
+        list.append(WorkspaceAction(
+            id: "devapi.toggle",
+            title: model.developerAPI.isEnabled ? "Disable Local Developer API" : "Enable Local Developer API",
+            subtitle: "Loopback 127.0.0.1:\(model.developerAPI.port) (off by default)",
+            keywords: ["api", "developer", "localhost", "webhook", "notify", "curl"],
+            systemImage: "chevron.left.forwardslash.chevron.right",
+            handler: { model.developerAPI.setEnabled(!model.developerAPI.isEnabled) }
+        ))
+        list.append(WorkspaceAction(
             id: "nav.openBattery",
             title: "Open Battery & Power",
             subtitle: "Inspect battery status and energy mode",

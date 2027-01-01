@@ -28,6 +28,10 @@
 	<string>Show the current song, artwork and playback progress in the menu bar and control playback in Music, supported browsers, Spotify and VLC.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>React the dynamic equalizer bars in real time to the audio beats playing on your Mac.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Show your next upcoming meeting and offer a one-tap join link in Dynamic Pill.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Show an optional mirrored camera preview below the notch before calls when you explicitly open Camera Mirror.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Show an AirDrop indicator when a newly received file appears in Downloads. Only file names and transfer metadata are checked.</string>
 </dict>

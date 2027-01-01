@@ -8,6 +8,11 @@ enum ToolSection: String, CaseIterable, Identifiable {
     case prompter
     case shortcuts
     case lock
+    case calendar
+    case mirror
+    case snap
+    case ai
+    case api
 
     var id: String { rawValue }
 
@@ -18,8 +23,16 @@ enum ToolSection: String, CaseIterable, Identifiable {
         case .prompter: "Prompter"
         case .shortcuts: "Shortcuts"
         case .lock: "Lock"
+        case .calendar: "Calendar"
+        case .mirror: "Mirror"
+        case .snap: "Snap"
+        case .ai: "AI"
+        case .api: "API"
         }
     }
+
+    static let topRow: [ToolSection] = [.focus, .notes, .prompter, .shortcuts, .lock]
+    static let bottomRow: [ToolSection] = [.calendar, .mirror, .snap, .ai, .api]
 }
 
 struct ToolsTabView: View {
@@ -43,6 +56,16 @@ struct ToolsTabView: View {
                     ShortcutsToolPane(shortcuts: model.shortcuts)
                 case .lock:
                     CleaningLockToolPane(lock: model.cleaningLock)
+                case .calendar:
+                    CalendarToolPane(calendar: model.calendar)
+                case .mirror:
+                    MirrorToolPane(cameraMirror: model.cameraMirror)
+                case .snap:
+                    SnapToolPane(windowSnapper: model.windowSnapper)
+                case .ai:
+                    AIToolPane(aiUsage: model.aiUsage)
+                case .api:
+                    DevAPIToolPane(developerAPI: model.developerAPI)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,8 +73,24 @@ struct ToolsTabView: View {
     }
 
     private var sectionPicker: some View {
+        VStack(spacing: 2) {
+            pickerRow(ToolSection.topRow)
+            pickerRow(ToolSection.bottomRow)
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(PremiumPalette.cardRecessed)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55)
+                )
+        )
+    }
+
+    private func pickerRow(_ sections: [ToolSection]) -> some View {
         HStack(spacing: 2) {
-            ForEach(ToolSection.allCases) { section in
+            ForEach(sections) { section in
                 let isSelected = selectedSection == section
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
@@ -64,34 +103,25 @@ struct ToolsTabView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 4.5)
                         .padding(.horizontal, 2)
                         .background {
                             if isSelected {
-                                Capsule(style: .continuous)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(PremiumPalette.cardElevated)
                                     .overlay(
-                                        Capsule(style: .continuous)
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                                             .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.55)
                                     )
                             }
                         }
-                        .contentShape(Capsule(style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(2.5)
-        .background(
-            Capsule(style: .continuous)
-                .fill(PremiumPalette.cardRecessed)
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55)
-                )
-        )
     }
 }
 
@@ -901,6 +931,522 @@ private struct CleaningLockToolPane: View {
     }
 }
 
+// MARK: - Calendar Up Next & 1-Tap Meeting Join
+
+private struct CalendarToolPane: View {
+    @ObservedObject var calendar: CalendarUpcomingController
+
+    var body: some View {
+        let now = Date()
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Calendar Up Next",
+                    isOn: Binding(
+                        get: { calendar.isEnabled },
+                        set: { calendar.setEnabled($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                Spacer(minLength: 4)
+
+                statusChip
+            }
+
+            if calendar.accessState == .denied {
+                ToolActionButton(
+                    title: "Open Calendar Settings",
+                    symbol: "gearshape.fill",
+                    tint: PremiumPalette.amber
+                ) {
+                    calendar.openCalendarSettings()
+                }
+            }
+
+            HStack {
+                Text("UP NEXT (24H)")
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Spacer()
+                if calendar.isEnabled && calendar.accessState == .authorized {
+                    Button {
+                        calendar.refresh()
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Refresh")
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(PremiumPalette.pearl)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(PremiumPalette.cardElevated)
+                                .overlay(Capsule(style: .continuous).strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.5))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+
+            if let error = calendar.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .lineLimit(2)
+            }
+
+            if !calendar.isEnabled {
+                emptyPlaceholder(symbol: "calendar", text: "Enable Calendar Up Next to show meetings.")
+            } else if calendar.accessState != .authorized {
+                emptyPlaceholder(symbol: "lock.shield", text: "Grant Calendar access to display upcoming events.")
+            } else if calendar.upcomingEvents.isEmpty {
+                emptyPlaceholder(symbol: "calendar.badge.checkmark", text: "No upcoming meetings in the next 24 hours.")
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 5) {
+                        ForEach(calendar.upcomingEvents) { event in
+                            HStack(spacing: 7) {
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text(event.title.isEmpty ? "Untitled Event" : event.title)
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(PremiumPalette.inkPrimary)
+                                        .lineLimit(1)
+                                    HStack(spacing: 5) {
+                                        Text(event.relativeLabel(now: now))
+                                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                                            .foregroundStyle(PremiumPalette.sage)
+                                        if let provider = event.meetingProvider {
+                                            Text("· \(provider)")
+                                                .font(.system(size: 9.5, design: .rounded))
+                                                .foregroundStyle(PremiumPalette.inkSecondary)
+                                        }
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                if event.meetingURL != nil {
+                                    Button {
+                                        calendar.join(event)
+                                    } label: {
+                                        Text("Join")
+                                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(PremiumPalette.obsidianBottom)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3.5)
+                                            .background(Capsule(style: .continuous).fill(PremiumPalette.sage))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .focusEffectDisabled()
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background { ObsidianCardSurface(cornerRadius: 10) }
+                        }
+                    }
+                }
+                .frame(maxHeight: 132)
+            }
+        }
+    }
+
+    private var statusChip: some View {
+        let (text, tint): (String, Color) = switch calendar.accessState {
+        case .authorized: ("Allowed", PremiumPalette.sage)
+        case .denied: ("Denied", PremiumPalette.rose)
+        case .notDetermined: ("Opt-In", PremiumPalette.inkSecondary)
+        }
+        return Text(text)
+            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(tint.opacity(0.12))
+                    .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
+            )
+    }
+}
+
+// MARK: - Camera Mirror
+
+private struct MirrorToolPane: View {
+    @ObservedObject var cameraMirror: CameraMirrorController
+
+    var body: some View {
+        let (label, tint): (String, Color) = switch cameraMirror.permissionState {
+        case .authorized: ("Authorized", PremiumPalette.sage)
+        case .denied: ("Denied", PremiumPalette.rose)
+        case .notDetermined: ("Not Requested", PremiumPalette.amber)
+        }
+
+        VStack(spacing: 9) {
+            HStack(spacing: 8) {
+                Image(systemName: cameraMirror.isOpen ? "video.fill" : "video")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(cameraMirror.isOpen ? PremiumPalette.sage : PremiumPalette.pearl)
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("Pre-Call Camera Mirror")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Text("Closing shuts down capture immediately (LED off).")
+                        .font(.system(size: 9.5, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text(label)
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(tint.opacity(0.12))
+                            .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
+                    )
+            }
+            .padding(10)
+            .background { ObsidianCardSurface(cornerRadius: 12) }
+
+            if let error = cameraMirror.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(2)
+            }
+
+            if cameraMirror.permissionState == .denied {
+                ToolActionButton(
+                    title: "Open Camera Settings",
+                    symbol: "gearshape.fill",
+                    tint: PremiumPalette.amber
+                ) {
+                    cameraMirror.openCameraSettings()
+                }
+            }
+
+            ToolActionButton(
+                title: cameraMirror.isOpen ? "Close Camera Mirror" : "Open Camera Mirror",
+                symbol: cameraMirror.isOpen ? "video.slash.fill" : "video.fill",
+                tint: cameraMirror.isOpen ? PremiumPalette.rose : PremiumPalette.pearl,
+                isProminent: true
+            ) {
+                cameraMirror.toggle()
+            }
+        }
+    }
+}
+
+// MARK: - Window Snapping
+
+private struct SnapToolPane: View {
+    @ObservedObject var windowSnapper: WindowSnapper
+    private let columns = [
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6)
+    ]
+
+    var body: some View {
+        let needsPermission = windowSnapper.permissionDenied || !AXIsProcessTrusted()
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("WINDOW SNAPPING")
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Spacer()
+                Text(needsPermission ? "AX Needed" : "Ready")
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(needsPermission ? PremiumPalette.amber : PremiumPalette.sage)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill((needsPermission ? PremiumPalette.amber : PremiumPalette.sage).opacity(0.12))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder((needsPermission ? PremiumPalette.amber : PremiumPalette.sage).opacity(0.28), lineWidth: 0.5)
+                            )
+                    )
+            }
+
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(WindowSnapZone.allCases) { zone in
+                    let isLast = windowSnapper.lastSnapZone == zone
+                    Button {
+                        _ = windowSnapper.snapFrontmostWindow(to: zone)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: zone.symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(isLast ? PremiumPalette.slateBlue : PremiumPalette.pearl)
+                            Text(zone.title)
+                                .font(.system(size: 9, weight: .medium, design: .rounded))
+                                .foregroundStyle(PremiumPalette.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 4)
+                        .background {
+                            ObsidianCardSurface(
+                                tint: isLast ? PremiumPalette.slateBlue : nil,
+                                elevated: isLast,
+                                cornerRadius: 10
+                            )
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+
+            if let error = windowSnapper.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .lineLimit(2)
+            }
+
+            if needsPermission {
+                ToolActionButton(
+                    title: "Open Accessibility Settings",
+                    symbol: "gearshape.fill",
+                    tint: PremiumPalette.amber
+                ) {
+                    windowSnapper.openAccessibilitySettings()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - AI Usage (Local Only)
+
+private struct AIToolPane: View {
+    @ObservedObject var aiUsage: AIUsageTracker
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("LOCAL AI LOGS")
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Spacer()
+                Button {
+                    Task { await aiUsage.refresh() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if aiUsage.isRefreshing {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        Text("Scan Local Logs")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(PremiumPalette.pearl)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(PremiumPalette.cardElevated)
+                            .overlay(Capsule(style: .continuous).strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.5))
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(aiUsage.isRefreshing)
+                .focusEffectDisabled()
+            }
+
+            VStack(spacing: 5) {
+                ForEach(aiUsage.providers) { provider in
+                    providerRow(provider)
+                }
+            }
+        }
+    }
+
+    private func providerRow(_ provider: AIProviderUsage) -> some View {
+        let chip: (String, Color) = switch provider.status {
+        case .observedLocal: ("Observed", PremiumPalette.sage)
+        case .detectedNoLogs: ("No logs", PremiumPalette.amber)
+        case .notDetected: ("Not detected", PremiumPalette.inkTertiary)
+        }
+
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: provider.id.symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(chip.1)
+                    .frame(width: 14)
+                Text(provider.id.title)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                Spacer(minLength: 4)
+                Text(chip.0)
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(chip.1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(chip.1.opacity(0.12))
+                            .overlay(Capsule(style: .continuous).strokeBorder(chip.1.opacity(0.28), lineWidth: 0.5))
+                    )
+            }
+
+            if case let .observedLocal(input, output, cacheRead, sessions, estCost) = provider.status {
+                HStack(spacing: 6) {
+                    Text("In \(compactCount(input)) · Out \(compactCount(output)) · Cache \(compactCount(cacheRead))")
+                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                    Spacer(minLength: 2)
+                    if let estCost {
+                        Text(String(format: "est. $%.2f", estCost))
+                            .font(.system(size: 9, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(PremiumPalette.amber)
+                    } else {
+                        Text("\(sessions)s")
+                            .font(.system(size: 9, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkTertiary)
+                    }
+                }
+            }
+
+            Text(provider.detailNote)
+                .font(.system(size: 8.5, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkTertiary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background { ObsidianCardSurface(cornerRadius: 10) }
+    }
+
+    private func compactCount(_ count: Int) -> String {
+        if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000.0) }
+        if count >= 1_000 { return String(format: "%.1fk", Double(count) / 1_000.0) }
+        return "\(count)"
+    }
+}
+
+// MARK: - Local Developer API
+
+private struct DevAPIToolPane: View {
+    @ObservedObject var developerAPI: LocalDeveloperAPI
+    @State private var copiedCurl = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Local API (Off by Default)",
+                    isOn: Binding(
+                        get: { developerAPI.isEnabled },
+                        set: { developerAPI.setEnabled($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                Spacer(minLength: 4)
+
+                let chipColor = developerAPI.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary
+                Text(developerAPI.isRunning ? "Live" : "Off")
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(chipColor)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(chipColor.opacity(0.12))
+                            .overlay(Capsule(style: .continuous).strokeBorder(chipColor.opacity(0.28), lineWidth: 0.5))
+                    )
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "network")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(developerAPI.isRunning ? PremiumPalette.sage : PremiumPalette.inkSecondary)
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("127.0.0.1:\(String(developerAPI.port))")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Text("Loopback-only HTTP · Bearer auth")
+                        .font(.system(size: 9, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                }
+                Spacer(minLength: 4)
+                Text("\(developerAPI.requestCount) req")
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(PremiumPalette.inkSecondary)
+            }
+            .padding(10)
+            .background { ObsidianCardSurface(cornerRadius: 12) }
+
+            if let error = developerAPI.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 6) {
+                ToolActionButton(
+                    title: copiedCurl ? "Copied curl" : "Copy curl",
+                    symbol: copiedCurl ? "checkmark" : "doc.on.doc",
+                    tint: copiedCurl ? PremiumPalette.sage : PremiumPalette.pearl
+                ) {
+                    let cmd = """
+                    curl -sS -X POST http://127.0.0.1:\(developerAPI.port)/v1/notify -H "Authorization: Bearer \(developerAPI.bearerToken)" -H "Content-Type: application/json" -d '{"title":"Build Done","subtitle":"All checks passed","symbol":"checkmark.seal"}'
+                    """
+                    let board = NSPasteboard.general
+                    board.clearContents()
+                    if board.setString(cmd, forType: .string) {
+                        copiedCurl = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.4))
+                            copiedCurl = false
+                        }
+                    }
+                }
+
+                ToolActionButton(
+                    title: "Regenerate Token",
+                    symbol: "arrow.triangle.2.circlepath",
+                    tint: PremiumPalette.amber
+                ) {
+                    developerAPI.regenerateToken()
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Shared Obsidian Titanium Controls
 
 private func emptyPlaceholder(symbol: String, text: String) -> some View {
@@ -969,6 +1515,7 @@ private struct ToolActionButton: View {
                 Text(title)
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .foregroundStyle(isProminent ? PremiumPalette.obsidianBottom : tint)
             .frame(maxWidth: .infinity)
