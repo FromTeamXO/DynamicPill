@@ -371,6 +371,13 @@ struct SettingsPowerAudioPane: View {
                     .font(.caption)
                     .foregroundStyle(Color.white.opacity(0.54))
             } else {
+                AudioOutputDefaultRow(
+                    detail: audioOutputs.recommendedDefaultDetail,
+                    isActive: audioOutputs.isUsingRecommendedDefault
+                ) {
+                    _ = audioOutputs.selectDefault()
+                }
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
                 ForEach(audioOutputs.devices) { device in
                     audioDeviceRow(device)
                 }
@@ -480,9 +487,14 @@ struct SettingsPowerAudioPane: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(device.isDefault ? CyberPalette.neonMint.opacity(0.10) : Color.white.opacity(0.03))
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(device.isDefault ? CyberPalette.neonMint.opacity(0.30) : Color.clear, lineWidth: 0.75)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(device.isDefault ? .isSelected : [])
     }
 
     private func peripheralRow(_ device: PeripheralBattery) -> some View {
@@ -512,6 +524,68 @@ struct SettingsPowerAudioPane: View {
             }
             .frame(width: 30, height: 30)
         }
+    }
+}
+
+private struct AudioOutputDefaultRow: View {
+    let detail: String
+    let isActive: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let accent: Color = isActive ? CyberPalette.neonMint : CyberPalette.auroraCyan
+        let fillOpacity: Double = isActive ? (isHovered ? 0.14 : 0.10) : (isHovered ? 0.12 : 0.06)
+        let borderOpacity: Double = isActive ? (isHovered ? 0.50 : 0.34) : (isHovered ? 0.45 : 0.24)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+
+        return Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accent.opacity(isHovered ? 0.24 : 0.16))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(accent.opacity(isHovered ? 0.58 : 0.38), lineWidth: 0.75)
+                    Image(systemName: isActive ? "speaker.wave.2.circle.fill" : "arrow.counterclockwise.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .frame(width: 26, height: 26)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("System Default")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(isActive ? 0.96 : 0.92))
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(isActive ? 0.62 : 0.56))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 8)
+
+                if isActive {
+                    CyberStatusChip(text: "ACTIVE", color: CyberPalette.neonMint, icon: "checkmark")
+                } else {
+                    CyberStatusChip(text: "DEFAULT", color: CyberPalette.auroraCyan)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(shape.fill(accent.opacity(fillOpacity)))
+            .overlay(shape.strokeBorder(accent.opacity(borderOpacity), lineWidth: 0.8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("System Default, \(detail)")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
     }
 }
 

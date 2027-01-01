@@ -221,18 +221,18 @@ struct WorkspaceTests {
         #expect(reloaded.trackChangeAlertsEnabled == true)
 
         let compact = NotificationDropdownPayload(id: "c", iconName: "bell.fill", title: "Hi")
-        #expect(compact.preferredCardHeight == 48)
-        #expect(compact.preferredCardWidth == 268)
+        #expect(compact.preferredCardHeight == 58)
+        #expect(compact.preferredCardWidth == 292)
 
         let level = NotificationDropdownPayload(id: "v", iconName: "speaker.wave.2.fill", title: "Volume", progress: 0.5)
-        #expect(level.preferredCardHeight == 42)
-        #expect(level.preferredCardWidth == 262)
+        #expect(level.preferredCardHeight == 50)
+        #expect(level.preferredCardWidth == 288)
 
         let art = NSImage(size: NSSize(width: 40, height: 40))
         let noArt = NotificationDropdownPayload(id: "t", iconName: "music.note", title: "Song", subtitle: "Artist")
         let withArt = NotificationDropdownPayload(id: "t", iconName: "music.note", artwork: art, title: "Song", subtitle: "Artist")
-        #expect(withArt.preferredCardHeight == 56)
-        #expect(withArt.preferredCardWidth == 288)
+        #expect(withArt.preferredCardHeight == 68)
+        #expect(withArt.preferredCardWidth == 320)
         #expect(withArt != noArt)
     }
 }

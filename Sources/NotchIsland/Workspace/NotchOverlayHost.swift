@@ -15,8 +15,33 @@ protocol ActivityHost: AnyObject {
 }
 
 private final class NotchCapsulePanel: NSPanel {
+    var onContextMenu: ((NSEvent) -> Void)?
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        let isRightClick = event.type == .rightMouseDown
+        let isControlLeftClick = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+        if isRightClick || isControlLeftClick {
+            onContextMenu?(event)
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
+@MainActor
+private final class NotchMenuActionTarget: NSObject {
+    private let handler: @MainActor () -> Void
+
+    init(_ handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+        super.init()
+    }
+
+    @objc func invoke() {
+        handler()
+    }
 }
 
 private final class NotchExpandedPanel: NSPanel {
@@ -55,6 +80,7 @@ final class NotchOverlayHost: ActivityHost {
     private var reportedIdealHeight: CGFloat?
     private var isPinnedByClick = false
     private var isPointerOverCapsule = false
+    private var isContextMenuOpen = false
     private var stateMachine = NotchStateMachine()
     private var outsideClickMonitor: Any?
     private var panelClickMonitor: Any?
@@ -279,7 +305,7 @@ final class NotchOverlayHost: ActivityHost {
         isPointerOverCapsule = hovering
         if hovering {
             stopHoverExitMonitor()
-            guard !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
+            guard !isContextMenuOpen, !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
             hoverOpenTask?.cancel()
             hoverOpenTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(40))
@@ -910,6 +936,11 @@ final class NotchOverlayHost: ActivityHost {
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 
+        panel.onContextMenu = { [weak self, weak panel] event in
+            guard let self, let panel else { return }
+            self.presentContextMenu(for: display.id, event: event, in: panel)
+        }
+
         let view = NotchCapsuleView(
             model: model,
             workspace: model.workspace,
@@ -931,17 +962,81 @@ final class NotchOverlayHost: ActivityHost {
                 self.expandedDisplayID = display.id
                 self.showPanel(tab: .fileTray, reason: .drag)
             },
-            onOpenSettings: { [weak self] in
-                guard let self else { return }
-                self.hidePanel()
-                SettingsWindow.shared.show(self.model)
-            },
             onHoverChanged: { [weak self] hovering in
                 self?.handleCapsuleHoverChanged(hovering, displayID: display.id)
             }
         )
         panel.contentView = NSHostingView(rootView: view)
         return panel
+    }
+
+    private func presentContextMenu(for displayID: UInt32, event: NSEvent, in panel: NotchCapsulePanel) {
+        guard isStarted, !isContextMenuOpen else { return }
+        isContextMenuOpen = true
+        defer { isContextMenuOpen = false }
+
+        // Dismiss the expanded island (and any pending reveal/hover-open task or popup)
+        // so the AppKit NSMenu always renders unobstructed above everything under the notch.
+        dismissEventPopup()
+        hidePanel()
+
+        let menu = makeContextMenu(for: displayID)
+        let screenPoint = panel.convertPoint(toScreen: event.locationInWindow)
+        let anchorX = min(max(screenPoint.x, panel.frame.minX + 8), panel.frame.maxX - 8)
+        let anchor = NSPoint(x: anchorX, y: panel.frame.minY - 4)
+        menu.popUp(positioning: nil, at: anchor, in: nil)
+    }
+
+    private func makeContextMenu(for displayID: UInt32) -> NSMenu {
+        let menu = NSMenu(title: "Dynamic Pill")
+        menu.autoenablesItems = true
+
+        func addItem(_ title: String, action: @escaping @MainActor () -> Void) {
+            let target = NotchMenuActionTarget(action)
+            let item = NSMenuItem(title: title, action: #selector(NotchMenuActionTarget.invoke), keyEquivalent: "")
+            item.target = target
+            item.representedObject = target
+            menu.addItem(item)
+        }
+
+        addItem("Open Dynamic Pill") { [weak self] in
+            guard let self else { return }
+            self.expandedDisplayID = displayID
+            self.showPanel(tab: nil, reason: .click)
+        }
+        addItem("Settings & Welcome…") { [weak self] in
+            guard let self else { return }
+            self.hidePanel()
+            SettingsWindow.shared.show(self.model)
+        }
+        menu.addItem(.separator())
+        addItem(model.keepAwake.isActive ? "Turn Off Keep Awake" : "Keep Awake") { [weak self] in
+            self?.model.keepAwake.toggle()
+        }
+        addItem(model.workspace.hideNotchEnabled ? "Show Notch Bar" : "Hide Notch Bar") { [weak self] in
+            guard let self else { return }
+            self.model.workspace.setHideNotchEnabled(!self.model.workspace.hideNotchEnabled)
+        }
+        addItem(model.workspace.underNotchWaveformEnabled ? "Hide Music Wave" : "Show Music Wave") { [weak self] in
+            guard let self else { return }
+            self.model.workspace.setUnderNotchWaveformEnabled(!self.model.workspace.underNotchWaveformEnabled)
+        }
+        addItem("Pick Color (#HEX)") { [weak self] in
+            self?.model.pickColor()
+        }
+        addItem(model.meetingKit.isMicMuted ? "Unmute Mic" : "Mute Mic") { [weak self] in
+            _ = self?.model.meetingKit.toggleMicMute()
+        }
+        menu.addItem(.separator())
+        addItem("Quit Dynamic Pill") { [weak self] in
+            guard let self else { return }
+            if let quit = self.model.onRequestQuit {
+                quit()
+            } else {
+                NSApp.terminate(nil)
+            }
+        }
+        return menu
     }
 
     private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo, animated: Bool = false) {
@@ -1199,7 +1294,6 @@ private struct NotchCapsuleView: View {
     let onToggle: () -> Void
     let onDropURLs: ([URL]) -> Void
     let onDragEntered: () -> Void
-    let onOpenSettings: () -> Void
     let onHoverChanged: (Bool) -> Void
 
     @State private var isDropTargeted = false
@@ -1342,34 +1436,6 @@ private struct NotchCapsuleView: View {
         .contentShape(Rectangle())
         .onHover { hovering in onHoverChanged(hovering) }
         .onTapGesture { onToggle() }
-        .contextMenu {
-            Button("Open Dynamic Pill") { onToggle() }
-            Button("Settings & Welcome…") { onOpenSettings() }
-            Divider()
-            Button(model.keepAwake.isActive ? "Turn Off Keep Awake" : "Keep Awake") {
-                model.keepAwake.toggle()
-            }
-            Button(workspace.hideNotchEnabled ? "Show Notch Bar" : "Hide Notch Bar") {
-                workspace.setHideNotchEnabled(!workspace.hideNotchEnabled)
-            }
-            Button(workspace.underNotchWaveformEnabled ? "Hide Music Wave" : "Show Music Wave") {
-                workspace.setUnderNotchWaveformEnabled(!workspace.underNotchWaveformEnabled)
-            }
-            Button("Pick Color (#HEX)") {
-                model.pickColor()
-            }
-            Button(model.meetingKit.isMicMuted ? "Unmute Mic" : "Mute Mic") {
-                _ = model.meetingKit.toggleMicMute()
-            }
-            Divider()
-            Button("Quit Dynamic Pill") {
-                if let quit = model.onRequestQuit {
-                    quit()
-                } else {
-                    NSApp.terminate(nil)
-                }
-            }
-        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             model.isDragActive = true
             guard !providers.isEmpty else {

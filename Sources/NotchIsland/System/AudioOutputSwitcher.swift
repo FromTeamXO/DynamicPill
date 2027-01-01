@@ -9,6 +9,10 @@ struct AudioOutputDevice: Identifiable, Equatable, Sendable {
     let transportType: UInt32
     let isDefault: Bool
 
+    var isBuiltIn: Bool {
+        transportType == kAudioDeviceTransportTypeBuiltIn
+    }
+
     var symbol: String {
         let lower = name.lowercased()
         switch transportType {
@@ -34,10 +38,12 @@ struct AudioOutputDevice: Identifiable, Equatable, Sendable {
 final class AudioOutputSwitcher: ObservableObject {
     @Published private(set) var devices: [AudioOutputDevice] = []
     @Published private(set) var defaultDeviceID: AudioDeviceID?
+    @Published private(set) var systemOutputDeviceID: AudioDeviceID?
     @Published private(set) var isMonitoring = false
 
     private let deviceProvider: () -> ([AudioOutputDevice], AudioDeviceID?)
     private let defaultSetter: (AudioDeviceID) -> Bool
+    private let systemOutputDeviceProvider: () -> AudioDeviceID?
     private let installCoreAudioListeners: Bool
 
     nonisolated(unsafe) private var devicesListenerBlock: AudioObjectPropertyListenerBlock?
@@ -59,13 +65,29 @@ final class AudioOutputSwitcher: ObservableObject {
         )
     }
 
+    private nonisolated static var systemOutputAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultSystemOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
     init(
         deviceProvider: (() -> ([AudioOutputDevice], AudioDeviceID?))? = nil,
-        defaultSetter: ((AudioDeviceID) -> Bool)? = nil
+        defaultSetter: ((AudioDeviceID) -> Bool)? = nil,
+        systemOutputDeviceProvider: (() -> AudioDeviceID?)? = nil
     ) {
         self.installCoreAudioListeners = (deviceProvider == nil)
         self.deviceProvider = deviceProvider ?? AudioOutputSwitcher.querySystemDevices
         self.defaultSetter = defaultSetter ?? AudioOutputSwitcher.setSystemDefaultOutputDevice
+        if let systemOutputDeviceProvider {
+            self.systemOutputDeviceProvider = systemOutputDeviceProvider
+        } else if deviceProvider == nil {
+            self.systemOutputDeviceProvider = AudioOutputSwitcher.querySystemOutputDeviceID
+        } else {
+            self.systemOutputDeviceProvider = { nil }
+        }
     }
 
     deinit {
@@ -94,8 +116,71 @@ final class AudioOutputSwitcher: ObservableObject {
 
     func refresh() {
         let (list, currentDefault) = deviceProvider()
+        systemOutputDeviceID = systemOutputDeviceProvider()
         defaultDeviceID = currentDefault
         devices = list
+    }
+
+    /// Resolves the device targeted by "System Default": prefers built-in speakers,
+    /// then any non-headphone built-in output (for localized speaker names), then any
+    /// built-in output (e.g. wired headphones), then macOS's system alert output device,
+    /// and finally the currently active output device.
+    var recommendedDefaultDevice: AudioOutputDevice? {
+        let builtIns = devices.filter(\.isBuiltIn)
+        if let builtInSpeaker = builtIns.first(where: {
+            $0.name.localizedCaseInsensitiveContains("speaker")
+        }) {
+            return builtInSpeaker
+        }
+        if let builtInPrimary = builtIns.first(where: {
+            !$0.name.localizedCaseInsensitiveContains("headphone")
+        }) {
+            return builtInPrimary
+        }
+        if let anyBuiltIn = builtIns.first {
+            return anyBuiltIn
+        }
+        if let sysID = systemOutputDeviceID,
+           let sysDevice = devices.first(where: { $0.id == sysID }) {
+            return sysDevice
+        }
+        return devices.first(where: \.isDefault) ?? devices.first
+    }
+
+    var isUsingRecommendedDefault: Bool {
+        guard let target = recommendedDefaultDevice else { return false }
+        return target.id == defaultDeviceID
+    }
+
+    var recommendedDefaultDetail: String {
+        guard let target = recommendedDefaultDevice else {
+            return "Follows macOS default output"
+        }
+        if target.isBuiltIn {
+            return target.isDefault
+                ? "Using built-in · \(target.name)"
+                : "Switch to built-in · \(target.name)"
+        }
+        if let sysID = systemOutputDeviceID, sysID == target.id {
+            return target.isDefault
+                ? "Using macOS system · \(target.name)"
+                : "Switch to macOS system · \(target.name)"
+        }
+        return target.isDefault
+            ? "Using current · \(target.name)"
+            : "Switch to \(target.name)"
+    }
+
+    @discardableResult
+    func selectDefault() -> Bool {
+        if installCoreAudioListeners {
+            refresh()
+        }
+        guard let target = recommendedDefaultDevice else { return false }
+        if target.id == defaultDeviceID {
+            return true
+        }
+        return select(target)
     }
 
     @discardableResult
@@ -220,6 +305,15 @@ final class AudioOutputSwitcher: ObservableObject {
         var size = UInt32(MemoryLayout.size(ofValue: value))
         guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr else { return nil }
         return value?.takeRetainedValue() as String?
+    }
+
+    private static func querySystemOutputDeviceID() -> AudioDeviceID? {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var sysID: AudioDeviceID = 0
+        var sysSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = systemOutputAddress
+        let ok = AudioObjectGetPropertyData(system, &addr, 0, nil, &sysSize, &sysID) == noErr && sysID != 0
+        return ok ? sysID : nil
     }
 
     private static func setSystemDefaultOutputDevice(_ deviceID: AudioDeviceID) -> Bool {
