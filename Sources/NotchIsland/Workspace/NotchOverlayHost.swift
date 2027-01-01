@@ -680,7 +680,10 @@ final class NotchOverlayHost: ActivityHost {
     private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo, animated: Bool = false) {
         let panelWidth = CGFloat(model.workspace.panelWidth)
         let preferredHeight = CGFloat(model.workspace.panelHeight)
-        let lyricsOpen = model.selectedTab == .music && model.lyricsEnabled && model.lyrics.isPanelOpen
+        let lyricsOpen = model.selectedTab == .music
+            && model.lyricsEnabled
+            && model.lyrics.isPanelOpen
+            && model.media.currentPlatformTheme == nil
         let lyricsExtra: CGFloat
         if lyricsOpen {
             if case .loaded(let track) = model.lyrics.phase, !track.isEmpty, !track.instrumental {
@@ -848,12 +851,10 @@ private struct ResizableExpandedPanelView: View {
     var body: some View {
         let width = CGFloat(workspace.panelWidth)
         let minHeight = CGFloat(workspace.panelHeight)
-        ScrollView(.vertical, showsIndicators: false) {
-            ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray, onCloseHost: onCloseHost)
-        }
-        .frame(width: width)
-        .frame(minHeight: minHeight, alignment: .top)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray, onCloseHost: onCloseHost)
+            .frame(width: width)
+            .frame(minHeight: minHeight, alignment: .top)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .opacity(revealState.isRevealed ? 1 : 0)
         .scaleEffect(x: revealState.isRevealed ? 1 : 0.91, y: revealState.isRevealed ? 1 : 0.85, anchor: .top)
         .offset(y: revealState.isRevealed ? 0 : -8)

@@ -52,6 +52,19 @@ final class MediaRemoteController: ObservableObject {
     @Published private(set) var musicAccessDenied = false
     @Published private(set) var trackChangeToken: Int = 0
     @Published private(set) var isCurrentTrackFavorited = false
+    @Published private(set) var playbackSpeed: Double = 1.0
+    private static let localFavoritesKey = "media.localFavorites"
+
+    var currentPlatformTheme: MediaPlatformTheme? {
+        guard state.hasMedia else { return nil }
+        return MediaPlatformTheme.detect(
+            bundleID: state.sourceBundleID,
+            appName: state.sourceAppName,
+            title: state.title,
+            artist: state.artist,
+            album: state.album
+        )
+    }
 
     private typealias RegisterNotificationsFn = @convention(c) (DispatchQueue) -> Void
     private typealias GetNowPlayingInfoFn = @convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void
@@ -287,7 +300,12 @@ final class MediaRemoteController: ObservableObject {
             trackChangeToken += 1
         }
         if state.title != next.title || state.sourceBundleID != next.sourceBundleID {
-            isCurrentTrackFavorited = false
+            playbackSpeed = 1.0
+            if next.sourceBundleID == PlaybackDeck.music {
+                isCurrentTrackFavorited = false
+            } else {
+                isCurrentTrackFavorited = isLocalFavorite(bundleID: next.sourceBundleID, title: next.title, artist: next.artist)
+            }
         }
         if state.sourceBundleID != next.sourceBundleID { toggleHint = nil }
         if state != next { state = next }
@@ -1003,17 +1021,74 @@ final class MediaRemoteController: ObservableObject {
         }
     }
 
+    private func localFavoriteKey(bundleID: String, title: String, artist: String) -> String {
+        "\(bundleID)|\(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private func loadLocalFavorites() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: Self.localFavoritesKey) ?? [])
+    }
+
+    private func saveLocalFavorites(_ favorites: Set<String>) {
+        UserDefaults.standard.set(Array(favorites).sorted(), forKey: Self.localFavoritesKey)
+    }
+
+    private func isLocalFavorite(bundleID: String, title: String, artist: String) -> Bool {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return loadLocalFavorites().contains(localFavoriteKey(bundleID: bundleID, title: title, artist: artist))
+    }
+
+    private func showTemporaryHint(_ message: String, seconds: Double = 2.2) {
+        toggleHint = message
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if self?.toggleHint == message {
+                self?.toggleHint = nil
+            }
+        }
+    }
+
+    func setPlaybackSpeed(_ rate: Double) {
+        guard state.hasMedia, rate.isFinite, rate >= 0.5, rate <= 2.5 else { return }
+        let targetBundle = state.sourceBundleID
+        let targetTitle = state.title
+        guard let script = PlayerCommand.playbackRateScript(id: targetBundle, rate: rate) else {
+            return
+        }
+        Task { @MainActor [weak self] in
+            let message = await Task.detached(priority: .userInitiated) {
+                PlayerCommand.failure(script, id: targetBundle)
+            }.value
+            guard let self,
+                  self.state.sourceBundleID == targetBundle,
+                  self.state.title == targetTitle else { return }
+            if let message {
+                self.showTemporaryHint(message, seconds: 3.0)
+            } else {
+                self.playbackSpeed = rate
+                self.toggleHint = nil
+            }
+        }
+    }
+
     func toggleFavorite() {
         guard state.hasMedia else { return }
+        // No favorites on browser/social video players.
+        if currentPlatformTheme != nil { return }
+
         guard state.sourceBundleID == PlaybackDeck.music else {
-            toggleHint = "Favorite works with Apple Music"
-            let currentHint = toggleHint
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(2.2))
-                if self?.toggleHint == currentHint {
-                    self?.toggleHint = nil
-                }
+            let key = localFavoriteKey(bundleID: state.sourceBundleID, title: state.title, artist: state.artist)
+            var favorites = loadLocalFavorites()
+            if favorites.contains(key) {
+                favorites.remove(key)
+                isCurrentTrackFavorited = false
+                showTemporaryHint("Removed from Favorites")
+            } else {
+                favorites.insert(key)
+                isCurrentTrackFavorited = true
+                showTemporaryHint("Saved to Favorites")
             }
+            saveLocalFavorites(favorites)
             return
         }
         guard UserDefaults.standard.bool(forKey: "allowMusicAutomation"), !musicAccessDenied else {

@@ -143,7 +143,7 @@ struct ActivityPanel: View {
     }
 
     private var showingLyrics: Bool {
-        model.selectedTab == .music && model.lyricsEnabled && lyrics.isPanelOpen
+        model.selectedTab == .music && model.lyricsEnabled && lyrics.isPanelOpen && media.currentPlatformTheme == nil
     }
 
     private var drawerAnimation: Animation? {
@@ -199,34 +199,48 @@ struct ActivityPanel: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
-                headerIconButton(
+                HeaderIconButton(
                     symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
-                    tint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .white.opacity(0.82)),
-                    background: meetingKit.isMicMuted ? Color.red.opacity(0.18) : (meetingKit.isMicActive ? Color.orange.opacity(0.18) : Color.white.opacity(0.10)),
+                    baseTint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .white.opacity(0.82)),
+                    hoverTint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .mint),
+                    isActive: meetingKit.isMicMuted || meetingKit.isMicActive,
+                    rotateOnHover: false,
                     help: meetingKit.isMicMuted ? "Unmute Microphones" : "Mute All Microphones"
                 ) {
                     NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
                     _ = meetingKit.toggleMicMute()
                 }
-                headerIconButton(
+                HeaderIconButton(
                     symbol: meetingKit.isCameraActive ? "video.fill" : "video.slash",
-                    tint: meetingKit.isCameraActive ? .green : .white.opacity(0.72),
-                    background: meetingKit.isCameraActive ? Color.green.opacity(0.18) : Color.white.opacity(0.10),
+                    baseTint: meetingKit.isCameraActive ? .green : .white.opacity(0.75),
+                    hoverTint: meetingKit.isCameraActive ? .green : .cyan,
+                    isActive: meetingKit.isCameraActive,
+                    rotateOnHover: false,
                     help: meetingKit.cameraStatusTooltip
                 ) {
                     meetingKit.openCameraPrivacySettings()
                 }
-                headerIconButton(
+                HeaderIconButton(
                     symbol: "magnifyingglass",
-                    tint: .white.opacity(0.82),
-                    background: Color.white.opacity(0.10),
+                    baseTint: .white.opacity(0.82),
+                    hoverTint: .indigo,
+                    isActive: false,
+                    rotateOnHover: false,
                     help: "Quick Actions (⌃⌥K)"
                 ) {
                     model.showSettings = false
                     onCloseHost?()
                     model.onOpenCommandPalette?()
                 }
-                Button {
+                HeaderIconButton(
+                    symbol: model.showBattery ? "xmark" : "ellipsis",
+                    baseTint: .white.opacity(0.82),
+                    hoverTint: .purple,
+                    isActive: model.hasAvailableUpdate && !model.showBattery,
+                    badgeColor: (model.hasAvailableUpdate && !model.showBattery) ? .mint : nil,
+                    rotateOnHover: !model.showBattery,
+                    help: model.showBattery ? "Back to Live Activities" : "Open Settings"
+                ) {
                     if model.showBattery {
                         withAnimation(drawerAnimation) {
                             model.showBattery = false
@@ -236,26 +250,15 @@ struct ActivityPanel: View {
                     model.showSettings = false
                     onCloseHost?()
                     SettingsWindow.shared.show(model)
-                } label: {
-                    Image(systemName: model.showBattery ? "xmark" : "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
-                        .frame(width: 24, height: 24)
-                        .background(.white.opacity(0.10), in: Circle())
-                        .overlay(alignment: .topTrailing) {
-                            if model.hasAvailableUpdate && !model.showBattery {
-                                Circle()
-                                    .fill(.mint)
-                                    .frame(width: 6, height: 6)
-                                    .offset(x: 1, y: -1)
-                            }
-                        }
                 }
-                .buttonStyle(PressStyle())
-                .focusEffectDisabled()
-                .help(model.showBattery ? "Back to Live Activities" : "Open Settings")
-                .accessibilityLabel(model.showBattery ? "Back to Live Activities" : "Open Settings")
-                QuitHeaderButton {
+                HeaderIconButton(
+                    symbol: "power",
+                    baseTint: .white.opacity(0.75),
+                    hoverTint: .red,
+                    isActive: false,
+                    rotateOnHover: false,
+                    help: "Quit Dynamic Pill"
+                ) {
                     if let quit = model.onRequestQuit {
                         quit()
                     } else {
@@ -266,9 +269,13 @@ struct ActivityPanel: View {
             .padding(.bottom, 8)
 
             if model.showBattery && battery.hasBattery {
-                GalaxyBatteryRow(buds: model.buds)
-                BatteryControlSection(battery: battery)
-                    .transition(.opacity)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        GalaxyBatteryRow(buds: model.buds)
+                        BatteryControlSection(battery: battery)
+                    }
+                }
+                .transition(.opacity)
             } else {
                 if updater.shouldShowBanner {
                     UpdateBannerSection(updater: updater)
@@ -285,60 +292,62 @@ struct ActivityPanel: View {
                 tabBar
                     .padding(.bottom, 8)
 
-                ZStack(alignment: .top) {
-                    switch model.selectedTab {
-                    case .music:
-                        VStack(spacing: 0) {
-                            PlayerSection(
-                                mediaController: model.media,
-                                levels: levels,
-                                lyrics: model.lyrics,
-                                lyricsEnabled: model.lyricsEnabled,
-                                onToggleLyrics: { model.toggleLyrics() }
-                            )
-                            LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
-                                VStack(spacing: 0) {
-                                    separator
-                                    InlineLyricsSection(
-                                        media: model.media,
-                                        lyrics: model.lyrics,
-                                        onTogglePin: { model.toggleLyricsPin() },
-                                        onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
-                                    )
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack(alignment: .top) {
+                        switch model.selectedTab {
+                        case .music:
+                            VStack(spacing: 0) {
+                                PlayerSection(
+                                    mediaController: model.media,
+                                    levels: levels,
+                                    lyrics: model.lyrics,
+                                    lyricsEnabled: model.lyricsEnabled,
+                                    onToggleLyrics: { model.toggleLyrics() }
+                                )
+                                LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
+                                    VStack(spacing: 0) {
+                                        separator
+                                        InlineLyricsSection(
+                                            media: model.media,
+                                            lyrics: model.lyrics,
+                                            onTogglePin: { model.toggleLyricsPin() },
+                                            onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
+                                        )
+                                    }
                                 }
                             }
+                            .id("tab-music")
+                            .transition(tabTransition)
+
+                        case .fileTray:
+                            FileSection(
+                                trayManager: model.tray,
+                                airDrop: model.airDrop,
+                                receipts: receipts,
+                                clipboard: model.clipboard,
+                                targeted: targeted,
+                                pinTray: pinTray
+                            )
+                                .padding(11)
+                                .background { tabCardBackground }
+                                .id("tab-fileTray")
+                                .transition(tabTransition)
+
+                        case .clock:
+                            ClockSection(clock: model.clock, controls: model.clockControls)
+                                .padding(11)
+                                .background { tabCardBackground }
+                                .id("tab-clock")
+                                .transition(tabTransition)
                         }
-                        .id("tab-music")
-                        .transition(tabTransition)
-
-                    case .fileTray:
-                        FileSection(
-                            trayManager: model.tray,
-                            airDrop: model.airDrop,
-                            receipts: receipts,
-                            clipboard: model.clipboard,
-                            targeted: targeted,
-                            pinTray: pinTray
-                        )
-                            .padding(11)
-                            .background { tabCardBackground }
-                            .id("tab-fileTray")
-                            .transition(tabTransition)
-
-                    case .clock:
-                        ClockSection(clock: model.clock, controls: model.clockControls)
-                            .padding(11)
-                            .background { tabCardBackground }
-                            .id("tab-clock")
-                            .transition(tabTransition)
                     }
-                }
-                .clipped()
+                    .clipped()
 
-                if !media.state.isPlaying && !media.state.hasMedia {
-                    idleQuickHub
-                        .padding(.top, 7)
-                        .transition(.opacity)
+                    if !media.state.isPlaying && !media.state.hasMedia {
+                        idleQuickHub
+                            .padding(.top, 7)
+                            .transition(.opacity)
+                    }
                 }
             }
         }
@@ -499,26 +508,6 @@ struct ActivityPanel: View {
                 keepAwake.toggle()
             }
         }
-    }
-
-    private func headerIconButton(
-        symbol: String,
-        tint: Color,
-        background: Color,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 24, height: 24)
-                .background(background, in: Circle())
-        }
-        .buttonStyle(PressStyle())
-        .focusEffectDisabled()
-        .help(help)
-        .accessibilityLabel(help)
     }
 
     private func quickHubPill(_ title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1059,11 +1048,33 @@ private struct PlayerSection: View {
                             .scaleEffect(46.0 / 55.0)
                             .frame(width: 46, height: 46)
                         VStack(alignment: .leading, spacing: 2) {
-                            RollingTrackTitle(
-                                text: state.hasMedia ? state.title : mediaController.musicAccessDenied ? "Allow Music access" : "Not Playing",
-                                hovered: isHoveringHeader,
-                                reduceMotion: reduceMotion
-                            )
+                            HStack(spacing: 5) {
+                                RollingTrackTitle(
+                                    text: state.hasMedia ? state.title : mediaController.musicAccessDenied ? "Allow Music access" : "Not Playing",
+                                    hovered: isHoveringHeader,
+                                    reduceMotion: reduceMotion
+                                )
+                                if let platform = mediaController.currentPlatformTheme {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: platform.symbol)
+                                            .font(.system(size: 8.5, weight: .bold))
+                                        Text(platform.displayName)
+                                            .font(.system(size: 9, weight: .bold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        LinearGradient(
+                                            colors: [platform.primaryColor.opacity(0.92), platform.secondaryColor.opacity(0.85)],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        ),
+                                        in: Capsule()
+                                    )
+                                    .fixedSize()
+                                }
+                            }
                             if !(mediaController.musicAccessDenied && !state.hasMedia) {
                                 Text(mediaSubtitle)
                                     .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
@@ -1109,9 +1120,38 @@ private struct PlayerSection: View {
                     .foregroundStyle(.white.opacity(0.7))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                 }
+                if let platform = mediaController.currentPlatformTheme {
+                    HStack(spacing: 4) {
+                        Text("Speed")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Spacer(minLength: 4)
+                        ForEach(MediaPlatformTheme.supportedSpeeds, id: \.self) { rate in
+                            let selected = abs(mediaController.playbackSpeed - rate) < 0.01
+                            let label = rate == 1.0 ? "1×" : (rate == 2.0 ? "2×" : String(format: "%.2g×", rate))
+                            Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                                mediaController.setPlaybackSpeed(rate)
+                            } label: {
+                                Text(label)
+                                    .font(.system(size: 9.5, weight: selected ? .bold : .medium, design: .monospaced))
+                                    .foregroundStyle(selected ? .white : .white.opacity(0.68))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(selected ? platform.primaryColor.opacity(0.85) : Color.white.opacity(0.08))
+                                    )
+                            }
+                            .buttonStyle(PressStyle())
+                            .focusEffectDisabled()
+                        }
+                    }
+                    .padding(.top, 2)
+                }
                 ZStack {
                     // Keep the 5 transport buttons dead-centered inside the card.
-                    HStack(spacing: preview ? 36 : (lyricsEnabled ? 8 : 16)) {
+                    HStack(spacing: preview ? 36 : (lyricsEnabled && mediaController.currentPlatformTheme == nil ? 10 : 16)) {
                         controlButton(systemName: "backward.fill", size: preview ? 21 : 15) {
                             mediaController.previousTrack()
                         }.help("Previous track")
@@ -1128,23 +1168,15 @@ private struct PlayerSection: View {
                             mediaController.nextTrack()
                         }.help("Next track")
                     }
-                    if !preview {
-                        HStack(spacing: 2) {
-                            Spacer()
-                            Button {
-                                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                    if !preview && mediaController.currentPlatformTheme == nil {
+                        HStack {
+                            FavoriteTrackButton(
+                                isFavorited: mediaController.isCurrentTrackFavorited,
+                                sourceName: state.sourceAppName
+                            ) {
                                 mediaController.toggleFavorite()
-                            } label: {
-                                Image(systemName: mediaController.isCurrentTrackFavorited ? "heart.fill" : "heart")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(mediaController.isCurrentTrackFavorited ? Color.pink : Color.white.opacity(0.72))
-                                    .frame(width: 26, height: 26)
-                                    .contentShape(Circle())
                             }
-                            .buttonStyle(PressStyle())
-                            .focusEffectDisabled()
-                            .help(state.sourceBundleID == PlaybackDeck.music ? (mediaController.isCurrentTrackFavorited ? "Remove Favorite" : "Favorite Track") : "Favorite works with Apple Music")
-                            .accessibilityLabel(mediaController.isCurrentTrackFavorited ? "Remove Favorite" : "Favorite Track")
+                            Spacer()
                             if lyricsEnabled {
                                 lyricsButton
                             }
@@ -1169,13 +1201,28 @@ private struct PlayerSection: View {
         .padding(preview ? 16 : 12)
         .background {
             let cardShape = RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous)
-            cardShape
-                .fill(mediaController.otherPlayers.isEmpty
-                      ? Color.white.opacity(preview ? 0.04 : 0.075)
-                      : Color(red: 0.15, green: 0.19, blue: 0.23).opacity(0.88))
-                .overlay(
-                    cardShape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6)
+            ZStack {
+                cardShape
+                    .fill(mediaController.otherPlayers.isEmpty
+                          ? Color.white.opacity(preview ? 0.04 : 0.075)
+                          : Color(red: 0.15, green: 0.19, blue: 0.23).opacity(0.88))
+                if let platform = mediaController.currentPlatformTheme {
+                    cardShape
+                        .fill(
+                            LinearGradient(
+                                colors: [platform.primaryColor.opacity(0.22), platform.secondaryColor.opacity(0.10), .clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                }
+            }
+            .overlay(
+                cardShape.strokeBorder(
+                    mediaController.currentPlatformTheme?.primaryColor.opacity(0.32) ?? .white.opacity(0.11),
+                    lineWidth: 0.7
                 )
+            )
         }
         .onChange(of: state.sourceBundleID) { _, _ in
             dragProgress = nil
@@ -1460,7 +1507,17 @@ private struct FileSection: View {
     var body: some View {
         VStack(spacing: 9) {
             HStack(spacing: 6) {
-                Text("File Tray").font(.system(size: 13.5, weight: .semibold))
+                HStack(spacing: 5) {
+                    Text("File Tray").font(.system(size: 13.5, weight: .semibold))
+                    if !trayManager.items.isEmpty {
+                        Text("\(trayManager.items.count)")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.cyan)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.cyan.opacity(0.16), in: Capsule())
+                    }
+                }
                 Spacer(minLength: 0)
                 if !trayManager.items.isEmpty {
                     Button("Clear") { trayManager.clearAll() }.disabled(trayManager.importing)
@@ -1475,6 +1532,14 @@ private struct FileSection: View {
                         .frame(width: 24, height: 24)
                         .foregroundStyle(showClipboard ? Color.cyan : Color.white.opacity(0.8))
                         .background(showClipboard ? Color.cyan.opacity(0.16) : Color.white.opacity(0.09), in: Circle())
+                        .overlay(alignment: .topTrailing) {
+                            if !clipboard.entries.isEmpty && !showClipboard {
+                                Circle()
+                                    .fill(Color.cyan)
+                                    .frame(width: 5.5, height: 5.5)
+                                    .offset(x: 1, y: -1)
+                            }
+                        }
                 }
                 .help("Searchable Clipboard History (password-manager safe)")
                 .accessibilityLabel("Toggle Clipboard History")
@@ -1496,7 +1561,8 @@ private struct FileSection: View {
                     }
                     .foregroundStyle(.cyan)
                     .padding(.horizontal, 9).frame(height: 24)
-                    .background(.cyan.opacity(0.12), in: Capsule())
+                    .background(.cyan.opacity(0.16), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.32), lineWidth: 0.6))
                 }
                 .disabled(airDrop.isPresenting || trayManager.importing)
             }
@@ -1509,12 +1575,30 @@ private struct FileSection: View {
             }
 
             if trayManager.items.isEmpty {
-                Label(targeted ? "Release to add files" : "Drop files here or on the pill", systemImage: "tray.and.arrow.down")
-                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.58))
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(maxWidth: .infinity).frame(height: 44)
-                    .background(.white.opacity(0.033), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [4, 4])) }
+                VStack(spacing: 4) {
+                    Image(systemName: "tray.and.arrow.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.65))
+                        .scaleEffect(targeted && !reduceMotion ? 1.18 : 1.0)
+                    Text(targeted ? "Release to stage files" : "Drop files here or on the notch")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.82))
+                    Text("Drag to stage · right-click to convert, zip, or GIF")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.46))
+                }
+                .frame(maxWidth: .infinity).frame(height: 68)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(targeted ? Color.cyan.opacity(0.10) : .white.opacity(0.035))
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            targeted ? Color.cyan.opacity(0.75) : .white.opacity(0.18),
+                            style: StrokeStyle(lineWidth: targeted ? 1.4 : 1, dash: [4, 4])
+                        )
+                }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1738,23 +1822,83 @@ private struct FileSection: View {
     }
 
 }
-private struct QuitHeaderButton: View {
+private struct HeaderIconButton: View {
+    let symbol: String
+    let baseTint: Color
+    let hoverTint: Color
+    let isActive: Bool
+    var badgeColor: Color? = nil
+    let rotateOnHover: Bool
+    let help: String
     let action: () -> Void
+
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let tint = hovering ? hoverTint : baseTint
+        let bgAlpha: Double = hovering ? 0.24 : (isActive ? 0.18 : 0.10)
+        let borderAlpha: Double = hovering ? 0.65 : (isActive ? 0.35 : 0.08)
         Button(action: action) {
-            Image(systemName: "power")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(hovering ? Color.red : Color.white.opacity(0.72))
-                .frame(width: 24, height: 24)
-                .background(hovering ? Color.red.opacity(0.18) : Color.white.opacity(0.10), in: Circle())
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .rotationEffect(.degrees(rotateOnHover && hovering && !reduceMotion ? 90 : 0))
+                .frame(width: 26, height: 26)
+                .background((hovering ? hoverTint : (isActive ? baseTint : Color.white)).opacity(bgAlpha), in: Circle())
+                .overlay(
+                    Circle().strokeBorder((hovering ? hoverTint : baseTint).opacity(borderAlpha), lineWidth: 0.7)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if let badgeColor {
+                        Circle()
+                            .fill(badgeColor)
+                            .frame(width: 6, height: 6)
+                            .offset(x: 1, y: -1)
+                    }
+                }
+                .scaleEffect(hovering && !reduceMotion ? 1.13 : 1.0)
         }
         .buttonStyle(PressStyle())
         .focusEffectDisabled()
         .onHover { hovering = $0 }
-        .help("Quit Dynamic Pill")
-        .accessibilityLabel("Quit Dynamic Pill")
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68), value: hovering)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+private struct FavoriteTrackButton: View {
+    let isFavorited: Bool
+    let sourceName: String
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+            action()
+        } label: {
+            Image(systemName: isFavorited ? "heart.fill" : "heart")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(isFavorited || hovering ? Color.pink : Color.white.opacity(0.75))
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle().fill((isFavorited || hovering ? Color.pink : Color.white).opacity(isFavorited ? 0.20 : (hovering ? 0.16 : 0.08)))
+                )
+                .overlay(
+                    Circle().strokeBorder(isFavorited || hovering ? Color.pink.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.7)
+                )
+                .scaleEffect(hovering && !reduceMotion ? 1.12 : 1.0)
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
+        .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.68), value: hovering)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62), value: isFavorited)
+        .help(isFavorited ? "Remove from Favorites" : (sourceName.isEmpty ? "Favorite Track" : "Favorite in \(sourceName)"))
+        .accessibilityLabel(isFavorited ? "Remove Favorite" : "Favorite Track")
     }
 }
 

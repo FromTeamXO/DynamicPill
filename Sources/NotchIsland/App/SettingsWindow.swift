@@ -36,13 +36,41 @@ final class SettingsWindow {
             switch self {
             case .welcome: return "sparkles"
             case .actions: return "magnifyingglass"
-            case .general: return "gearshape"
+            case .general: return "gearshape.fill"
             case .notch: return "rectangle.topthird.inset.filled"
-            case .modules: return "square.grid.2x2"
+            case .modules: return "square.grid.2x2.fill"
             case .utilities: return "wand.and.stars"
-            case .controls: return "keyboard"
+            case .controls: return "keyboard.fill"
             case .powerAudio: return "battery.100.bolt"
-            case .about: return "info.circle"
+            case .about: return "info.circle.fill"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .welcome: return "Set up permissions, display layout, and discover Dynamic Pill."
+            case .actions: return "Search and run every Dynamic Pill command without memorizing shortcuts."
+            case .general: return "Choose where Dynamic Pill lives, how it orders items, and Dock behavior."
+            case .notch: return "Calibrate notch geometry, wing padding, waveform glow, and splash reveal."
+            case .modules: return "Enable, pin, reorder, or detach individual workspace modules."
+            case .utilities: return "Clipboard OCR, screenshots, downloads, alerts, snippets, and pinned apps."
+            case .controls: return "Configure shortcuts, Knock gesture, HUD styles, and trackpad swipes."
+            case .powerAudio: return "Manage Keep Awake, audio outputs, battery alerts, and peripherals."
+            case .about: return "Version details, software updates, and app lifecycle controls."
+            }
+        }
+
+        var badgeColors: [Color] {
+            switch self {
+            case .welcome: return [Color(red: 0.14, green: 0.78, blue: 0.90), Color(red: 0.34, green: 0.42, blue: 0.95)]
+            case .actions: return [Color(red: 0.18, green: 0.56, blue: 0.98), Color(red: 0.08, green: 0.36, blue: 0.85)]
+            case .general: return [Color(red: 0.50, green: 0.54, blue: 0.60), Color(red: 0.30, green: 0.33, blue: 0.38)]
+            case .notch: return [Color(red: 0.10, green: 0.76, blue: 0.72), Color(red: 0.05, green: 0.52, blue: 0.62)]
+            case .modules: return [Color(red: 0.98, green: 0.60, blue: 0.16), Color(red: 0.92, green: 0.38, blue: 0.10)]
+            case .utilities: return [Color(red: 0.92, green: 0.32, blue: 0.66), Color(red: 0.58, green: 0.28, blue: 0.92)]
+            case .controls: return [Color(red: 0.42, green: 0.44, blue: 0.96), Color(red: 0.28, green: 0.26, blue: 0.80)]
+            case .powerAudio: return [Color(red: 0.22, green: 0.80, blue: 0.44), Color(red: 0.08, green: 0.60, blue: 0.34)]
+            case .about: return [Color(red: 0.34, green: 0.54, blue: 0.76), Color(red: 0.22, green: 0.34, blue: 0.50)]
             }
         }
     }
@@ -126,9 +154,17 @@ private struct SettingsRootView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(state.selectedPane.title)
-                        .font(.system(size: 20, weight: .bold))
-                        .padding(.bottom, 2)
+                    HStack(spacing: 12) {
+                        SettingsPaneBadge(pane: state.selectedPane, size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(state.selectedPane.title)
+                                .font(.system(size: 20, weight: .bold))
+                            Text(state.selectedPane.subtitle)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.white.opacity(0.60))
+                        }
+                    }
+                    .padding(.bottom, 2)
 
                     switch state.selectedPane {
                     case .welcome:
@@ -204,29 +240,15 @@ private struct SettingsRootView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(SettingsWindow.Pane.allCases) { pane in
-                let selected = state.selectedPane == pane
-                Button {
-                    state.selectedPane = pane
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: pane.symbol)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(selected ? .mint : .white.opacity(0.68))
-                            .frame(width: 20)
-                        Text(pane.title)
-                            .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? .white : .white.opacity(0.78))
-                        Spacer(minLength: 0)
+                SettingsSidebarRow(
+                    pane: pane,
+                    isSelected: state.selectedPane == pane,
+                    onSelect: {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            state.selectedPane = pane
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(selected ? Color.white.opacity(0.12) : Color.clear)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                )
             }
             Spacer()
         }
@@ -234,30 +256,113 @@ private struct SettingsRootView: View {
     }
 }
 
+private struct SettingsPaneBadge: View {
+    let pane: SettingsWindow.Pane
+    var size: CGFloat = 22
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: pane.badgeColors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .frame(width: size, height: size)
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                    .strokeBorder(.white.opacity(0.24), lineWidth: 0.6)
+            )
+            .overlay(
+                Image(systemName: pane.symbol)
+                    .font(.system(size: size * 0.50, weight: .semibold))
+                    .foregroundStyle(.white)
+            )
+    }
+}
+
+private struct SettingsSidebarRow: View {
+    let pane: SettingsWindow.Pane
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                SettingsPaneBadge(pane: pane, size: 22)
+                    .scaleEffect(isHovering && !isSelected ? 1.06 : 1.0)
+                Text(pane.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? .white : (isHovering ? .white.opacity(0.95) : .white.opacity(0.76)))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.white.opacity(0.14) : (isHovering ? Color.white.opacity(0.06) : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? Color.white.opacity(0.12) : Color.clear, lineWidth: 0.6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) {
+                isHovering = hovering
+            }
+        }
+    }
+}
+
 private struct SettingsCard<Content: View>: View {
     let title: String?
+    let icon: String?
     @ViewBuilder let content: () -> Content
 
-    init(_ title: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+    init(_ title: String? = nil, icon: String? = nil, @ViewBuilder content: @escaping () -> Content) {
         self.title = title
+        self.icon = icon
         self.content = content
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             if let title {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
+                HStack(spacing: 6) {
+                    if let icon {
+                        Image(systemName: icon)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                }
             }
             content()
         }
-        .padding(14)
+        .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(
+            Color.white.opacity(0.052),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.14), .white.opacity(0.05)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.7
+                )
         )
     }
 }
@@ -1414,42 +1519,61 @@ private struct SettingsActionsPane: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(actions) { action in
-                    Button {
-                        action.handler()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: action.systemImage)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(action.isEnabled ? Color.mint : Color.secondary)
-                                .frame(width: 20)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(action.title)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(action.isEnabled ? Color.primary : Color.secondary)
-                                    .lineLimit(1)
-                                if let detail = action.isEnabled ? action.subtitle : (action.disabledReason ?? action.subtitle) {
-                                    Text(detail)
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(action.isEnabled ? Color.secondary : Color.orange.opacity(0.85))
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            if let module = action.moduleID {
-                                Text(module.title)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.white.opacity(0.06), in: Capsule())
-                            }
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!action.isEnabled)
+                    SettingsActionRow(action: action)
                 }
+            }
+        }
+    }
+}
+
+private struct SettingsActionRow: View {
+    let action: WorkspaceAction
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            action.handler()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: action.systemImage)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(action.isEnabled ? Color.mint : Color.secondary)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(action.title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(action.isEnabled ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                    if let detail = action.isEnabled ? action.subtitle : (action.disabledReason ?? action.subtitle) {
+                        Text(detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(action.isEnabled ? Color.secondary : Color.orange.opacity(0.85))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let module = action.moduleID {
+                    Text(module.title)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.white.opacity(0.06), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isHovering && action.isEnabled ? Color.white.opacity(0.08) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!action.isEnabled)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovering = hovering
             }
         }
     }

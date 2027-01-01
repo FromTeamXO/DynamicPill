@@ -97,6 +97,26 @@ enum PlayerCommand {
         }
     }
 
+    static func playbackRateScript(id: String, rate: Double) -> String? {
+        guard webPlayers.contains(id), rate.isFinite, rate >= 0.5, rate <= 2.5 else {
+            return nil
+        }
+        let formatted = String(format: "%.2f", rate)
+        let js = "(()=>{const items=Array.from(document.querySelectorAll('video,audio'));const v=items.find(m=>!m.paused&&!m.ended)||items.find(m=>m.currentSrc);if(!v)return false;v.playbackRate=\(formatted);return Math.abs(v.playbackRate-\(formatted))<0.01})()"
+        let invoke = id == "com.apple.Safari"
+            ? "do JavaScript \"\(js)\" in mediaTab"
+            : "execute mediaTab javascript \"\(js)\""
+        let tab = id == "com.apple.Safari" ? "current tab" : "active tab"
+        return """
+        if application id "\(id)" is not running then return false
+        tell application id "\(id)"
+          if (count of windows) is 0 then return false
+          set mediaTab to \(tab) of front window
+          return \(invoke)
+        end tell
+        """
+    }
+
     static func failure(_ source: String, id: String) -> String? {
         let code = run(source)
         if code == 0 { return nil }
