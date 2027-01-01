@@ -36,7 +36,9 @@ final class NotchOverlayHost: ActivityHost {
     private let powerLifecycle: SystemPowerLifecycle
     private let liquidSplash = LiquidSplashOverlayController()
     private let underNotchWave = UnderNotchWaveformController()
+    private let bluetoothAlert = BluetoothAlertOverlayController()
     private let revealState = ExpandedRevealState()
+    private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
     private var expandedPanel: NotchExpandedPanel?
     private var expandedDisplayID: UInt32?
@@ -79,6 +81,8 @@ final class NotchOverlayHost: ActivityHost {
         stopVisualizerTimer()
         liquidSplash.cancel()
         underNotchWave.hide()
+        bluetoothAlert.hide()
+        lastHeadphoneShown = nil
         hidePanel()
         for panel in capsulePanels.values {
             panel.orderOut(nil)
@@ -121,6 +125,7 @@ final class NotchOverlayHost: ActivityHost {
             stopHoverExitMonitor()
         }
         underNotchWave.hide()
+        bluetoothAlert.hide()
 
         let wasClosed = stateMachine.phase == .closed
         let metrics = resolvedMetrics(for: targetDisplay)
@@ -136,7 +141,7 @@ final class NotchOverlayHost: ActivityHost {
         if wasClosed,
            !reducedMotion,
            model.workspace.liquidRevealEnabled,
-           reason == .click || reason == .knock || reason == .shortcut,
+           reason == .click || reason == .knock || reason == .shortcut || reason == .hover,
            let theme = LiquidGlowTheme.forStyle(model.workspace.liquidGlowStyle),
            let screen = DisplayResolver.screen(for: targetDisplay.id) {
             revealState.isRevealed = false
@@ -157,6 +162,9 @@ final class NotchOverlayHost: ActivityHost {
                 self.installPanelMonitors()
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
                     self.revealState.isRevealed = true
+                }
+                if !self.isPinnedByClick && !self.isPointerOverCapsule {
+                    self.startHoverExitMonitor()
                 }
             }
         } else {
@@ -181,6 +189,7 @@ final class NotchOverlayHost: ActivityHost {
         removePanelMonitors()
         syncVisualizerTimer()
         syncUnderNotchWaveform()
+        syncBluetoothAlert()
     }
 
     func previewLiquidReveal() {
@@ -237,7 +246,7 @@ final class NotchOverlayHost: ActivityHost {
         } else {
             hoverOpenTask?.cancel()
             hoverOpenTask = nil
-            if stateMachine.isExpanded && !isPinnedByClick {
+            if stateMachine.isExpanded && !isPinnedByClick && pendingRevealTask == nil {
                 startHoverExitMonitor()
             }
         }
@@ -299,12 +308,15 @@ final class NotchOverlayHost: ActivityHost {
             stopVisualizerTimer()
             liquidSplash.cancel()
             underNotchWave.hide()
+            bluetoothAlert.hide()
+            lastHeadphoneShown = nil
             hidePanel()
             for panel in capsulePanels.values { panel.orderOut(nil) }
         } else {
             rebuildCapsules()
             syncVisualizerTimer()
             syncUnderNotchWaveform()
+            syncBluetoothAlert()
         }
     }
 
@@ -340,6 +352,7 @@ final class NotchOverlayHost: ActivityHost {
             .sink { [weak self] _ in
                 self?.repositionCapsules()
                 self?.syncVisualizerTimer()
+                self?.syncBluetoothAlert()
             }
             .store(in: &cancellables)
 
@@ -380,6 +393,7 @@ final class NotchOverlayHost: ActivityHost {
             && !isFullscreenHidden
             && !powerLifecycle.isSuspended
             && !stateMachine.isExpanded
+            && model.compact.headphone == nil
             && model.workspace.isEnabled(.music)
             && model.workspace.underNotchWaveformEnabled
             && model.media.state.isPlaying
@@ -490,6 +504,7 @@ final class NotchOverlayHost: ActivityHost {
         }
         updateFullscreenVisibility()
         syncUnderNotchWaveform()
+        syncBluetoothAlert()
     }
 
     private func repositionCapsules() {
@@ -504,6 +519,31 @@ final class NotchOverlayHost: ActivityHost {
             }
         }
         syncUnderNotchWaveform()
+        syncBluetoothAlert()
+    }
+
+    private func syncBluetoothAlert() {
+        let canShow = isStarted
+            && !isFullscreenHidden
+            && !powerLifecycle.isSuspended
+            && !stateMachine.isExpanded
+        guard canShow,
+              let connection = model.compact.headphone,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID) else {
+            lastHeadphoneShown = nil
+            bluetoothAlert.hide()
+            return
+        }
+        underNotchWave.hide()
+        guard lastHeadphoneShown != connection else { return }
+        lastHeadphoneShown = connection
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        bluetoothAlert.show(connection: connection, on: targetDisplay, capsuleRect: capsuleRect) { [weak self] in
+            self?.expandedDisplayID = targetDisplay.id
+            self?.showPanel(tab: .music, reason: .click)
+        }
     }
 
     private func updateFullscreenVisibility() {
@@ -779,7 +819,28 @@ private struct NotchCapsuleView: View {
         let hudStyle = model.workspace.altHUDStyle
 
         HStack(spacing: 8) {
-            if let notice = noticeToShow, hudStyle == .notchCapsule {
+            if let headphone = model.compact.headphone {
+                Image(systemName: headphone.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.cyan)
+                Text(headphone.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let battery = headphone.battery {
+                    Text("\(battery)%")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(battery <= 20 ? .red : .green)
+                }
+            } else if let banner = model.compact.batteryBanner {
+                Image(systemName: banner.isConnected ? "bolt.fill" : "battery.50")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(banner.isConnected ? .green : .orange)
+                Text("\(banner.percentage)%")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            } else if let notice = noticeToShow, hudStyle == .notchCapsule {
                 Image(systemName: notice.symbol)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(notice.color)
@@ -883,6 +944,9 @@ private struct NotchCapsuleView: View {
             }
             Button(workspace.hideNotchEnabled ? "Show Notch Bar" : "Hide Notch Bar") {
                 workspace.setHideNotchEnabled(!workspace.hideNotchEnabled)
+            }
+            Button(workspace.underNotchWaveformEnabled ? "Hide Music Wave" : "Show Music Wave") {
+                workspace.setUnderNotchWaveformEnabled(!workspace.underNotchWaveformEnabled)
             }
             Divider()
             Button("Quit Dynamic Pill") {

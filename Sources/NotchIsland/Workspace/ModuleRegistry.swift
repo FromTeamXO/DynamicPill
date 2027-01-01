@@ -466,6 +466,15 @@ enum WorkspaceActionRegistry {
             systemImage: "dial.medium",
             handler: { model.workspace.setAltHUDStyle(nextStyle) }
         ))
+        list.append(WorkspaceAction(
+            id: "music.toggleUnderNotchWave",
+            title: model.workspace.underNotchWaveformEnabled ? "Hide Under-Notch Music Wave" : "Show Under-Notch Music Wave",
+            subtitle: "Toggle reactive light-bars along the bottom edge of the notch",
+            moduleID: .music,
+            keywords: ["wave", "waveform", "music", "light", "notch", "visualizer"],
+            systemImage: "waveform",
+            handler: { model.workspace.setUnderNotchWaveformEnabled(!model.workspace.underNotchWaveformEnabled) }
+        ))
 
         // Audio output switching
         for device in model.audioOutputs.devices {
