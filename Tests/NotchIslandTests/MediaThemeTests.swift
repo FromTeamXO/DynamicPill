@@ -171,22 +171,4 @@ struct MediaThemeTests {
         let safariMsg = PlayerCommand.friendlyErrorMessage(code: 8, id: "com.apple.Safari")
         #expect(safariMsg.contains("Allow JavaScript from Apple Events"))
     }
-
-    @Test("WorkspacePreferences persists notchViewStyle")
-    @MainActor
-    func notchViewStylePersistence() {
-        let suiteName = "com.dev.NotchIsland.tests.viewstyle.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let prefs = WorkspacePreferences(defaults: defaults)
-        #expect(prefs.notchViewStyle == .extended)
-
-        prefs.setNotchViewStyle(.compact)
-        #expect(prefs.notchViewStyle == .compact)
-
-        let reloaded = WorkspacePreferences(defaults: defaults)
-        #expect(reloaded.notchViewStyle == .compact)
-    }
 }

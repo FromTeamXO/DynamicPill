@@ -27,6 +27,7 @@ private final class NotchExpandedPanel: NSPanel {
 @MainActor
 private final class ExpandedRevealState: ObservableObject {
     @Published var isRevealed = true
+    @Published var isAppsDockOpen = false
 }
 
 @MainActor
@@ -37,6 +38,7 @@ final class NotchOverlayHost: ActivityHost {
     private let liquidSplash = LiquidSplashOverlayController()
     private let underNotchWave = UnderNotchWaveformController()
     private let bluetoothAlert = BluetoothAlertOverlayController()
+    private let appsDock = PinnedAppsSideDockController()
     private let revealState = ExpandedRevealState()
     private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
@@ -84,6 +86,8 @@ final class NotchOverlayHost: ActivityHost {
         liquidSplash.cancel()
         underNotchWave.hide()
         bluetoothAlert.hide()
+        appsDock.hide()
+        revealState.isAppsDockOpen = false
         lastHeadphoneShown = nil
         hidePanel()
         for panel in capsulePanels.values {
@@ -195,6 +199,8 @@ final class NotchOverlayHost: ActivityHost {
         let finalize: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             self.revealState.isRevealed = false
+            self.revealState.isAppsDockOpen = false
+            self.appsDock.hide()
             self.liquidSplash.cancel()
             self.expandedPanel?.orderOut(nil)
             self.model.media.panelVisible = false
@@ -327,6 +333,33 @@ final class NotchOverlayHost: ActivityHost {
         togglePanel(reason: .knock)
     }
 
+    func toggleAppsDock() {
+        guard stateMachine.isExpanded,
+              let panel = expandedPanel,
+              let display = resolveTargetDisplay(for: expandedDisplayID) else { return }
+        if revealState.isAppsDockOpen {
+            revealState.isAppsDockOpen = false
+            appsDock.hide()
+        } else {
+            isPinnedByClick = true
+            stopHoverExitMonitor()
+            revealState.isAppsDockOpen = true
+            appsDock.show(
+                apps: model.snippets.pinnedApps,
+                islandFrame: panel.frame,
+                on: display,
+                onLaunch: { [weak self] app in
+                    self?.model.snippets.openApp(app)
+                },
+                onAddApps: { [weak self] in
+                    guard let self else { return }
+                    self.hidePanel()
+                    SettingsWindow.shared.show(self.model, initialPane: .utilities)
+                }
+            )
+        }
+    }
+
     func handlePowerSuspended(_ suspended: Bool) {
         guard isStarted else { return }
         if suspended {
@@ -338,6 +371,8 @@ final class NotchOverlayHost: ActivityHost {
             liquidSplash.cancel()
             underNotchWave.hide()
             bluetoothAlert.hide()
+            appsDock.hide()
+            revealState.isAppsDockOpen = false
             lastHeadphoneShown = nil
             hidePanel()
             for panel in capsulePanels.values { panel.orderOut(nil) }
@@ -430,14 +465,14 @@ final class NotchOverlayHost: ActivityHost {
             }
             .store(in: &cancellables)
 
-        model.workspace.$notchViewStyle
+        model.snippets.$pinnedApps
             .dropFirst()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self, self.stateMachine.isExpanded,
+            .sink { [weak self] apps in
+                guard let self, self.revealState.isAppsDockOpen,
                       let panel = self.expandedPanel,
                       let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
-                self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
+                self.appsDock.update(apps: apps, islandFrame: panel.frame, on: display)
             }
             .store(in: &cancellables)
 
@@ -689,15 +724,13 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo, animated: Bool = false) {
-        let isCompact = model.workspace.notchViewStyle == .compact
-        let panelWidth: CGFloat = isCompact ? 352 : CGFloat(model.workspace.panelWidth)
+        let panelWidth = CGFloat(model.workspace.panelWidth)
         let preferredHeight = CGFloat(model.workspace.panelHeight)
-        let lyricsOpen = !isCompact
-            && model.selectedTab == .music
+        let lyricsOpen = model.selectedTab == .music
             && model.lyricsEnabled
             && model.lyrics.isPanelOpen
             && model.media.currentPlatformTheme == nil
-        let platformExtra: CGFloat = (!isCompact && model.selectedTab == .music && model.media.currentPlatformTheme != nil) ? 44 : 0
+        let platformExtra: CGFloat = (model.selectedTab == .music && model.media.currentPlatformTheme != nil) ? 44 : 0
         let lyricsExtra: CGFloat
         if lyricsOpen {
             if case .loaded(let track) = model.lyrics.phase, !track.isEmpty, !track.instrumental {
@@ -712,12 +745,7 @@ final class NotchOverlayHost: ActivityHost {
         let hosting = panel.contentView as? NSHostingView<AnyView>
         hosting?.layoutSubtreeIfNeeded()
         let fittedHeight = hosting?.fittingSize.height ?? 0
-        let targetHeight: CGFloat
-        if isCompact {
-            targetHeight = min(max(fittedHeight, 56), 140)
-        } else {
-            targetHeight = min(max(max(fittedHeight, preferredHeight + lyricsExtra + platformExtra), 190), maxHeight)
-        }
+        let targetHeight = min(max(max(fittedHeight, preferredHeight + lyricsExtra + platformExtra), 190), maxHeight)
         let panelSize = CGSize(width: panelWidth, height: targetHeight)
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
@@ -739,6 +767,9 @@ final class NotchOverlayHost: ActivityHost {
             }
         } else {
             panel.setFrame(targetFrame, display: true)
+        }
+        if revealState.isAppsDockOpen {
+            appsDock.update(apps: model.snippets.pinnedApps, islandFrame: targetFrame, on: targetDisplay)
         }
     }
 
@@ -764,6 +795,7 @@ final class NotchOverlayHost: ActivityHost {
             revealState: revealState,
             pinTray: { [weak self] in self?.keepPanelPinned(true) },
             onCloseHost: { [weak self] in self?.hidePanel() },
+            onToggleAppsDock: { [weak self] in self?.toggleAppsDock() },
             onResize: { [weak self] width, height in
                 guard let self, let panel = self.expandedPanel,
                       let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
@@ -795,6 +827,7 @@ final class NotchOverlayHost: ActivityHost {
                 guard let self, let panel = self.expandedPanel, panel.isVisible else { return }
                 let mouse = NSEvent.mouseLocation
                 if panel.frame.contains(mouse) { return }
+                if let dockFrame = self.appsDock.currentFrame, dockFrame.contains(mouse) { return }
                 if self.capsulePanels.values.contains(where: { $0.frame.contains(mouse) }) { return }
                 self.hidePanel()
             }
@@ -846,6 +879,7 @@ private struct ResizableExpandedPanelView: View {
     let levels: MusicLevels
     let pinTray: () -> Void
     let onCloseHost: () -> Void
+    let onToggleAppsDock: () -> Void
     let onResize: (CGFloat, CGFloat) -> Void
 
     @State private var dragStartSize: CGSize?
@@ -856,6 +890,7 @@ private struct ResizableExpandedPanelView: View {
         revealState: ExpandedRevealState,
         pinTray: @escaping () -> Void,
         onCloseHost: @escaping () -> Void,
+        onToggleAppsDock: @escaping () -> Void,
         onResize: @escaping (CGFloat, CGFloat) -> Void
     ) {
         self.model = model
@@ -864,29 +899,22 @@ private struct ResizableExpandedPanelView: View {
         self.levels = levels
         self.pinTray = pinTray
         self.onCloseHost = onCloseHost
+        self.onToggleAppsDock = onToggleAppsDock
         self.onResize = onResize
     }
 
     var body: some View {
-        if workspace.notchViewStyle == .compact {
-            CompactPillBarView(
-                model: model,
-                levels: levels,
-                onExpandExtended: {
-                    workspace.setNotchViewStyle(.extended)
-                },
-                onOpenTab: { tab in
-                    model.selectTab(tab)
-                    workspace.setNotchViewStyle(.extended)
-                }
-            )
-            .opacity(revealState.isRevealed ? 1 : 0)
-            .scaleEffect(x: revealState.isRevealed ? 1 : 0.91, y: revealState.isRevealed ? 1 : 0.85, anchor: .top)
-            .offset(y: revealState.isRevealed ? 0 : -8)
-        } else {
         let width = CGFloat(workspace.panelWidth)
         let minHeight = CGFloat(workspace.panelHeight)
-        ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray, onCloseHost: onCloseHost)
+        ActivityPanel(
+            model: model,
+            levels: levels,
+            panelWidth: width,
+            isAppsDockOpen: revealState.isAppsDockOpen,
+            pinTray: pinTray,
+            onCloseHost: onCloseHost,
+            onToggleAppsDock: onToggleAppsDock
+        )
             .frame(width: width)
             .frame(minHeight: minHeight, alignment: .top)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -920,7 +948,6 @@ private struct ResizableExpandedPanelView: View {
                     .help("Drag to resize panel")
                     .accessibilityLabel("Resize panel")
             }
-        }
     }
 }
 

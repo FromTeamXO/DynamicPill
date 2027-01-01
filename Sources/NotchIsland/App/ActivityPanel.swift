@@ -123,9 +123,21 @@ struct ActivityPanel: View {
     let panelWidth: CGFloat
     let pinTray: () -> Void
     let onCloseHost: (() -> Void)?
-    init(model: ActivityModel, levels: MusicLevels, panelWidth: CGFloat = 342, pinTray: @escaping () -> Void, onCloseHost: (() -> Void)? = nil) {
+    let isAppsDockOpen: Bool
+    let onToggleAppsDock: (() -> Void)?
+    init(
+        model: ActivityModel,
+        levels: MusicLevels,
+        panelWidth: CGFloat = 342,
+        isAppsDockOpen: Bool = false,
+        pinTray: @escaping () -> Void,
+        onCloseHost: (() -> Void)? = nil,
+        onToggleAppsDock: (() -> Void)? = nil
+    ) {
         self.pinTray = pinTray
         self.onCloseHost = onCloseHost
+        self.isAppsDockOpen = isAppsDockOpen
+        self.onToggleAppsDock = onToggleAppsDock
         self.levels = levels
         self.panelWidth = panelWidth
         self.model = model
@@ -194,11 +206,11 @@ struct ActivityPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(model.showBattery ? "Battery" : "Dynamic Pill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 4)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 2)
                 HeaderIconButton(
                     symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
                     baseTint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .white.opacity(0.82)),
@@ -219,6 +231,19 @@ struct ActivityPanel: View {
                     help: meetingKit.cameraStatusTooltip
                 ) {
                     meetingKit.openCameraPrivacySettings()
+                }
+                if let onToggleAppsDock {
+                    HeaderIconButton(
+                        symbol: "square.grid.2x2.fill",
+                        baseTint: isAppsDockOpen ? .cyan : .white.opacity(0.82),
+                        hoverTint: .cyan,
+                        isActive: isAppsDockOpen,
+                        rotateOnHover: false,
+                        help: isAppsDockOpen ? "Close Pinned Apps Dock" : "Open Pinned Apps Dock"
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                        onToggleAppsDock()
+                    }
                 }
                 HeaderIconButton(
                     symbol: "magnifyingglass",
@@ -499,36 +524,21 @@ struct ActivityPanel: View {
     }
 
     private var idleQuickHub: some View {
-        VStack(spacing: 6) {
-            if !model.snippets.pinnedApps.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(model.snippets.pinnedApps) { app in
-                            PinnedAppIconButton(app: app) {
-                                model.snippets.openApp(app)
-                                onCloseHost?()
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                }
+        HStack(spacing: 5) {
+            quickHubPill("Music", symbol: "music.note") {
+                model.media.openPlayer(PlaybackDeck.music)
             }
-            HStack(spacing: 5) {
-                quickHubPill("Music", symbol: "music.note") {
-                    model.media.openPlayer(PlaybackDeck.music)
-                }
-                quickHubPill("Spotify", symbol: "play.circle") {
-                    model.media.openPlayer(PlaybackDeck.spotify)
-                }
-                quickHubPill("Color", symbol: "eyedropper") {
-                    model.pickColor()
-                }
-                quickHubPill(meetingKit.isMicMuted ? "Unmute" : "Mic", symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill", active: meetingKit.isMicMuted) {
-                    _ = meetingKit.toggleMicMute()
-                }
-                quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
-                    keepAwake.toggle()
-                }
+            quickHubPill("Spotify", symbol: "play.circle") {
+                model.media.openPlayer(PlaybackDeck.spotify)
+            }
+            quickHubPill("Color", symbol: "eyedropper") {
+                model.pickColor()
+            }
+            quickHubPill(meetingKit.isMicMuted ? "Unmute" : "Mic", symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill", active: meetingKit.isMicMuted) {
+                _ = meetingKit.toggleMicMute()
+            }
+            quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
+                keepAwake.toggle()
             }
         }
     }
@@ -1877,221 +1887,6 @@ private struct FileSection: View {
     }
 
 }
-struct CompactPillBarView: View {
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var levels: MusicLevels
-    let onExpandExtended: () -> Void
-    let onOpenTab: (ActivityTab) -> Void
-
-    @State private var showPinnedApps = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
-                    onOpenTab(.music)
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.0, green: 0.94, blue: 1.0),
-                                        Color(red: 0.55, green: 0.36, blue: 0.96)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                        Image(systemName: model.media.state.isPlaying ? "waveform" : "music.note")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 30, height: 30)
-                    .shadow(color: Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.35), radius: 5)
-                }
-                .buttonStyle(PressStyle())
-                .help("Open Music")
-
-                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18)
-
-                Button {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
-                    model.media.toggleFavorite()
-                } label: {
-                    Image(systemName: model.media.isCurrentTrackFavorited ? "heart.fill" : "heart")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.pink)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(PressStyle())
-                .help("Favorite current track")
-
-                Button {
-                    onOpenTab(.fileTray)
-                } label: {
-                    Image(systemName: "tray.and.arrow.down.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.cyan)
-                        .frame(width: 26, height: 26)
-                        .overlay(alignment: .topTrailing) {
-                            if !model.tray.items.isEmpty {
-                                Circle().fill(.cyan).frame(width: 6, height: 6).offset(x: 1, y: 1)
-                            }
-                        }
-                }
-                .buttonStyle(PressStyle())
-                .help("Open File Tray")
-
-                Button {
-                    onOpenTab(.music)
-                } label: {
-                    Image(systemName: model.compact.headphone?.symbol ?? "airpodspro")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.mint)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(PressStyle())
-                .help(model.compact.headphone.map { "\($0.name) connected" } ?? "Bluetooth Audio")
-
-                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18)
-
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78)) {
-                        showPinnedApps.toggle()
-                    }
-                } label: {
-                    Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(showPinnedApps ? Color.cyan : Color.orange)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(PressStyle())
-                .help("Pinned Apps Hub")
-
-                Button {
-                    model.pickColor()
-                } label: {
-                    Image(systemName: "eyedropper")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.65, green: 0.45, blue: 1.0))
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(PressStyle())
-                .help("Pick Color (#HEX)")
-
-                Spacer(minLength: 2)
-
-                Button(action: onExpandExtended) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }
-                .buttonStyle(PressStyle())
-                .help("Switch to Extended View")
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 48)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color(red: 0.06, green: 0.07, blue: 0.11).opacity(0.96))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.0, green: 0.94, blue: 1.0),
-                                Color(red: 0.55, green: 0.36, blue: 0.96),
-                                Color(red: 1.0, green: 0.18, blue: 0.58)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        lineWidth: 1.15
-                    )
-            )
-
-            if showPinnedApps {
-                Group {
-                    if model.snippets.pinnedApps.isEmpty {
-                        Text("Add pinned apps in Settings → Utilities")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(model.snippets.pinnedApps) { app in
-                                    Button {
-                                        model.snippets.openApp(app)
-                                    } label: {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
-                                            .resizable()
-                                            .aspectRatio(contentMode: .fit)
-                                            .frame(width: 28, height: 28)
-                                    }
-                                    .buttonStyle(PressStyle())
-                                    .help("Open \(app.name)")
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(red: 0.07, green: 0.08, blue: 0.12).opacity(0.94))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(.white.opacity(0.14), lineWidth: 0.7)
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .padding(.vertical, 4)
-        .frame(width: 352)
-        .environment(\.colorScheme, .dark)
-        .focusEffectDisabled()
-    }
-}
-
-private struct PinnedAppIconButton: View {
-    let app: PinnedApp
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 24, height: 24)
-                .padding(3)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.white.opacity(hovering ? 0.16 : 0.06))
-                )
-                .scaleEffect(hovering && !reduceMotion ? 1.14 : 1.0)
-        }
-        .buttonStyle(PressStyle())
-        .focusEffectDisabled()
-        .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: hovering)
-        .help("Open \(app.name)")
-        .accessibilityLabel("Open \(app.name)")
-    }
-}
-
 private struct HeaderIconButton: View {
     let symbol: String
     let baseTint: Color

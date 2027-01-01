@@ -137,20 +137,6 @@ public enum AltHUDStyle: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 }
 
-public enum NotchViewStyle: String, CaseIterable, Codable, Sendable, Identifiable {
-    case extended
-    case compact
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .extended: return "Extended View"
-        case .compact: return "Compact Bar"
-        }
-    }
-}
-
 public enum NotchSizePreset: String, CaseIterable, Codable, Sendable, Identifiable {
     case compact
     case balanced
@@ -269,7 +255,6 @@ public final class WorkspacePreferences: ObservableObject {
         static let liquidGlowStyle = "workspace.liquidGlowStyle"
         static let showInDock = "workspace.showInDock"
         static let underNotchWaveformEnabled = "workspace.underNotchWaveformEnabled"
-        static let notchViewStyle = "workspace.notchViewStyle"
         static let legacyAlwaysShowBattery = "alwaysShowBattery"
         static let legacyLyricsEnabled = "lyricsEnabled"
     }
@@ -310,7 +295,6 @@ public final class WorkspacePreferences: ObservableObject {
     @Published public private(set) var liquidGlowStyle: LiquidGlowStyle
     @Published public private(set) var showInDock: Bool
     @Published public private(set) var underNotchWaveformEnabled: Bool
-    @Published public private(set) var notchViewStyle: NotchViewStyle
 
     public init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
@@ -514,13 +498,6 @@ public final class WorkspacePreferences: ObservableObject {
             self.underNotchWaveformEnabled = defaults.bool(forKey: Keys.underNotchWaveformEnabled)
         } else {
             self.underNotchWaveformEnabled = true
-        }
-
-        if let raw = defaults?.string(forKey: Keys.notchViewStyle),
-           let style = NotchViewStyle(rawValue: raw) {
-            self.notchViewStyle = style
-        } else {
-            self.notchViewStyle = .extended
         }
     }
 
@@ -857,12 +834,6 @@ public final class WorkspacePreferences: ObservableObject {
         guard underNotchWaveformEnabled != enabled else { return }
         underNotchWaveformEnabled = enabled
         defaults?.set(enabled, forKey: Keys.underNotchWaveformEnabled)
-    }
-
-    public func setNotchViewStyle(_ style: NotchViewStyle) {
-        guard notchViewStyle != style else { return }
-        notchViewStyle = style
-        defaults?.set(style.rawValue, forKey: Keys.notchViewStyle)
     }
 
     public func resetNotchGeometry(for displayID: UInt32? = nil) {

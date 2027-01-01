@@ -1159,21 +1159,6 @@ private struct SettingsNotchPane: View {
     @ObservedObject var workspace: WorkspacePreferences
 
     var body: some View {
-        SettingsCard("Notch View Style", icon: "rectangle.compress.vertical") {
-            Picker("View style", selection: Binding(
-                get: { workspace.notchViewStyle },
-                set: { workspace.setNotchViewStyle($0) }
-            )) {
-                ForEach(NotchViewStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            }
-            .pickerStyle(.segmented)
-            Text("Compact Bar mirrors the neon pill strip with Waveform, Heart, Shelf, Bluetooth, Eyedropper & 1-tap Pinned Apps Hub.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-
         let displays = DisplayResolver.connectedDisplays()
         let activeDisplay = DisplayResolver.resolve(
             displays: displays,
