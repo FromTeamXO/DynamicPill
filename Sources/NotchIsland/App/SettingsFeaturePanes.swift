@@ -611,6 +611,10 @@ struct SettingsUtilitiesPane: View {
     @ObservedObject var terminal: NotchTerminalController
     @ObservedObject var cameraGuard: CameraGuardController
     @ObservedObject var idleAnimation: IdleNotchAnimationStore
+    @ObservedObject var menuBarSeparator: MenuBarSeparatorController
+    @ObservedObject var systemPulse: SystemPulseController
+    @ObservedObject var screenCapture: ScreenCaptureController
+    @ObservedObject var quietHours: FocusQuietHoursController
 
     @State private var newTitle = ""
     @State private var newTrigger = ""
@@ -636,6 +640,10 @@ struct SettingsUtilitiesPane: View {
         self.terminal = model.terminal
         self.cameraGuard = model.cameraGuard
         self.idleAnimation = model.idleAnimation
+        self.menuBarSeparator = model.menuBarSeparator
+        self.systemPulse = model.systemPulse
+        self.screenCapture = model.screenCapture
+        self.quietHours = model.quietHours
     }
 
     var body: some View {
@@ -823,6 +831,10 @@ struct SettingsUtilitiesPane: View {
         terminalCard
         cameraGuardCard
         idleAnimationCard
+        menuBarHideCard
+        systemPulseCard
+        screenCaptureCard
+        quietHoursCard
     }
 
     private var teleprompterCard: some View {
@@ -1795,6 +1807,221 @@ struct SettingsUtilitiesPane: View {
                     .font(.caption)
                     .foregroundStyle(CyberPalette.neonCoral)
                     .lineLimit(2)
+            }
+        }
+    }
+
+    private var menuBarHideCard: some View {
+        CyberGlassCard(
+            title: "Menu-Bar Icon Hiding",
+            subtitle: "Bartender-style chevron & collapsible separator using public NSStatusItem APIs.",
+            icon: "menubar.rectangle",
+            accent: CyberPalette.auroraCyan,
+            badge: menuBarSeparator.isEnabled ? (menuBarSeparator.iconsHidden ? "HIDDEN" : "SHOWN") : "OFF"
+        ) {
+            CyberToggleRow(
+                icon: "eye.slash",
+                title: "Enable Menu-Bar Separator",
+                subtitle: "Off by default; removes both status items cleanly when turned off.",
+                accent: CyberPalette.auroraCyan,
+                isOn: Binding(
+                    get: { menuBarSeparator.isEnabled },
+                    set: { menuBarSeparator.setEnabled($0) }
+                )
+            )
+
+            if menuBarSeparator.isEnabled {
+                CyberToggleRow(
+                    icon: "chevron.left.to.line",
+                    title: "Hide left icons",
+                    subtitle: "⌘-drag menu-bar icons left of the | separator to collapse them.",
+                    accent: CyberPalette.neonSky,
+                    isOn: Binding(
+                        get: { menuBarSeparator.iconsHidden },
+                        set: { menuBarSeparator.setHidden($0) }
+                    )
+                )
+            } else {
+                Text("Enable to place a | separator and chevron in the menu bar, then ⌘-drag icons left of | to hide them.")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.54))
+            }
+        }
+    }
+
+    private var systemPulseCard: some View {
+        let latest = systemPulse.latest
+        let cpuText = latest.map { "\($0.cpuPercent)%" } ?? "—"
+        let memText = latest.map { "\($0.memoryPercent)%" } ?? "—"
+        let rxText = latest.map { SystemPulseController.formatThroughput(bytesPerSec: $0.rxBytesPerSec) } ?? "0 B/s"
+        let txText = latest.map { SystemPulseController.formatThroughput(bytesPerSec: $0.txBytesPerSec) } ?? "0 B/s"
+
+        return CyberGlassCard(
+            title: "System Pulse",
+            subtitle: "Live CPU, memory, and network stats via Mach & getifaddrs.",
+            icon: "waveform.path.ecg",
+            accent: CyberPalette.neonMint
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(text: "CPU \(cpuText)", color: CyberPalette.neonMint, icon: "cpu")
+                CyberStatusChip(text: "RAM \(memText)", color: CyberPalette.neonSky, icon: "memorychip")
+                CyberStatusChip(text: "Rx \(rxText)", color: CyberPalette.auroraCyan, icon: "arrow.down")
+                CyberStatusChip(text: "Tx \(txText)", color: CyberPalette.neonAmber, icon: "arrow.up")
+                Spacer()
+            }
+
+            HStack {
+                CyberPillButton("Sample Now", icon: "arrow.clockwise", accent: CyberPalette.neonMint, style: .primary) {
+                    systemPulse.sampleNow()
+                }
+                Text("Continuous polling runs only while Tools → Pulse is open.")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.54))
+                Spacer()
+            }
+        }
+    }
+
+    private var screenCaptureCard: some View {
+        CyberGlassCard(
+            title: "One-Tap Screen Capture",
+            subtitle: "Captures directly to clipboard and File Shelf via /usr/sbin/screencapture.",
+            icon: "camera.viewfinder",
+            accent: CyberPalette.neonSky,
+            badge: screenCapture.isCapturing ? "CAPTURING" : nil
+        ) {
+            HStack(spacing: 8) {
+                ForEach(ScreenCaptureMode.allCases) { mode in
+                    CyberPillButton(
+                        mode.title,
+                        icon: mode.symbol,
+                        accent: CyberPalette.neonSky,
+                        style: mode == .selection ? .primary : .glass
+                    ) {
+                        Task { _ = await screenCapture.capture(mode: mode, tray: model.tray) }
+                    }
+                    .disabled(screenCapture.isCapturing)
+                    .opacity(screenCapture.isCapturing ? 0.55 : 1.0)
+                }
+                if screenCapture.isCapturing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Spacer()
+            }
+
+            if let error = screenCapture.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var quietHoursCard: some View {
+        let schedule = quietHours.schedule
+        let startText = String(format: "%02d:%02d", schedule.startHour, schedule.startMinute)
+        let endText = String(format: "%02d:%02d", schedule.endHour, schedule.endMinute)
+        let isQuiet = quietHours.shouldSuppressAlert(priority: .normal)
+
+        return CyberGlassCard(
+            title: "Quiet Hours & FaceTime",
+            subtitle: "Suppress non-critical notch alerts on schedule or manually.",
+            icon: "moon.fill",
+            accent: CyberPalette.auroraViolet,
+            badge: isQuiet ? "QUIET" : nil
+        ) {
+            CyberToggleRow(
+                icon: "bell.slash.fill",
+                title: "Manual quiet mute",
+                subtitle: "Suppresses normal alerts immediately.",
+                accent: CyberPalette.auroraViolet,
+                isOn: Binding(
+                    get: { quietHours.manualQuietMode },
+                    set: { quietHours.setManualQuietMode($0) }
+                )
+            )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "clock.badge.moon",
+                title: "Scheduled quiet hours",
+                subtitle: "Supports overnight (22:00 → 07:00) and same-day windows.",
+                accent: CyberPalette.neonSky,
+                isOn: Binding(
+                    get: { schedule.isEnabled },
+                    set: { enabled in
+                        var updated = schedule
+                        updated.isEnabled = enabled
+                        quietHours.updateSchedule(updated)
+                    }
+                )
+            )
+
+            utilityStepperRow(
+                label: "Start hour",
+                valueText: startText,
+                accent: CyberPalette.neonSky,
+                canDecrement: true,
+                canIncrement: true,
+                onDecrement: {
+                    var updated = schedule
+                    updated.startHour = (schedule.startHour + 23) % 24
+                    quietHours.updateSchedule(updated)
+                },
+                onIncrement: {
+                    var updated = schedule
+                    updated.startHour = (schedule.startHour + 1) % 24
+                    quietHours.updateSchedule(updated)
+                }
+            )
+
+            utilityStepperRow(
+                label: "End hour",
+                valueText: endText,
+                accent: CyberPalette.neonSky,
+                canDecrement: true,
+                canIncrement: true,
+                onDecrement: {
+                    var updated = schedule
+                    updated.endHour = (schedule.endHour + 23) % 24
+                    quietHours.updateSchedule(updated)
+                },
+                onIncrement: {
+                    var updated = schedule
+                    updated.endHour = (schedule.endHour + 1) % 24
+                    quietHours.updateSchedule(updated)
+                }
+            )
+
+            CyberToggleRow(
+                icon: "exclamationmark.triangle.fill",
+                title: "Allow critical alerts only",
+                subtitle: "Lets low-battery alerts break through quiet hours.",
+                accent: CyberPalette.neonAmber,
+                isOn: Binding(
+                    get: { schedule.allowCriticalOnly },
+                    set: { allow in
+                        var updated = schedule
+                        updated.allowCriticalOnly = allow
+                        quietHours.updateSchedule(updated)
+                    }
+                )
+            )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            Text(quietHours.callIslandNote)
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.54))
+
+            HStack {
+                CyberPillButton("Open FaceTime", icon: "video.fill", accent: CyberPalette.neonMint) {
+                    quietHours.openFaceTime()
+                }
+                Spacer()
             }
         }
     }

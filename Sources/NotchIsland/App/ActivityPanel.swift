@@ -77,6 +77,7 @@ struct ActivityPanel: View {
     @ObservedObject var cameraMirror: CameraMirrorController
     @ObservedObject var terminal: NotchTerminalController
     @ObservedObject var keystrokeHUD: KeystrokeHUDController
+    @ObservedObject var quietHours: FocusQuietHoursController
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -127,6 +128,7 @@ struct ActivityPanel: View {
         cameraMirror = model.cameraMirror
         terminal = model.terminal
         keystrokeHUD = model.keystrokeHUD
+        quietHours = model.quietHours
     }
 
     private var showingLyrics: Bool {
@@ -760,7 +762,7 @@ struct ActivityPanel: View {
         case .tools:
             if cleaningLock.isLocked { return PremiumPalette.rose }
             if cameraMirror.isOpen { return PremiumPalette.sage }
-            if focusTimer.isRunning { return PremiumPalette.amber }
+            if focusTimer.isRunning || quietHours.manualQuietMode { return PremiumPalette.amber }
             if teleprompter.isVisible || terminal.isRunning || keystrokeHUD.isEnabled { return PremiumPalette.slateBlue }
             return nil
         }

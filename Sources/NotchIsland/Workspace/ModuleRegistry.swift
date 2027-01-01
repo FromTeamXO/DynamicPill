@@ -411,6 +411,64 @@ enum WorkspaceActionRegistry {
             handler: { model.idleAnimation.reset() }
         ))
         list.append(WorkspaceAction(
+            id: "menubar.toggleHide",
+            title: model.menuBarSeparator.iconsHidden ? "Show Hidden Menu-Bar Icons" : "Toggle Hidden Menu-Bar Icons",
+            subtitle: "Collapse or expand icons left of the divider",
+            keywords: ["menu bar", "hide", "show", "icons", "bartender", "separator"],
+            systemImage: model.menuBarSeparator.iconsHidden ? "chevron.right" : "chevron.left",
+            isEnabled: model.menuBarSeparator.isEnabled,
+            disabledReason: "Enable Menu Bar Hide in Tools or Settings",
+            handler: { model.menuBarSeparator.toggleHidden() }
+        ))
+        list.append(WorkspaceAction(
+            id: "capture.selection",
+            title: "Capture Selection to Clipboard + Shelf",
+            subtitle: "Interactive region screenshot",
+            keywords: ["capture", "screenshot", "selection", "region", "clipboard", "shelf"],
+            systemImage: ScreenCaptureMode.selection.symbol,
+            handler: { Task { _ = await model.screenCapture.capture(mode: .selection, tray: model.tray) } }
+        ))
+        list.append(WorkspaceAction(
+            id: "capture.window",
+            title: "Capture Window to Clipboard + Shelf",
+            subtitle: "Pick a window to capture",
+            keywords: ["capture", "screenshot", "window", "clipboard", "shelf"],
+            systemImage: ScreenCaptureMode.window.symbol,
+            handler: { Task { _ = await model.screenCapture.capture(mode: .window, tray: model.tray) } }
+        ))
+        list.append(WorkspaceAction(
+            id: "capture.fullScreen",
+            title: "Capture Full Screen to Clipboard + Shelf",
+            subtitle: "Capture the full display",
+            keywords: ["capture", "screenshot", "full screen", "display", "clipboard", "shelf"],
+            systemImage: ScreenCaptureMode.fullScreen.symbol,
+            handler: { Task { _ = await model.screenCapture.capture(mode: .fullScreen, tray: model.tray) } }
+        ))
+        list.append(WorkspaceAction(
+            id: "pulse.open",
+            title: "Open System Pulse",
+            subtitle: "Live CPU, memory, and network stats inside Tools",
+            keywords: ["pulse", "cpu", "ram", "memory", "network", "stats", "tools"],
+            systemImage: "waveform.path.ecg",
+            handler: { host.openTab(.tools) }
+        ))
+        list.append(WorkspaceAction(
+            id: "quiet.toggle",
+            title: model.quietHours.manualQuietMode ? "Disable Quiet Hours Mute" : "Toggle Quiet Hours Mute",
+            subtitle: "Suppress non-critical notch alerts",
+            keywords: ["quiet", "mute", "dnd", "focus", "alerts", "hours"],
+            systemImage: model.quietHours.manualQuietMode ? "bell.slash.fill" : "moon.fill",
+            handler: { model.quietHours.setManualQuietMode(!model.quietHours.manualQuietMode) }
+        ))
+        list.append(WorkspaceAction(
+            id: "facetime.open",
+            title: "Open FaceTime",
+            subtitle: "Launch Apple FaceTime",
+            keywords: ["facetime", "call", "video", "audio"],
+            systemImage: "video.fill",
+            handler: { model.quietHours.openFaceTime() }
+        ))
+        list.append(WorkspaceAction(
             id: "nav.openBattery",
             title: "Open Battery & Power",
             subtitle: "Inspect battery status and energy mode",

@@ -19,6 +19,10 @@ enum ToolSection: String, CaseIterable, Identifiable {
     case keys
     case cameraGuard
     case idle
+    case pulse
+    case capture
+    case quiet
+    case menubar
 
     var id: String { rawValue }
 
@@ -39,12 +43,17 @@ enum ToolSection: String, CaseIterable, Identifiable {
         case .keys: "Keys"
         case .cameraGuard: "Guard"
         case .idle: "Idle"
+        case .pulse: "Pulse"
+        case .capture: "Capture"
+        case .quiet: "Quiet"
+        case .menubar: "Bar"
         }
     }
 
     static let row1: [ToolSection] = [.focus, .notes, .prompter, .shortcuts, .lock]
     static let row2: [ToolSection] = [.calendar, .mirror, .snap, .ai, .api]
     static let row3: [ToolSection] = [.remind, .shell, .keys, .cameraGuard, .idle]
+    static let row4: [ToolSection] = [.pulse, .capture, .quiet, .menubar]
 }
 
 struct ToolsTabView: View {
@@ -88,6 +97,14 @@ struct ToolsTabView: View {
                     CameraGuardToolPane(cameraGuard: model.cameraGuard)
                 case .idle:
                     IdleAnimToolPane(idleAnimation: model.idleAnimation)
+                case .pulse:
+                    SystemPulseToolPane(systemPulse: model.systemPulse)
+                case .capture:
+                    ScreenCaptureToolPane(screenCapture: model.screenCapture, tray: model.tray)
+                case .quiet:
+                    QuietHoursToolPane(quietHours: model.quietHours)
+                case .menubar:
+                    MenuBarHideToolPane(menuBarSeparator: model.menuBarSeparator)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,6 +116,7 @@ struct ToolsTabView: View {
             pickerRow(ToolSection.row1)
             pickerRow(ToolSection.row2)
             pickerRow(ToolSection.row3)
+            pickerRow(ToolSection.row4)
         }
         .padding(3)
         .background(
@@ -1925,6 +1943,378 @@ private struct IdleAnimToolPane: View {
                     idleAnimation.reset()
                 }
             }
+        }
+    }
+}
+
+// MARK: - System Pulse (Live CPU / RAM / Network)
+
+private struct SystemPulseToolPane: View {
+    @ObservedObject var systemPulse: SystemPulseController
+
+    var body: some View {
+        let latest = systemPulse.latest
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                pulseMetricCard(
+                    title: "CPU",
+                    value: latest.map { "\($0.cpuPercent)%" } ?? "—",
+                    tint: PremiumPalette.slateBlue
+                )
+                pulseMetricCard(
+                    title: "RAM",
+                    value: latest.map { "\($0.memoryPercent)%" } ?? "—",
+                    tint: PremiumPalette.sage
+                )
+            }
+
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(PremiumPalette.sage)
+                    Text(SystemPulseController.formatThroughput(bytesPerSec: latest?.rxBytesPerSec ?? 0))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(PremiumPalette.amber)
+                    Text(SystemPulseController.formatThroughput(bytesPerSec: latest?.txBytesPerSec ?? 0))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background { ObsidianCardSurface(cornerRadius: 10) }
+
+            Canvas { context, size in
+                let samples = systemPulse.samples
+                guard samples.count >= 2 else { return }
+
+                let cpuPath = sparklinePath(
+                    values: samples.map { Double($0.cpuPercent) },
+                    in: size
+                )
+                let ramPath = sparklinePath(
+                    values: samples.map { Double($0.memoryPercent) },
+                    in: size
+                )
+
+                context.stroke(ramPath, with: .color(PremiumPalette.sage.opacity(0.75)), lineWidth: 1.4)
+                context.stroke(cpuPath, with: .color(PremiumPalette.slateBlue.opacity(0.95)), lineWidth: 1.6)
+            }
+            .frame(height: 50)
+            .padding(6)
+            .background { ObsidianCardSurface(cornerRadius: 10) }
+
+            HStack(spacing: 8) {
+                legendDot(color: PremiumPalette.slateBlue, label: "CPU")
+                legendDot(color: PremiumPalette.sage, label: "RAM")
+                Spacer(minLength: 0)
+                Text("Stops when closed (0% idle)")
+                    .font(.system(size: 8.5, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+            }
+        }
+        .onAppear {
+            systemPulse.startMonitoring()
+        }
+        .onDisappear {
+            systemPulse.stop()
+        }
+    }
+
+    private func pulseMetricCard(title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                .tracking(0.6)
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(PremiumPalette.inkPrimary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background { ObsidianCardSurface(cornerRadius: 11) }
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 5, height: 5)
+            Text(label)
+                .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkSecondary)
+        }
+    }
+
+    private func sparklinePath(values: [Double], in size: CGSize) -> Path {
+        var path = Path()
+        guard values.count >= 2 else { return path }
+        let stepX = size.width / CGFloat(values.count - 1)
+        for (index, raw) in values.enumerated() {
+            let clamped = min(100, max(0, raw)) / 100.0
+            let x = CGFloat(index) * stepX
+            let y = size.height - CGFloat(clamped) * size.height
+            if index == 0 {
+                path.move(to: CGPoint(x: x, y: y))
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+        }
+        return path
+    }
+}
+
+// MARK: - One-Tap Screen Capture
+
+private struct ScreenCaptureToolPane: View {
+    @ObservedObject var screenCapture: ScreenCaptureController
+    let tray: DropTrayManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("SCREEN CAPTURE")
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Spacer()
+                if screenCapture.isCapturing {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+
+            HStack(spacing: 6) {
+                ForEach(ScreenCaptureMode.allCases) { mode in
+                    Button {
+                        Task { _ = await screenCapture.capture(mode: mode, tray: tray) }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: mode.symbol)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(PremiumPalette.pearl)
+                            Text(mode.title)
+                                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(PremiumPalette.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background { ObsidianCardSurface(cornerRadius: 11) }
+                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(screenCapture.isCapturing)
+                    .focusEffectDisabled()
+                }
+            }
+
+            Text("Copies PNG to clipboard and stages it in File Tray.")
+                .font(.system(size: 9, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkTertiary)
+
+            if let error = screenCapture.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .lineLimit(2)
+            }
+
+            if let last = screenCapture.lastCapturedURL {
+                statusPill(text: last.lastPathComponent, tint: PremiumPalette.sage)
+            }
+        }
+    }
+}
+
+// MARK: - Quiet Hours & FaceTime
+
+private struct QuietHoursToolPane: View {
+    @ObservedObject var quietHours: FocusQuietHoursController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Manual Quiet Mute",
+                    isOn: Binding(
+                        get: { quietHours.manualQuietMode },
+                        set: { quietHours.setManualQuietMode($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                Spacer(minLength: 4)
+                statusPill(
+                    text: quietHours.shouldSuppressAlert() ? "Quiet" : "Normal",
+                    tint: quietHours.shouldSuppressAlert() ? PremiumPalette.amber : PremiumPalette.sage
+                )
+            }
+
+            VStack(spacing: 6) {
+                Toggle(
+                    "Scheduled Quiet Hours",
+                    isOn: Binding(
+                        get: { quietHours.schedule.isEnabled },
+                        set: { enabled in
+                            var copy = quietHours.schedule
+                            copy.isEnabled = enabled
+                            quietHours.updateSchedule(copy)
+                        }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                HStack(spacing: 6) {
+                    Text("Start")
+                        .font(.system(size: 9.5, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                    StepperButton(symbol: "minus") { shiftHour(isStart: true, delta: -1) }
+                    Text(String(format: "%02d:00", quietHours.schedule.startHour))
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    StepperButton(symbol: "plus") { shiftHour(isStart: true, delta: 1) }
+
+                    Spacer(minLength: 2)
+
+                    Text("End")
+                        .font(.system(size: 9.5, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                    StepperButton(symbol: "minus") { shiftHour(isStart: false, delta: -1) }
+                    Text(String(format: "%02d:00", quietHours.schedule.endHour))
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    StepperButton(symbol: "plus") { shiftHour(isStart: false, delta: 1) }
+                }
+
+                Toggle(
+                    "Allow critical alerts only",
+                    isOn: Binding(
+                        get: { quietHours.schedule.allowCriticalOnly },
+                        set: { allow in
+                            var copy = quietHours.schedule
+                            copy.allowCriticalOnly = allow
+                            quietHours.updateSchedule(copy)
+                        }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkSecondary)
+            }
+            .padding(9)
+            .background { ObsidianCardSurface(cornerRadius: 11) }
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Image(systemName: "video.badge.waveform")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(quietHours.faceTimeRunning ? PremiumPalette.sage : PremiumPalette.inkSecondary)
+                    Text("FaceTime")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Spacer()
+                    statusPill(
+                        text: quietHours.faceTimeRunning ? "Running" : "Idle",
+                        tint: quietHours.faceTimeRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary
+                    )
+                }
+                Text(quietHours.callIslandNote)
+                    .font(.system(size: 8.5, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                    .lineLimit(3)
+                ToolActionButton(
+                    title: "Open FaceTime",
+                    symbol: "arrow.up.forward.app",
+                    tint: PremiumPalette.pearl
+                ) {
+                    quietHours.openFaceTime()
+                }
+            }
+            .padding(9)
+            .background { ObsidianCardSurface(cornerRadius: 11) }
+        }
+        .onAppear {
+            quietHours.refreshFaceTimePresence()
+        }
+    }
+
+    private func shiftHour(isStart: Bool, delta: Int) {
+        var copy = quietHours.schedule
+        if isStart {
+            copy.startHour = (copy.startHour + delta + 24) % 24
+        } else {
+            copy.endHour = (copy.endHour + delta + 24) % 24
+        }
+        quietHours.updateSchedule(copy)
+    }
+}
+
+// MARK: - Menu-Bar Icon Hiding
+
+private struct MenuBarHideToolPane: View {
+    @ObservedObject var menuBarSeparator: MenuBarSeparatorController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Menu Bar Hide (Off by Default)",
+                    isOn: Binding(
+                        get: { menuBarSeparator.isEnabled },
+                        set: { menuBarSeparator.setEnabled($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                Spacer(minLength: 4)
+                statusPill(
+                    text: menuBarSeparator.isEnabled ? "On" : "Off",
+                    tint: menuBarSeparator.isEnabled ? PremiumPalette.sage : PremiumPalette.inkTertiary
+                )
+            }
+
+            if menuBarSeparator.isEnabled {
+                ToolActionButton(
+                    title: menuBarSeparator.iconsHidden ? "Show Left Icons" : "Hide Left Icons",
+                    symbol: menuBarSeparator.iconsHidden ? "chevron.right" : "chevron.left",
+                    tint: PremiumPalette.pearl,
+                    isProminent: true
+                ) {
+                    menuBarSeparator.toggleHidden()
+                }
+            }
+
+            Text("Hold ⌘ and drag menu-bar icons to the left of the vertical | separator, then tap Hide to collapse them cleanly.")
+                .font(.system(size: 9.5, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkSecondary)
+                .lineLimit(3)
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background { ObsidianCardSurface(cornerRadius: 11) }
         }
     }
 }

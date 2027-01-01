@@ -85,6 +85,10 @@ final class ActivityModel: ObservableObject {
     let terminal: NotchTerminalController
     let cameraGuard: CameraGuardController
     let idleAnimation: IdleNotchAnimationStore
+    let menuBarSeparator: MenuBarSeparatorController
+    let systemPulse: SystemPulseController
+    let screenCapture: ScreenCaptureController
+    let quietHours: FocusQuietHoursController
     var isAnyToolPresented: Bool {
         teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen || terminal.isRunning || keystrokeHUD.isEnabled
     }
@@ -143,6 +147,10 @@ final class ActivityModel: ObservableObject {
             self.terminal = NotchTerminalController()
             self.cameraGuard = CameraGuardController(defaults: nil)
             self.idleAnimation = IdleNotchAnimationStore(defaults: nil)
+            self.menuBarSeparator = MenuBarSeparatorController(defaults: nil, installStatusItems: false)
+            self.systemPulse = SystemPulseController()
+            self.screenCapture = ScreenCaptureController(outputDirectory: testDir.appendingPathComponent("captures", isDirectory: true))
+            self.quietHours = FocusQuietHoursController(defaults: nil)
         } else {
             self.teleprompter = TeleprompterController()
             self.focusTimer = FocusTimerController()
@@ -159,6 +167,10 @@ final class ActivityModel: ObservableObject {
             self.terminal = NotchTerminalController()
             self.cameraGuard = CameraGuardController(defaults: defaults)
             self.idleAnimation = IdleNotchAnimationStore(defaults: defaults)
+            self.menuBarSeparator = MenuBarSeparatorController(defaults: defaults)
+            self.systemPulse = SystemPulseController()
+            self.screenCapture = ScreenCaptureController()
+            self.quietHours = FocusQuietHoursController(defaults: defaults)
         }
         let trayRef = self.tray
         var screenshotNotifier: (@MainActor (URL) -> Void)?
@@ -314,6 +326,14 @@ final class ActivityModel: ObservableObject {
                 seconds: 3.0
             )
         }
+        screenCapture.onStatus = { [weak self] message, isError in
+            self?.showBriefNotice(
+                message,
+                symbol: isError ? "exclamationmark.triangle.fill" : "camera.viewfinder",
+                color: isError ? PremiumPalette.rose : PremiumPalette.sage,
+                seconds: 2.5
+            )
+        }
         syncWorkspaceSettings()
         syncM3Settings()
         refresh()
@@ -365,6 +385,8 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        menuBarSeparator.stop()
+        systemPulse.stop()
         keystrokeHUD.stop()
         terminal.stop()
         cameraMirror.close()

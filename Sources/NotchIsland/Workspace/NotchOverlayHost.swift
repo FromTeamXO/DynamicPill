@@ -136,6 +136,7 @@ final class NotchOverlayHost: ActivityHost {
         model.cameraMirror.close()
         model.keystrokeHUD.stop()
         model.terminal.stop()
+        model.systemPulse.stop()
         model.developerAPI.stop()
         model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
@@ -919,6 +920,9 @@ final class NotchOverlayHost: ActivityHost {
         guard event != lastEvent else { return }
         lastEvent = event
         guard let event else { return }
+
+        let alertPriority: AlertPriority = (state.notice?.symbol == "bolt.fill" && state.notice?.color == .red) ? .critical : .normal
+        guard !model.quietHours.shouldSuppressAlert(priority: alertPriority) else { return }
 
         let module: WorkspaceModuleID = state.notice?.symbol == "bolt.fill" ? .power : state.notice != nil ? .systemHUD
             : state.batteryBanner != nil ? .power
