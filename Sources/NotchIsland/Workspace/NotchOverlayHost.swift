@@ -29,6 +29,7 @@ final class NotchOverlayHost: ActivityHost {
     private let model: ActivityModel
     private let levels: MusicLevels
     private let powerLifecycle: SystemPowerLifecycle
+    private let liquidSplash = LiquidSplashOverlayController()
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
     private var expandedPanel: NotchExpandedPanel?
     private var expandedDisplayID: UInt32?
@@ -59,6 +60,7 @@ final class NotchOverlayHost: ActivityHost {
         guard isStarted else { return }
         isStarted = false
         stopVisualizerTimer()
+        liquidSplash.cancel()
         hidePanel()
         for panel in capsulePanels.values {
             panel.orderOut(nil)
@@ -92,6 +94,11 @@ final class NotchOverlayHost: ActivityHost {
         guard let targetDisplay else { return }
         expandedDisplayID = targetDisplay.id
 
+        let wasClosed = stateMachine.phase == .closed
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+
         stateMachine.open(reason: reason)
         let panel = ensureExpandedPanel()
         updateExpandedPanelFrame(panel: panel, on: targetDisplay)
@@ -99,15 +106,46 @@ final class NotchOverlayHost: ActivityHost {
         model.media.panelVisible = true
         installPanelMonitors()
         syncVisualizerTimer()
+
+        if wasClosed,
+           model.workspace.liquidRevealEnabled,
+           reason == .click || reason == .knock || reason == .shortcut,
+           let theme = LiquidGlowTheme.forStyle(model.workspace.liquidGlowStyle),
+           let screen = DisplayResolver.screen(for: targetDisplay.id) {
+            liquidSplash.play(
+                on: screen,
+                capsuleRect: capsuleRect,
+                cornerRadius: metrics.cornerRadius,
+                theme: theme,
+                reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            )
+        }
     }
 
     func hidePanel() {
         stateMachine.close()
+        liquidSplash.cancel()
         expandedPanel?.orderOut(nil)
         model.media.panelVisible = false
         model.collapseSubpanels()
         removePanelMonitors()
         syncVisualizerTimer()
+    }
+
+    func previewLiquidReveal() {
+        guard let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else { return }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        let theme = LiquidGlowTheme.forStyle(model.workspace.liquidGlowStyle) ?? .aqua()
+        liquidSplash.play(
+            on: screen,
+            capsuleRect: capsuleRect,
+            cornerRadius: metrics.cornerRadius,
+            theme: theme,
+            reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
     }
 
     func togglePanel() {
@@ -130,6 +168,7 @@ final class NotchOverlayHost: ActivityHost {
         guard isStarted else { return }
         if suspended {
             stopVisualizerTimer()
+            liquidSplash.cancel()
             hidePanel()
             for panel in capsulePanels.values { panel.orderOut(nil) }
         } else {
@@ -223,14 +262,40 @@ final class NotchOverlayHost: ActivityHost {
         ).first
     }
 
-    private func capsuleSize(for display: DisplayInfo) -> CGSize {
+    private func resolvedMetrics(for display: DisplayInfo) -> ResolvedNotchMetrics {
+        DeviceDisplayProfile.resolveMetrics(
+            for: display,
+            mode: model.workspace.deviceProfilePreset,
+            override: model.workspace.override(for: display.id),
+            defaultWingPadding: model.workspace.notchWingPadding,
+            defaultMaxWidth: model.workspace.notchMaxWidth,
+            defaultCapsuleHeight: model.workspace.capsuleHeight,
+            defaultCornerRadius: model.workspace.capsuleCornerRadius,
+            defaultFloatingTopInset: model.workspace.floatingTopInset
+        )
+    }
+
+    private func capsuleSize(for display: DisplayInfo, metrics: ResolvedNotchMetrics? = nil) -> CGSize {
         let active = WorkspaceActionRegistry.activeModules(for: model)
         let visible = model.workspace.visibleCompactModules(active: active, maxCount: 4)
-        let baseWidth: CGFloat = display.hasNotch ? max(210, (display.notchWidth ?? 180) + 56) : 168
-        let extraWidth: CGFloat = CGFloat(max(0, visible.count - 1)) * 28
-        let width = min(baseWidth + extraWidth, 340)
-        let height: CGFloat = display.hasNotch ? max(32, display.safeAreaTop) : 34
-        return CGSize(width: width, height: height)
+        let resolved = metrics ?? resolvedMetrics(for: display)
+        return DisplayResolver.restingCapsuleSize(for: resolved, extraIndicatorCount: max(0, visible.count - 1))
+    }
+
+    private func anchorRect(for display: DisplayInfo, metrics: ResolvedNotchMetrics) -> CGRect {
+        let size = capsuleSize(for: display, metrics: metrics)
+        let width = min(size.width, max(80, display.frame.width - 24))
+        let height: CGFloat
+        let y: CGFloat
+        if metrics.hasNotch {
+            height = size.height
+            y = display.frame.maxY - height
+        } else {
+            height = size.height
+            y = display.frame.maxY - metrics.floatingTopInset - height
+        }
+        let x = display.frame.midX - width / 2
+        return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
     }
 
     private func rebuildCapsules() {
@@ -249,9 +314,11 @@ final class NotchOverlayHost: ActivityHost {
         }
 
         for display in targets {
-            let panel = capsulePanels[display.id] ?? makeCapsulePanel(for: display)
+            let metrics = resolvedMetrics(for: display)
+            let panel = capsulePanels[display.id] ?? makeCapsulePanel(for: display, metrics: metrics)
             capsulePanels[display.id] = panel
-            let rect = DisplayResolver.anchorRect(for: display, capsuleSize: capsuleSize(for: display))
+            panel.hasShadow = !metrics.hasNotch
+            let rect = anchorRect(for: display, metrics: metrics)
             panel.setFrame(rect, display: true)
             if !isFullscreenHidden && !powerLifecycle.isSuspended {
                 panel.orderFrontRegardless()
@@ -265,7 +332,8 @@ final class NotchOverlayHost: ActivityHost {
         let displays = DisplayResolver.connectedDisplays()
         for (id, panel) in capsulePanels {
             guard let display = displays.first(where: { $0.id == id }) else { continue }
-            let rect = DisplayResolver.anchorRect(for: display, capsuleSize: capsuleSize(for: display))
+            let metrics = resolvedMetrics(for: display)
+            let rect = anchorRect(for: display, metrics: metrics)
             if panel.frame != rect {
                 panel.setFrame(rect, display: true)
             }
@@ -287,23 +355,24 @@ final class NotchOverlayHost: ActivityHost {
         syncVisualizerTimer()
     }
 
-    private func makeCapsulePanel(for display: DisplayInfo) -> NotchCapsulePanel {
+    private func makeCapsulePanel(for display: DisplayInfo, metrics: ResolvedNotchMetrics) -> NotchCapsulePanel {
         let panel = NotchCapsulePanel(
-            contentRect: DisplayResolver.anchorRect(for: display, capsuleSize: capsuleSize(for: display)),
+            contentRect: anchorRect(for: display, metrics: metrics),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = !display.hasNotch
+        panel.hasShadow = !metrics.hasNotch
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 
         let view = NotchCapsuleView(
             model: model,
+            workspace: model.workspace,
             levels: levels,
-            hasNotch: display.hasNotch,
+            display: display,
             onToggle: { [weak self] in
                 guard let self else { return }
                 self.expandedDisplayID = display.id
@@ -328,8 +397,9 @@ final class NotchOverlayHost: ActivityHost {
         let fittedHeight = hosting?.fittingSize.height ?? preferredHeight
         let measuredHeight = max(preferredHeight, min(CGFloat(WorkspacePreferences.panelHeightRange.upperBound), fittedHeight))
         let panelSize = CGSize(width: panelWidth, height: measuredHeight)
+        let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
-            ?? DisplayResolver.anchorRect(for: targetDisplay, capsuleSize: capsuleSize(for: targetDisplay))
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
         let origin = DisplayResolver.expandedPanelOrigin(
             for: targetDisplay,
             anchorRect: capsuleRect,
@@ -480,8 +550,9 @@ private struct ResizableExpandedPanelView: View {
 
 private struct NotchCapsuleView: View {
     @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var levels: MusicLevels
-    let hasNotch: Bool
+    let display: DisplayInfo
     let onToggle: () -> Void
     let onDropURLs: ([URL]) -> Void
 
@@ -489,9 +560,19 @@ private struct NotchCapsuleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let metrics = DeviceDisplayProfile.resolveMetrics(
+            for: display,
+            mode: workspace.deviceProfilePreset,
+            override: workspace.override(for: display.id),
+            defaultWingPadding: workspace.notchWingPadding,
+            defaultMaxWidth: workspace.notchMaxWidth,
+            defaultCapsuleHeight: workspace.capsuleHeight,
+            defaultCornerRadius: workspace.capsuleCornerRadius,
+            defaultFloatingTopInset: workspace.floatingTopInset
+        )
         let active = WorkspaceActionRegistry.activeModules(for: model)
-        let visible = model.workspace.visibleCompactModules(active: active, maxCount: 4)
-        let overflowCount = max(0, model.workspace.visibleCompactModules(active: active).count - visible.count)
+        let visible = workspace.visibleCompactModules(active: active, maxCount: 4)
+        let overflowCount = max(0, workspace.visibleCompactModules(active: active).count - visible.count)
 
         let noticeToShow: BriefStatus? = {
             guard let notice = model.compact.notice,
@@ -578,20 +659,20 @@ private struct NotchCapsuleView: View {
         }
         .background(
             Group {
-                if hasNotch {
+                if metrics.hasNotch {
                     UnevenRoundedRectangle(
                         topLeadingRadius: 0,
-                        bottomLeadingRadius: 14,
-                        bottomTrailingRadius: 14,
+                        bottomLeadingRadius: metrics.cornerRadius,
+                        bottomTrailingRadius: metrics.cornerRadius,
                         topTrailingRadius: 0,
                         style: .continuous
                     )
                     .fill(.black)
                 } else {
-                    Capsule(style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
                         .fill(.black.opacity(0.92))
                         .overlay(
-                            Capsule(style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
                                 .strokeBorder(.white.opacity(isDropTargeted ? 0.65 : 0.16), lineWidth: isDropTargeted ? 1.5 : 0.7)
                         )
                 }

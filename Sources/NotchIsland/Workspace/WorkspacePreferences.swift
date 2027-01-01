@@ -137,6 +137,38 @@ public enum AltHUDStyle: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 }
 
+public enum NotchSizePreset: String, CaseIterable, Codable, Sendable, Identifiable {
+    case compact
+    case balanced
+    case custom
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .compact: return "Compact"
+        case .balanced: return "Balanced"
+        case .custom: return "Custom"
+        }
+    }
+}
+
+public enum LiquidGlowStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case aqua
+    case iceWhite
+    case off
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .aqua: return "Aqua"
+        case .iceWhite: return "Ice White"
+        case .off: return "Off"
+        }
+    }
+}
+
 public struct ShortcutSpec: Codable, Equatable, Sendable {
     public var keyCode: UInt32
     public var carbonModifiers: UInt32
@@ -179,6 +211,16 @@ public final class WorkspacePreferences: ObservableObject {
     public static let panelHeightRange: ClosedRange<Double> = 240...720
     public static let fullChargeThresholdRange: ClosedRange<Int> = 80...100
     public static let lowPeripheralBatteryThresholdRange: ClosedRange<Int> = 5...50
+    public static let wingPaddingRange: ClosedRange<Double> = 0.0...80.0
+    public static let maxWidthRange: ClosedRange<Double> = 180.0...420.0
+    public static let capsuleHeightRange: ClosedRange<Double> = 28.0...46.0
+    public static let cornerRadiusRange: ClosedRange<Double> = 8.0...22.0
+    public static let floatingTopInsetRange: ClosedRange<Double> = 0.0...20.0
+    public static let defaultNotchWingPadding: Double = 0.0
+    public static let defaultNotchMaxWidth: Double = 320.0
+    public static let defaultCapsuleHeight: Double = 34.0
+    public static let defaultCapsuleCornerRadius: Double = 14.0
+    public static let defaultFloatingTopInset: Double = 6.0
 
     private enum Keys {
         static let presentationMode = "workspace.presentationMode"
@@ -201,6 +243,16 @@ public final class WorkspacePreferences: ObservableObject {
         static let lowBatterySoundEnabled = "workspace.lowBatterySoundEnabled"
         static let lowPeripheralBatteryThreshold = "workspace.lowPeripheralBatteryThreshold"
         static let detachedTabs = "workspace.detachedTabs"
+        static let deviceProfilePreset = "workspace.deviceProfilePreset"
+        static let notchSizePreset = "workspace.notchSizePreset"
+        static let perDisplayOverrides = "workspace.perDisplayOverrides"
+        static let notchWingPadding = "workspace.notchWingPadding"
+        static let notchMaxWidth = "workspace.notchMaxWidth"
+        static let capsuleHeight = "workspace.capsuleHeight"
+        static let capsuleCornerRadius = "workspace.capsuleCornerRadius"
+        static let floatingTopInset = "workspace.floatingTopInset"
+        static let liquidRevealEnabled = "workspace.liquidRevealEnabled"
+        static let liquidGlowStyle = "workspace.liquidGlowStyle"
         static let legacyAlwaysShowBattery = "alwaysShowBattery"
         static let legacyLyricsEnabled = "lyricsEnabled"
     }
@@ -229,6 +281,16 @@ public final class WorkspacePreferences: ObservableObject {
     @Published public private(set) var lowBatterySoundEnabled: Bool
     @Published public private(set) var lowPeripheralBatteryThreshold: Int
     @Published public private(set) var detachedTabs: [WorkspaceModuleID]
+    @Published public private(set) var deviceProfilePreset: DeviceProfilePreset
+    @Published public private(set) var notchSizePreset: NotchSizePreset
+    @Published public private(set) var perDisplayOverrides: [String: CustomDisplayMetrics]
+    @Published public private(set) var notchWingPadding: Double
+    @Published public private(set) var notchMaxWidth: Double
+    @Published public private(set) var capsuleHeight: Double
+    @Published public private(set) var capsuleCornerRadius: Double
+    @Published public private(set) var floatingTopInset: Double
+    @Published public private(set) var liquidRevealEnabled: Bool
+    @Published public private(set) var liquidGlowStyle: LiquidGlowStyle
 
     public init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
@@ -356,6 +418,70 @@ public final class WorkspacePreferences: ObservableObject {
             self.detachedTabs = Self.sanitizeDetachedTabs(raw)
         } else {
             self.detachedTabs = []
+        }
+
+        if let raw = defaults?.string(forKey: Keys.deviceProfilePreset),
+           let preset = DeviceProfilePreset(rawValue: raw) {
+            self.deviceProfilePreset = preset
+        } else {
+            self.deviceProfilePreset = .autoDetect
+        }
+
+        if let raw = defaults?.string(forKey: Keys.notchSizePreset),
+           let preset = NotchSizePreset(rawValue: raw) {
+            self.notchSizePreset = preset
+        } else {
+            self.notchSizePreset = .compact
+        }
+
+        if let data = defaults?.data(forKey: Keys.perDisplayOverrides),
+           let decoded = try? decoder.decode([String: CustomDisplayMetrics].self, from: data) {
+            self.perDisplayOverrides = decoded
+        } else {
+            self.perDisplayOverrides = [:]
+        }
+
+        if let defaults, defaults.object(forKey: Keys.notchWingPadding) != nil {
+            self.notchWingPadding = Self.clamp(defaults.double(forKey: Keys.notchWingPadding), to: Self.wingPaddingRange)
+        } else {
+            self.notchWingPadding = Self.defaultNotchWingPadding
+        }
+
+        if let defaults, defaults.object(forKey: Keys.notchMaxWidth) != nil {
+            self.notchMaxWidth = Self.clamp(defaults.double(forKey: Keys.notchMaxWidth), to: Self.maxWidthRange)
+        } else {
+            self.notchMaxWidth = Self.defaultNotchMaxWidth
+        }
+
+        if let defaults, defaults.object(forKey: Keys.capsuleHeight) != nil {
+            self.capsuleHeight = Self.clamp(defaults.double(forKey: Keys.capsuleHeight), to: Self.capsuleHeightRange)
+        } else {
+            self.capsuleHeight = Self.defaultCapsuleHeight
+        }
+
+        if let defaults, defaults.object(forKey: Keys.capsuleCornerRadius) != nil {
+            self.capsuleCornerRadius = Self.clamp(defaults.double(forKey: Keys.capsuleCornerRadius), to: Self.cornerRadiusRange)
+        } else {
+            self.capsuleCornerRadius = Self.defaultCapsuleCornerRadius
+        }
+
+        if let defaults, defaults.object(forKey: Keys.floatingTopInset) != nil {
+            self.floatingTopInset = Self.clamp(defaults.double(forKey: Keys.floatingTopInset), to: Self.floatingTopInsetRange)
+        } else {
+            self.floatingTopInset = Self.defaultFloatingTopInset
+        }
+
+        if let defaults, defaults.object(forKey: Keys.liquidRevealEnabled) != nil {
+            self.liquidRevealEnabled = defaults.bool(forKey: Keys.liquidRevealEnabled)
+        } else {
+            self.liquidRevealEnabled = true
+        }
+
+        if let raw = defaults?.string(forKey: Keys.liquidGlowStyle),
+           let style = LiquidGlowStyle(rawValue: raw) {
+            self.liquidGlowStyle = style
+        } else {
+            self.liquidGlowStyle = .aqua
         }
     }
 
@@ -589,6 +715,120 @@ public final class WorkspacePreferences: ObservableObject {
 
     public func toggleDetached(_ id: WorkspaceModuleID) {
         setDetached(!isDetached(id), for: id)
+    }
+
+    public func setDeviceProfilePreset(_ preset: DeviceProfilePreset) {
+        guard deviceProfilePreset != preset else { return }
+        deviceProfilePreset = preset
+        defaults?.set(preset.rawValue, forKey: Keys.deviceProfilePreset)
+    }
+
+    public func applyNotchSizePreset(_ preset: NotchSizePreset) {
+        notchSizePreset = preset
+        defaults?.set(preset.rawValue, forKey: Keys.notchSizePreset)
+        switch preset {
+        case .compact:
+            notchWingPadding = 0
+            notchMaxWidth = 260
+            defaults?.set(0.0, forKey: Keys.notchWingPadding)
+            defaults?.set(260.0, forKey: Keys.notchMaxWidth)
+        case .balanced:
+            notchWingPadding = 24
+            notchMaxWidth = 320
+            defaults?.set(24.0, forKey: Keys.notchWingPadding)
+            defaults?.set(320.0, forKey: Keys.notchMaxWidth)
+        case .custom:
+            break
+        }
+    }
+
+    public func override(for displayID: UInt32) -> CustomDisplayMetrics? {
+        perDisplayOverrides[String(displayID)]
+    }
+
+    public func setDisplayOverride(_ override: CustomDisplayMetrics?, for displayID: UInt32) {
+        let key = String(displayID)
+        if let override {
+            perDisplayOverrides[key] = override
+        } else {
+            perDisplayOverrides.removeValue(forKey: key)
+        }
+        if let data = try? encoder.encode(perDisplayOverrides) {
+            defaults?.set(data, forKey: Keys.perDisplayOverrides)
+        }
+    }
+
+    public func setNotchWingPadding(_ padding: Double) {
+        let clamped = Self.clamp(padding, to: Self.wingPaddingRange)
+        notchWingPadding = clamped
+        defaults?.set(clamped, forKey: Keys.notchWingPadding)
+        if notchSizePreset != .custom {
+            notchSizePreset = .custom
+            defaults?.set(NotchSizePreset.custom.rawValue, forKey: Keys.notchSizePreset)
+        }
+    }
+
+    public func setNotchMaxWidth(_ width: Double) {
+        let clamped = Self.clamp(width, to: Self.maxWidthRange)
+        guard notchMaxWidth != clamped else { return }
+        notchMaxWidth = clamped
+        defaults?.set(clamped, forKey: Keys.notchMaxWidth)
+    }
+
+    public func setCapsuleHeight(_ height: Double) {
+        let clamped = Self.clamp(height, to: Self.capsuleHeightRange)
+        guard capsuleHeight != clamped else { return }
+        capsuleHeight = clamped
+        defaults?.set(clamped, forKey: Keys.capsuleHeight)
+    }
+
+    public func setCapsuleCornerRadius(_ radius: Double) {
+        let clamped = Self.clamp(radius, to: Self.cornerRadiusRange)
+        guard capsuleCornerRadius != clamped else { return }
+        capsuleCornerRadius = clamped
+        defaults?.set(clamped, forKey: Keys.capsuleCornerRadius)
+    }
+
+    public func setFloatingTopInset(_ inset: Double) {
+        let clamped = Self.clamp(inset, to: Self.floatingTopInsetRange)
+        guard floatingTopInset != clamped else { return }
+        floatingTopInset = clamped
+        defaults?.set(clamped, forKey: Keys.floatingTopInset)
+    }
+
+    public func setLiquidRevealEnabled(_ enabled: Bool) {
+        guard liquidRevealEnabled != enabled else { return }
+        liquidRevealEnabled = enabled
+        defaults?.set(enabled, forKey: Keys.liquidRevealEnabled)
+    }
+
+    public func setLiquidGlowStyle(_ style: LiquidGlowStyle) {
+        guard liquidGlowStyle != style else { return }
+        liquidGlowStyle = style
+        defaults?.set(style.rawValue, forKey: Keys.liquidGlowStyle)
+    }
+
+    public func resetNotchGeometry(for displayID: UInt32? = nil) {
+        if let displayID {
+            setDisplayOverride(nil, for: displayID)
+            return
+        }
+        perDisplayOverrides.removeAll()
+        defaults?.removeObject(forKey: Keys.perDisplayOverrides)
+        deviceProfilePreset = .autoDetect
+        defaults?.set(DeviceProfilePreset.autoDetect.rawValue, forKey: Keys.deviceProfilePreset)
+        notchSizePreset = .compact
+        defaults?.set(NotchSizePreset.compact.rawValue, forKey: Keys.notchSizePreset)
+        notchWingPadding = Self.defaultNotchWingPadding
+        notchMaxWidth = Self.defaultNotchMaxWidth
+        capsuleHeight = Self.defaultCapsuleHeight
+        capsuleCornerRadius = Self.defaultCapsuleCornerRadius
+        floatingTopInset = Self.defaultFloatingTopInset
+        defaults?.set(notchWingPadding, forKey: Keys.notchWingPadding)
+        defaults?.set(notchMaxWidth, forKey: Keys.notchMaxWidth)
+        defaults?.set(capsuleHeight, forKey: Keys.capsuleHeight)
+        defaults?.set(capsuleCornerRadius, forKey: Keys.capsuleCornerRadius)
+        defaults?.set(floatingTopInset, forKey: Keys.floatingTopInset)
     }
 
     /// Computes ordered compact indicators respecting enablement, Always Show,

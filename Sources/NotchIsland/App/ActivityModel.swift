@@ -78,6 +78,7 @@ final class ActivityModel: ObservableObject {
     @Published private(set) var alwaysShowBattery = false
     @Published private(set) var lyricsEnabled = true
     var onLyricsPinChanged: ((Bool) -> Void)?
+    var onPreviewLiquidReveal: (() -> Void)?
     var hasAvailableUpdate: Bool { updater.isUpdateReadyToPrompt }
     private var iconsOnly: Bool
     private let defaults: UserDefaults?

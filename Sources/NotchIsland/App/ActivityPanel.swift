@@ -1693,6 +1693,9 @@ private struct WorkspaceSettingsSection: View {
                 get: { workspace.hideNotchEnabled },
                 set: { workspace.setHideNotchEnabled($0) }
             ))
+            Divider()
+            NotchCustomizationSection(workspace: workspace, model: model)
+            Divider()
             Picker("Knock gesture", selection: Binding(
                 get: { workspace.knockModifier },
                 set: { workspace.setKnockModifier($0) }
@@ -1885,6 +1888,201 @@ private struct AudioOutputPickerRow: View {
             ForEach(audioOutputs.devices) { device in
                 Label(device.name, systemImage: device.symbol).tag(device.id)
             }
+        }
+    }
+}
+
+private struct NotchCustomizationSection: View {
+    @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var model: ActivityModel
+
+    private var activeDisplay: DisplayInfo? {
+        let displays = DisplayResolver.connectedDisplays()
+        return DisplayResolver.resolve(
+            displays: displays,
+            selection: workspace.displaySelection,
+            preferredID: workspace.preferredDisplayID
+        ).first ?? displays.first
+    }
+
+    private var resolvedMetrics: ResolvedNotchMetrics? {
+        guard let display = activeDisplay else { return nil }
+        return DeviceDisplayProfile.resolveMetrics(
+            for: display,
+            mode: workspace.deviceProfilePreset,
+            override: workspace.override(for: display.id),
+            defaultWingPadding: workspace.notchWingPadding,
+            defaultMaxWidth: workspace.notchMaxWidth,
+            defaultCapsuleHeight: workspace.capsuleHeight,
+            defaultCornerRadius: workspace.capsuleCornerRadius,
+            defaultFloatingTopInset: workspace.floatingTopInset
+        )
+    }
+
+    private func updateOverride(_ displayID: UInt32, mutate: (inout CustomDisplayMetrics) -> Void) {
+        var current = workspace.override(for: displayID) ?? CustomDisplayMetrics()
+        mutate(&current)
+        workspace.setDisplayOverride(current, for: displayID)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Device & Notch Size")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            if let metrics = resolvedMetrics {
+                Text("Detected: \(metrics.summary)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            Picker("Device profile", selection: Binding(
+                get: { workspace.deviceProfilePreset },
+                set: { workspace.setDeviceProfilePreset($0) }
+            )) {
+                ForEach(DeviceProfilePreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+
+            if let display = activeDisplay, let metrics = resolvedMetrics {
+                let currentOverride = workspace.override(for: display.id)
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(currentOverride?.notchWidth == nil ? "Notch W (Auto)" : "Notch W")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                        Stepper(
+                            "\(Int(metrics.notchWidth.rounded())) pt",
+                            value: Binding(
+                                get: { Double(metrics.notchWidth) },
+                                set: { newValue in
+                                    updateOverride(display.id) { $0.notchWidth = min(max(newValue, 120), 420) }
+                                }
+                            ),
+                            in: 120...420,
+                            step: 2
+                        )
+                        .font(.system(size: 10.5, design: .monospaced))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(currentOverride?.notchHeight == nil ? "Notch H (Auto)" : "Notch H")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                        Stepper(
+                            "\(Int(metrics.notchHeight.rounded())) pt",
+                            value: Binding(
+                                get: { Double(metrics.notchHeight) },
+                                set: { newValue in
+                                    updateOverride(display.id) { $0.notchHeight = min(max(newValue, 28), 64) }
+                                }
+                            ),
+                            in: 28...64,
+                            step: 1
+                        )
+                        .font(.system(size: 10.5, design: .monospaced))
+                    }
+                }
+            }
+
+            Picker("Size preset", selection: Binding(
+                get: { workspace.notchSizePreset },
+                set: { workspace.applyNotchSizePreset($0) }
+            )) {
+                ForEach(NotchSizePreset.allCases) { preset in
+                    Text(preset == .compact ? "Compact" : preset.title).tag(preset)
+                }
+            }
+            .pickerStyle(.segmented)
+            .help("Compact is menu-bar safe for dense apps like Blender.")
+
+            sliderRow(
+                "Wing padding",
+                value: Binding(get: { workspace.notchWingPadding }, set: { workspace.setNotchWingPadding($0) }),
+                range: WorkspacePreferences.wingPaddingRange,
+                step: 1
+            )
+            sliderRow(
+                "Max width",
+                value: Binding(get: { workspace.notchMaxWidth }, set: { workspace.setNotchMaxWidth($0) }),
+                range: WorkspacePreferences.maxWidthRange,
+                step: 2
+            )
+            sliderRow(
+                "Height",
+                value: Binding(get: { workspace.capsuleHeight }, set: { workspace.setCapsuleHeight($0) }),
+                range: WorkspacePreferences.capsuleHeightRange,
+                step: 1
+            )
+            sliderRow(
+                "Corner radius",
+                value: Binding(get: { workspace.capsuleCornerRadius }, set: { workspace.setCapsuleCornerRadius($0) }),
+                range: WorkspacePreferences.cornerRadiusRange,
+                step: 1
+            )
+            sliderRow(
+                "Top inset",
+                value: Binding(get: { workspace.floatingTopInset }, set: { workspace.setFloatingTopInset($0) }),
+                range: WorkspacePreferences.floatingTopInsetRange,
+                step: 1
+            )
+
+            HStack {
+                Spacer()
+                Button("Reset to Detected") {
+                    workspace.resetNotchGeometry(for: activeDisplay?.id)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            Divider()
+
+            Text("Liquid Reveal")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Toggle("Liquid-glow reveal", isOn: Binding(
+                get: { workspace.liquidRevealEnabled },
+                set: { workspace.setLiquidRevealEnabled($0) }
+            ))
+
+            HStack(spacing: 8) {
+                Picker("Glow style", selection: Binding(
+                    get: { workspace.liquidGlowStyle },
+                    set: { workspace.setLiquidGlowStyle($0) }
+                )) {
+                    ForEach(LiquidGlowStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                Button("Preview Splash") {
+                    model.onPreviewLiquidReveal?()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+        }
+    }
+
+    private func sliderRow(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 10.5))
+                Spacer()
+                Text("\(Int(value.wrappedValue.rounded())) pt")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range, step: step)
         }
     }
 }

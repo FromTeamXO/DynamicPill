@@ -48,6 +48,9 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
         bar = controller
         let overlay = NotchOverlayHost(model: model, levels: levels, powerLifecycle: powerLifecycle)
         notchHost = overlay
+        model.onPreviewLiquidReveal = { [weak self] in
+            self?.notchHost?.previewLiquidReveal()
+        }
 
         let commandPalette = CommandPaletteController(model: model) { [weak self] in
             self?.makeHostCallbacks(model: model) ?? .init()

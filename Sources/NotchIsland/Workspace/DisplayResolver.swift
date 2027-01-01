@@ -10,6 +10,8 @@ public struct DisplayInfo: Equatable, Sendable, Identifiable {
     public let safeAreaTop: CGFloat
     public let auxiliaryLeftWidth: CGFloat?
     public let auxiliaryRightWidth: CGFloat?
+    public let backingScaleFactor: CGFloat
+    public let isBuiltIn: Bool
 
     public var hasNotch: Bool {
         safeAreaTop > 0 && auxiliaryLeftWidth != nil && auxiliaryRightWidth != nil
@@ -27,7 +29,9 @@ public struct DisplayInfo: Equatable, Sendable, Identifiable {
         visibleFrame: CGRect,
         safeAreaTop: CGFloat = 0,
         auxiliaryLeftWidth: CGFloat? = nil,
-        auxiliaryRightWidth: CGFloat? = nil
+        auxiliaryRightWidth: CGFloat? = nil,
+        backingScaleFactor: CGFloat = 2.0,
+        isBuiltIn: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -36,6 +40,8 @@ public struct DisplayInfo: Equatable, Sendable, Identifiable {
         self.safeAreaTop = safeAreaTop
         self.auxiliaryLeftWidth = auxiliaryLeftWidth
         self.auxiliaryRightWidth = auxiliaryRightWidth
+        self.backingScaleFactor = backingScaleFactor
+        self.isBuiltIn = isBuiltIn
     }
 
     @MainActor
@@ -49,7 +55,9 @@ public struct DisplayInfo: Equatable, Sendable, Identifiable {
             visibleFrame: screen.visibleFrame,
             safeAreaTop: screen.safeAreaInsets.top,
             auxiliaryLeftWidth: screen.auxiliaryTopLeftArea?.width,
-            auxiliaryRightWidth: screen.auxiliaryTopRightArea?.width
+            auxiliaryRightWidth: screen.auxiliaryTopRightArea?.width,
+            backingScaleFactor: screen.backingScaleFactor,
+            isBuiltIn: CGDisplayIsBuiltin(displayID) != 0
         )
     }
 }
@@ -76,6 +84,31 @@ public enum DisplayResolver {
             return [displays[0]]
         case .allDisplays:
             return displays
+        }
+    }
+
+    /// Scale multiplier derived from the capsule height relative to a 34pt baseline.
+    public static func scaleFactor(for height: CGFloat) -> CGFloat {
+        max(0.6, height / 34.0)
+    }
+
+    /// Computes the resting capsule size from resolved display metrics.
+    /// When `hasNotch && wingPadding == 0`, strictly hugs `metrics.notchWidth` with zero spillover.
+    public static func restingCapsuleSize(
+        for metrics: ResolvedNotchMetrics,
+        extraIndicatorCount: Int
+    ) -> CGSize {
+        let extra = CGFloat(max(0, extraIndicatorCount))
+        if metrics.hasNotch {
+            let baseWidth = metrics.notchWidth + metrics.wingPadding * 2
+            let extraWidth = extra * (metrics.wingPadding == 0 ? 0 : 24)
+            let upper = max(metrics.notchWidth, metrics.maxWidth)
+            let width = min(baseWidth + extraWidth, upper)
+            return CGSize(width: width, height: metrics.notchHeight)
+        } else {
+            let baseWidth = 168 + metrics.wingPadding
+            let width = min(baseWidth + extra * 24, metrics.maxWidth)
+            return CGSize(width: width, height: metrics.notchHeight)
         }
     }
 
