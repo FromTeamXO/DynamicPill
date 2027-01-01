@@ -10,9 +10,9 @@ private struct FrostedSurface: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let rim = LinearGradient(
-            colors: [.white.opacity(0.30), .white.opacity(0.10), .white.opacity(0.18)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
+            colors: [.white.opacity(0.36), .white.opacity(0.14), .white.opacity(0.06), .white.opacity(0.16)],
+            startPoint: .top,
+            endPoint: .bottom
         )
         if reduce {
             shape.fill(Color(white: 0.12))
@@ -20,27 +20,36 @@ private struct FrostedSurface: View {
                     if let tint {
                         shape.fill(
                             LinearGradient(
-                                colors: [tint.opacity(0.24), Color.black.opacity(0.18)],
+                                colors: [tint.opacity(0.26), Color.black.opacity(0.18)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
                     }
                 }
-                .overlay(shape.strokeBorder(rim, lineWidth: 0.9))
+                .overlay(shape.strokeBorder(rim, lineWidth: 1.0))
         } else {
             shape.fill(.ultraThinMaterial)
-                // Keep the backdrop luminous and genuinely glassy rather than dark/opaque.
+                // Liquid Glass luminous backdrop with crisp top specular highlight.
                 .overlay(
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(tint == nil ? 0.05 : 0.06),
-                                Color(red: 0.06, green: 0.10, blue: 0.14).opacity(tint == nil ? 0.24 : 0.28),
-                                Color.black.opacity(tint == nil ? 0.26 : 0.34),
+                                Color.white.opacity(tint == nil ? 0.08 : 0.09),
+                                Color(red: 0.05, green: 0.09, blue: 0.14).opacity(tint == nil ? 0.22 : 0.26),
+                                Color.black.opacity(tint == nil ? 0.28 : 0.34),
                             ],
                             startPoint: .top,
                             endPoint: .bottom
+                        )
+                    )
+                )
+                .overlay(
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.16), Color.clear],
+                            startPoint: .top,
+                            endPoint: UnitPoint(x: 0.5, y: 0.18)
                         )
                     )
                 )
@@ -48,17 +57,18 @@ private struct FrostedSurface: View {
                     if let tint {
                         shape.fill(
                             RadialGradient(
-                                colors: [tint.opacity(0.25), tint.opacity(0.10), .clear],
-                                center: UnitPoint(x: 0.14, y: 0.18),
-                                startRadius: 12,
-                                endRadius: 420
+                                colors: [tint.opacity(0.30), tint.opacity(0.12), .clear],
+                                center: UnitPoint(x: 0.24, y: 0.08),
+                                startRadius: 8,
+                                endRadius: 400
                             )
                         )
                     }
                 }
                 .overlay(
-                    shape.strokeBorder(rim, lineWidth: 0.9)
+                    shape.strokeBorder(rim, lineWidth: 0.95)
                 )
+                .shadow(color: .black.opacity(0.34), radius: 18, x: 0, y: 10)
         }
     }
 }
@@ -108,8 +118,10 @@ struct ActivityPanel: View {
     let levels: MusicLevels
     let panelWidth: CGFloat
     let pinTray: () -> Void
-    init(model: ActivityModel, levels: MusicLevels, panelWidth: CGFloat = 358, pinTray: @escaping () -> Void) {
+    let onCloseHost: (() -> Void)?
+    init(model: ActivityModel, levels: MusicLevels, panelWidth: CGFloat = 358, pinTray: @escaping () -> Void, onCloseHost: (() -> Void)? = nil) {
         self.pinTray = pinTray
+        self.onCloseHost = onCloseHost
         self.levels = levels
         self.panelWidth = panelWidth
         self.model = model
@@ -208,6 +220,7 @@ struct ActivityPanel: View {
                         return
                     }
                     model.showSettings = false
+                    onCloseHost?()
                     SettingsWindow.shared.show(model)
                 } label: {
                     Image(systemName: model.showBattery ? "xmark" : "ellipsis")

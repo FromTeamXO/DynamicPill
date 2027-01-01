@@ -6,6 +6,7 @@ final class SettingsWindow {
     static let shared = SettingsWindow()
 
     enum Pane: String, CaseIterable, Identifiable {
+        case welcome
         case general
         case notch
         case modules
@@ -17,6 +18,7 @@ final class SettingsWindow {
 
         var title: String {
             switch self {
+            case .welcome: return "Welcome"
             case .general: return "General"
             case .notch: return "Notch & Liquid"
             case .modules: return "Modules"
@@ -28,6 +30,7 @@ final class SettingsWindow {
 
         var symbol: String {
             switch self {
+            case .welcome: return "sparkles"
             case .general: return "gearshape"
             case .notch: return "rectangle.topthird.inset.filled"
             case .modules: return "square.grid.2x2"
@@ -52,24 +55,24 @@ final class SettingsWindow {
         }
 
         let panel = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 580),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Dynamic Pill Settings"
+        panel.title = "Dynamic Pill"
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .visible
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 620, height: 440)
+        panel.minSize = NSSize(width: 640, height: 460)
         panel.backgroundColor = NSColor(white: 0.08, alpha: 1)
 
         let root = SettingsRootView(model: model, state: state)
             .environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
         panel.contentView = host
-        panel.setContentSize(NSSize(width: 720, height: 540))
+        panel.setContentSize(NSSize(width: 760, height: 580))
         panel.center()
         window = panel
 
@@ -122,8 +125,24 @@ private struct SettingsRootView: View {
                         .padding(.bottom, 2)
 
                     switch state.selectedPane {
+                    case .welcome:
+                        SettingsWelcomePane(
+                            model: model,
+                            workspace: workspace,
+                            receipts: receipts,
+                            media: model.media,
+                            onGetStarted: {
+                                UserDefaults.standard.set(true, forKey: "welcomeCompleted")
+                                state.selectedPane = .notch
+                            }
+                        )
                     case .general:
-                        SettingsGeneralPane(model: model, workspace: workspace, receipts: receipts)
+                        SettingsGeneralPane(
+                            model: model,
+                            workspace: workspace,
+                            receipts: receipts,
+                            onOpenWelcome: { state.selectedPane = .welcome }
+                        )
                     case .notch:
                         SettingsNotchPane(model: model, workspace: workspace)
                     case .modules:
@@ -225,10 +244,344 @@ private struct SettingsCard<Content: View>: View {
     }
 }
 
+private struct SettingsWelcomePane: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var receipts: AirDropReceipts
+    @ObservedObject var media: MediaRemoteController
+    let onGetStarted: () -> Void
+
+    @AppStorage("allowMusicAutomation") private var allowMusic = false
+    @AppStorage("allowPlaybackAnalysis") private var allowAudioAnalysis = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"
+    }
+
+    private var detectedSummary: String {
+        let displays = DisplayResolver.connectedDisplays()
+        guard let display = DisplayResolver.resolve(
+            displays: displays,
+            selection: workspace.displaySelection,
+            preferredID: workspace.preferredDisplayID
+        ).first ?? displays.first else {
+            return HardwareModelDetector.modelIdentifier()
+        }
+        return DeviceDisplayProfile.resolveMetrics(
+            for: display,
+            mode: workspace.deviceProfilePreset,
+            override: workspace.override(for: display.id),
+            defaultWingPadding: workspace.notchWingPadding,
+            defaultMaxWidth: workspace.notchMaxWidth,
+            defaultCapsuleHeight: workspace.capsuleHeight,
+            defaultCornerRadius: workspace.capsuleCornerRadius,
+            defaultFloatingTopInset: workspace.floatingTopInset
+        ).summary
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Animated hero card
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+                       let icon = NSImage(contentsOf: url) {
+                        Image(nsImage: icon).resizable().frame(width: 34, height: 34)
+                    } else {
+                        Image(systemName: "waveform.circle.fill")
+                            .font(.system(size: 26))
+                            .foregroundStyle(.cyan)
+                    }
+                    Divider().frame(height: 16)
+                    Image(systemName: "waveform").foregroundStyle(.mint)
+                    Divider().frame(height: 16)
+                    Image(systemName: "timer").foregroundStyle(.orange)
+                    Divider().frame(height: 16)
+                    Image(systemName: "tray.and.arrow.down.fill").foregroundStyle(.cyan)
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 44)
+                .background(.black.opacity(0.86), in: Capsule())
+                .overlay(Capsule().strokeBorder(.cyan.opacity(0.38), lineWidth: 1))
+                .shadow(color: .cyan.opacity(0.28), radius: 20)
+                .scaleEffect(appeared || reduceMotion ? 1.0 : 0.90)
+
+                HStack(spacing: 8) {
+                    Text("Dynamic Pill")
+                        .font(.system(size: 24, weight: .bold))
+                    Text("v\(appVersion)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.mint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.mint.opacity(0.14), in: Capsule())
+                }
+
+                Text(detectedSummary)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+            }
+            .padding(.vertical, 18)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+            .background(
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.06, green: 0.25, blue: 0.34).opacity(0.9),
+                        Color(red: 0.07, green: 0.08, blue: 0.12).opacity(0.95)
+                    ],
+                    center: .top,
+                    startRadius: 10,
+                    endRadius: 280
+                ),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(0.12), lineWidth: 0.8)
+            )
+
+            // 2-card Presentation Mode selector
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Presentation Mode")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.68))
+
+                HStack(spacing: 12) {
+                    modeCard(
+                        mode: .notch,
+                        symbol: "rectangle.topthird.inset.filled",
+                        subtitle: "Lives flush in the Mac notch (or floats top-center on flat displays)."
+                    )
+                    modeCard(
+                        mode: .menuBar,
+                        symbol: "menubar.rectangle",
+                        subtitle: "Compact live pill tucked cleanly into your macOS menu bar."
+                    )
+                }
+            }
+
+            // Permissions & Quick Setup
+            SettingsCard("Permissions & Quick Setup") {
+                setupRow(
+                    symbol: "music.note",
+                    tint: .pink,
+                    title: "Apple Music",
+                    detail: allowMusic && media.musicAccessDenied
+                        ? "Allow Music in Privacy & Security → Automation."
+                        : "Show artwork and control playback when Music is playing."
+                ) {
+                    if allowMusic && media.musicAccessDenied {
+                        Button("Settings") { media.openAutomationSettings() }
+                            .controlSize(.small)
+                    }
+                    Toggle("Apple Music", isOn: $allowMusic)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .onChange(of: allowMusic) { _, enabled in
+                            media.automationChanged(enabled: enabled)
+                        }
+                }
+
+                Divider().overlay(.white.opacity(0.06))
+
+                setupRow(
+                    symbol: "play.circle.fill",
+                    tint: .green,
+                    title: "Spotify",
+                    detail: "Allow Automation to read tracks, artwork, and playback controls."
+                ) {
+                    Button("Connect") {
+                        model.media.connect(PlaybackDeck.spotify)
+                    }
+                    .controlSize(.small)
+                }
+
+                Divider().overlay(.white.opacity(0.06))
+
+                setupRow(
+                    symbol: "safari",
+                    tint: .blue,
+                    title: "Safari Playback",
+                    detail: safariStatusText
+                ) {
+                    if media.safariStatus == -1743 {
+                        Button("Settings") { media.openAutomationSettings() }
+                            .controlSize(.small)
+                    }
+                    Button(media.requestingSafari ? "Waiting…" : (media.safariStatus == nil ? "Request" : "Check")) {
+                        media.requestSafariAccess()
+                    }
+                    .controlSize(.small)
+                    .disabled(media.requestingSafari)
+                }
+
+                Divider().overlay(.white.opacity(0.06))
+
+                setupRow(
+                    symbol: "waveform",
+                    tint: .mint,
+                    title: "Audio-Reactive Bars on Hover",
+                    detail: "Live FFT frequency visualization while hovering over the pill."
+                ) {
+                    Toggle("Audio-reactive bars", isOn: $allowAudioAnalysis)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                Divider().overlay(.white.opacity(0.06))
+
+                setupRow(
+                    symbol: "tray.and.arrow.down.fill",
+                    tint: .cyan,
+                    title: "Incoming AirDrops (Downloads)",
+                    detail: receipts.unavailable
+                        ? "Allow Downloads access in Privacy & Security → Files & Folders."
+                        : "Checks transfer metadata on new files arriving in Downloads."
+                ) {
+                    if receipts.unavailable {
+                        Button("Allow…") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                    Toggle("Incoming AirDrops", isOn: Binding(
+                        get: { receipts.enabled },
+                        set: { receipts.setEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+
+                Divider().overlay(.white.opacity(0.06))
+
+                setupRow(
+                    symbol: "sparkles",
+                    tint: .cyan,
+                    title: "Liquid-Glow Reveal",
+                    detail: "Preview the zero-blur contour flow, drop, and ripple animation."
+                ) {
+                    Button("Preview Liquid Splash") {
+                        model.onPreviewLiquidReveal?()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            HStack {
+                Text("Closing this window keeps Dynamic Pill running in the notch or menu bar.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(action: onGetStarted) {
+                    HStack(spacing: 6) {
+                        Text("Get Started →")
+                            .font(.system(size: 13.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .foregroundStyle(.black)
+                    .background(.mint.gradient, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 4)
+        }
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.78)) {
+                appeared = true
+            }
+        }
+    }
+
+    private var safariStatusText: String {
+        switch media.safariStatus {
+        case 0: return "Automation allowed. Enable JavaScript from Apple Events in Safari."
+        case -1743: return "macOS denied Safari access. Open Automation settings to enable."
+        case -600: return "Open Safari, then click Check."
+        case nil: return "Control active video tabs in Safari with one click."
+        case let status?: return "Access check returned \(status). Reopen Safari and retry."
+        }
+    }
+
+    private func modeCard(mode: PresentationMode, symbol: String, subtitle: String) -> some View {
+        let selected = workspace.presentationMode == mode
+        return Button {
+            workspace.setPresentationMode(mode)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(selected ? .mint : .white.opacity(0.72))
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.mint)
+                    }
+                }
+                Text(mode.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selected ? Color.mint.opacity(0.11) : Color.white.opacity(0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(selected ? Color.mint.opacity(0.65) : Color.white.opacity(0.09), lineWidth: selected ? 1.2 : 0.7)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func setupRow<Control: View>(
+        symbol: String,
+        tint: Color,
+        title: String,
+        detail: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            control()
+        }
+    }
+}
+
 private struct SettingsGeneralPane: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var receipts: AirDropReceipts
+    let onOpenWelcome: () -> Void
 
     var body: some View {
         SettingsCard("Presentation") {
@@ -286,6 +639,14 @@ private struct SettingsGeneralPane: View {
                 get: { model.compact.iconsOnly },
                 set: { model.setIconsOnly($0) }
             ))
+            Divider().overlay(.white.opacity(0.08))
+            Toggle("Show Dynamic Pill in Dock", isOn: Binding(
+                get: { workspace.showInDock },
+                set: { workspace.setShowInDock($0) }
+            ))
+            Text("When off, Dynamic Pill stays in the notch or menu bar. Closing this window keeps it running in the background.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
 
         SettingsCard("AirDrop & Permissions") {
@@ -307,7 +668,7 @@ private struct SettingsGeneralPane: View {
             }
             Divider().overlay(.white.opacity(0.08))
             Button("Welcome & Permissions…") {
-                WelcomeWindow.shared.show(model)
+                onOpenWelcome()
             }
         }
         .toggleStyle(.switch)
@@ -496,6 +857,14 @@ private struct SettingsNotchPane: View {
                     model.onPreviewLiquidReveal?()
                 }
             }
+            Divider().overlay(.white.opacity(0.08))
+            Toggle("Under-Notch Beat Waveform", isOn: Binding(
+                get: { workspace.underNotchWaveformEnabled },
+                set: { workspace.setUnderNotchWaveformEnabled($0) }
+            ))
+            Text("Compact Apple-style reactive wave centered below the camera while music plays.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .toggleStyle(.switch)
     }
@@ -505,7 +874,7 @@ private struct SettingsNotchPane: View {
         isAuto: Bool,
         value: Int,
         range: ClosedRange<Int>,
-        onChange: @escaping (Int) -> Void
+        onChange: @escaping @MainActor @Sendable (Int) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {

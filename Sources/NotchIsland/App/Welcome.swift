@@ -4,30 +4,9 @@ import ApplicationServices
 @MainActor
 final class WelcomeWindow {
     static let shared = WelcomeWindow()
-    private var window: NSWindow?
 
     func show(_ model: ActivityModel) {
-        if window == nil {
-            let panel = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
-                                 backing: .buffered, defer: false)
-            panel.title = "Welcome to Dynamic Pill"
-            panel.titleVisibility = .hidden
-            panel.titlebarAppearsTransparent = true
-            panel.appearance = NSAppearance(named: .darkAqua)
-            panel.isReleasedWhenClosed = false
-            let view = WelcomeView(model: model, receipts: model.receipts, media: model.media) { [weak panel] in
-                UserDefaults.standard.set(true, forKey: "welcomeCompleted")
-                panel?.close()
-            }
-            let host = NSHostingView(rootView: view)
-            host.safeAreaRegions = []
-            panel.contentView = host
-            panel.setContentSize(host.fittingSize)
-            panel.center()
-            window = panel
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        SettingsWindow.shared.show(model, initialPane: .welcome)
     }
 }
 

@@ -253,6 +253,8 @@ public final class WorkspacePreferences: ObservableObject {
         static let floatingTopInset = "workspace.floatingTopInset"
         static let liquidRevealEnabled = "workspace.liquidRevealEnabled"
         static let liquidGlowStyle = "workspace.liquidGlowStyle"
+        static let showInDock = "workspace.showInDock"
+        static let underNotchWaveformEnabled = "workspace.underNotchWaveformEnabled"
         static let legacyAlwaysShowBattery = "alwaysShowBattery"
         static let legacyLyricsEnabled = "lyricsEnabled"
     }
@@ -291,6 +293,8 @@ public final class WorkspacePreferences: ObservableObject {
     @Published public private(set) var floatingTopInset: Double
     @Published public private(set) var liquidRevealEnabled: Bool
     @Published public private(set) var liquidGlowStyle: LiquidGlowStyle
+    @Published public private(set) var showInDock: Bool
+    @Published public private(set) var underNotchWaveformEnabled: Bool
 
     public init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
@@ -482,6 +486,18 @@ public final class WorkspacePreferences: ObservableObject {
             self.liquidGlowStyle = style
         } else {
             self.liquidGlowStyle = .aqua
+        }
+
+        if let defaults, defaults.object(forKey: Keys.showInDock) != nil {
+            self.showInDock = defaults.bool(forKey: Keys.showInDock)
+        } else {
+            self.showInDock = true
+        }
+
+        if let defaults, defaults.object(forKey: Keys.underNotchWaveformEnabled) != nil {
+            self.underNotchWaveformEnabled = defaults.bool(forKey: Keys.underNotchWaveformEnabled)
+        } else {
+            self.underNotchWaveformEnabled = true
         }
     }
 
@@ -806,6 +822,18 @@ public final class WorkspacePreferences: ObservableObject {
         guard liquidGlowStyle != style else { return }
         liquidGlowStyle = style
         defaults?.set(style.rawValue, forKey: Keys.liquidGlowStyle)
+    }
+
+    public func setShowInDock(_ enabled: Bool) {
+        guard showInDock != enabled else { return }
+        showInDock = enabled
+        defaults?.set(enabled, forKey: Keys.showInDock)
+    }
+
+    public func setUnderNotchWaveformEnabled(_ enabled: Bool) {
+        guard underNotchWaveformEnabled != enabled else { return }
+        underNotchWaveformEnabled = enabled
+        defaults?.set(enabled, forKey: Keys.underNotchWaveformEnabled)
     }
 
     public func resetNotchGeometry(for displayID: UInt32? = nil) {

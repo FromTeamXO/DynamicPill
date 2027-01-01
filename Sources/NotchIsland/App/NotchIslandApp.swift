@@ -59,6 +59,14 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
 
         applyPresentationMode(model.workspace.presentationMode, model: model)
         if !checking {
+            NSApp.setActivationPolicy(model.workspace.showInDock ? .regular : .accessory)
+            model.workspace.$showInDock
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { showInDock in
+                    NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+                }
+                .store(in: &workspaceObservations)
             _ = hotKeyCenter.register(shortcut: model.workspace.commandPaletteShortcut) { [weak self] in
                 self?.palette?.toggle(on: self?.activeHost()?.primaryAnchorScreen())
             }
@@ -209,8 +217,16 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        activeHost()?.showPanel(tab: nil)
+        if let model {
+            SettingsWindow.shared.show(model)
+        } else {
+            activeHost()?.showPanel(tab: nil)
+        }
         return true
     }
 
@@ -245,9 +261,10 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
             openTab: { [weak self] tab in
                 self?.activeHost()?.showPanel(tab: tab)
             },
-            openSettings: {
+            openSettings: { [weak self] in
                 model.showBattery = false
                 model.showSettings = false
+                self?.activeHost()?.hidePanel()
                 SettingsWindow.shared.show(model)
             },
             openBattery: { [weak self] in
@@ -1003,9 +1020,17 @@ final class ActivityBar: NSObject, ActivityHost {
     @objc private func toggle() {
         if testInside == nil, NSApp.currentEvent?.type == .rightMouseUp, let button = item.button {
             let menu = NSMenu()
+            let settings = menu.addItem(withTitle: "Settings & Welcome…", action: #selector(openSettingsFromMenu), keyEquivalent: ",")
+            settings.target = self
+            settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+            menu.addItem(.separator())
             let paste = menu.addItem(withTitle: "Paste into File Tray", action: #selector(pasteToTray), keyEquivalent: "v")
             paste.target = self
             paste.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
+            menu.addItem(.separator())
+            let quit = menu.addItem(withTitle: "Quit Dynamic Pill", action: #selector(quitApp), keyEquivalent: "q")
+            quit.target = self
+            quit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
         } else if let cue = skipReveal, skipProgress > 0.85,
                   let window = artwork.window, let image = artwork.image,
@@ -1023,8 +1048,22 @@ final class ActivityBar: NSObject, ActivityHost {
         }
     }
 
+    @objc private func openSettingsFromMenu() {
+        if popup.isShown { popup.performClose(nil) }
+        SettingsWindow.shared.show(model)
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+
     private func fullPanel() {
-        let content = ActivityPanel(model: model, levels: levels, pinTray: { [weak self] in self?.pinTray() })
+        let content = ActivityPanel(
+            model: model,
+            levels: levels,
+            pinTray: { [weak self] in self?.pinTray() },
+            onCloseHost: { [weak self] in self?.popup.performClose(nil) }
+        )
         let host = NSHostingController(rootView: PanelSurface(reveal: popup.reveal, content: content))
         host.sizingOptions = [.preferredContentSize]
         popup.contentViewController = host

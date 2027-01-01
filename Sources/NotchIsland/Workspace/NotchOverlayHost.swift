@@ -25,17 +25,25 @@ private final class NotchExpandedPanel: NSPanel {
 }
 
 @MainActor
+private final class ExpandedRevealState: ObservableObject {
+    @Published var isRevealed = true
+}
+
+@MainActor
 final class NotchOverlayHost: ActivityHost {
     private let model: ActivityModel
     private let levels: MusicLevels
     private let powerLifecycle: SystemPowerLifecycle
     private let liquidSplash = LiquidSplashOverlayController()
+    private let underNotchWave = UnderNotchWaveformController()
+    private let revealState = ExpandedRevealState()
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
     private var expandedPanel: NotchExpandedPanel?
     private var expandedDisplayID: UInt32?
     private var cancellables = Set<AnyCancellable>()
     private var visualizerTimer: AnyCancellable?
     private var visualizerRate = 0
+    private var pendingRevealTask: Task<Void, Never>?
     private var stateMachine = NotchStateMachine()
     private var outsideClickMonitor: Any?
     private var keyMonitor: Any?
@@ -59,8 +67,11 @@ final class NotchOverlayHost: ActivityHost {
     func stop() {
         guard isStarted else { return }
         isStarted = false
+        pendingRevealTask?.cancel()
+        pendingRevealTask = nil
         stopVisualizerTimer()
         liquidSplash.cancel()
+        underNotchWave.hide()
         hidePanel()
         for panel in capsulePanels.values {
             panel.orderOut(nil)
@@ -94,42 +105,67 @@ final class NotchOverlayHost: ActivityHost {
         guard let targetDisplay else { return }
         expandedDisplayID = targetDisplay.id
 
+        pendingRevealTask?.cancel()
+        pendingRevealTask = nil
+        underNotchWave.hide()
+
         let wasClosed = stateMachine.phase == .closed
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
+        let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         stateMachine.open(reason: reason)
         let panel = ensureExpandedPanel()
-        updateExpandedPanelFrame(panel: panel, on: targetDisplay)
-        panel.makeKeyAndOrderFront(nil)
         model.media.panelVisible = true
-        installPanelMonitors()
         syncVisualizerTimer()
 
         if wasClosed,
+           !reducedMotion,
            model.workspace.liquidRevealEnabled,
            reason == .click || reason == .knock || reason == .shortcut,
            let theme = LiquidGlowTheme.forStyle(model.workspace.liquidGlowStyle),
            let screen = DisplayResolver.screen(for: targetDisplay.id) {
+            revealState.isRevealed = false
             liquidSplash.play(
                 on: screen,
                 capsuleRect: capsuleRect,
                 cornerRadius: metrics.cornerRadius,
                 theme: theme,
-                reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                reducedMotion: false
             )
+            pendingRevealTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(LiquidRevealPhysics.islandRevealDelay))
+                guard !Task.isCancelled, let self, self.stateMachine.isExpanded else { return }
+                self.pendingRevealTask = nil
+                self.revealState.isRevealed = false
+                self.updateExpandedPanelFrame(panel: panel, on: targetDisplay)
+                panel.makeKeyAndOrderFront(nil)
+                self.installPanelMonitors()
+                withAnimation(.spring(response: 0.48, dampingFraction: 0.80)) {
+                    self.revealState.isRevealed = true
+                }
+            }
+        } else {
+            revealState.isRevealed = true
+            updateExpandedPanelFrame(panel: panel, on: targetDisplay)
+            panel.makeKeyAndOrderFront(nil)
+            installPanelMonitors()
         }
     }
 
     func hidePanel() {
+        pendingRevealTask?.cancel()
+        pendingRevealTask = nil
         stateMachine.close()
+        revealState.isRevealed = false
         liquidSplash.cancel()
         expandedPanel?.orderOut(nil)
         model.media.panelVisible = false
         model.collapseSubpanels()
         removePanelMonitors()
         syncVisualizerTimer()
+        syncUnderNotchWaveform()
     }
 
     func previewLiquidReveal() {
@@ -167,13 +203,17 @@ final class NotchOverlayHost: ActivityHost {
     func handlePowerSuspended(_ suspended: Bool) {
         guard isStarted else { return }
         if suspended {
+            pendingRevealTask?.cancel()
+            pendingRevealTask = nil
             stopVisualizerTimer()
             liquidSplash.cancel()
+            underNotchWave.hide()
             hidePanel()
             for panel in capsulePanels.values { panel.orderOut(nil) }
         } else {
             rebuildCapsules()
             syncVisualizerTimer()
+            syncUnderNotchWaveform()
         }
     }
 
@@ -222,6 +262,7 @@ final class NotchOverlayHost: ActivityHost {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let musicPlaying = model.workspace.isEnabled(.music) && model.media.state.isPlaying && model.media.state.hasMedia
         let shouldRun = isStarted && !isFullscreenHidden && !powerLifecycle.isSuspended && !reduced && musicPlaying
+        syncUnderNotchWaveform()
         guard shouldRun else {
             stopVisualizerTimer()
             return
@@ -239,7 +280,39 @@ final class NotchOverlayHost: ActivityHost {
                     hovering: false,
                     tempo: self.model.media.musicActive ? self.model.media.tempo : 0
                 )
+                self.syncUnderNotchWaveform()
             }
+    }
+
+    private func syncUnderNotchWaveform() {
+        let shouldShow = isStarted
+            && !isFullscreenHidden
+            && !powerLifecycle.isSuspended
+            && !stateMachine.isExpanded
+            && model.workspace.isEnabled(.music)
+            && model.workspace.underNotchWaveformEnabled
+            && model.media.state.isPlaying
+            && model.media.state.hasMedia
+
+        guard shouldShow, let targetDisplay = resolveTargetDisplay(for: expandedDisplayID) else {
+            underNotchWave.hide()
+            return
+        }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        underNotchWave.update(
+            visible: true,
+            display: targetDisplay,
+            capsuleRect: capsuleRect,
+            bars: levels.bars,
+            accent: model.media.state.accentColor,
+            isPlaying: true,
+            onTap: { [weak self] in
+                self?.expandedDisplayID = targetDisplay.id
+                self?.showPanel(tab: .music, reason: .click)
+            }
+        )
     }
 
     private func stopVisualizerTimer(resetLevels: Bool = true) {
@@ -383,6 +456,11 @@ final class NotchOverlayHost: ActivityHost {
                 _ = self.model.tray.addFiles(urls: urls)
                 self.expandedDisplayID = display.id
                 self.showPanel(tab: .fileTray)
+            },
+            onOpenSettings: { [weak self] in
+                guard let self else { return }
+                self.hidePanel()
+                SettingsWindow.shared.show(self.model)
             }
         )
         panel.contentView = NSHostingView(rootView: view)
@@ -428,7 +506,9 @@ final class NotchOverlayHost: ActivityHost {
         let root = ResizableExpandedPanelView(
             model: model,
             levels: levels,
+            revealState: revealState,
             pinTray: { [weak self] in self?.keepPanelPinned(true) },
+            onCloseHost: { [weak self] in self?.hidePanel() },
             onResize: { [weak self] width, height in
                 guard let self, let panel = self.expandedPanel,
                       let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
@@ -495,8 +575,10 @@ final class NotchOverlayHost: ActivityHost {
 private struct ResizableExpandedPanelView: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var revealState: ExpandedRevealState
     let levels: MusicLevels
     let pinTray: () -> Void
+    let onCloseHost: () -> Void
     let onResize: (CGFloat, CGFloat) -> Void
 
     @State private var dragStartSize: CGSize?
@@ -504,13 +586,17 @@ private struct ResizableExpandedPanelView: View {
     init(
         model: ActivityModel,
         levels: MusicLevels,
+        revealState: ExpandedRevealState,
         pinTray: @escaping () -> Void,
+        onCloseHost: @escaping () -> Void,
         onResize: @escaping (CGFloat, CGFloat) -> Void
     ) {
         self.model = model
         self.workspace = model.workspace
+        self.revealState = revealState
         self.levels = levels
         self.pinTray = pinTray
+        self.onCloseHost = onCloseHost
         self.onResize = onResize
     }
 
@@ -518,11 +604,14 @@ private struct ResizableExpandedPanelView: View {
         let width = CGFloat(workspace.panelWidth)
         let minHeight = CGFloat(workspace.panelHeight)
         ScrollView(.vertical, showsIndicators: false) {
-            ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray)
+            ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray, onCloseHost: onCloseHost)
         }
         .frame(width: width)
         .frame(minHeight: minHeight, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .opacity(revealState.isRevealed ? 1 : 0)
+        .scaleEffect(x: revealState.isRevealed ? 1 : 0.90, y: revealState.isRevealed ? 1 : 0.86, anchor: .top)
+        .offset(y: revealState.isRevealed ? 0 : -10)
         .overlay(alignment: .bottomTrailing) {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(.clear)
@@ -560,6 +649,7 @@ private struct NotchCapsuleView: View {
     let display: DisplayInfo
     let onToggle: () -> Void
     let onDropURLs: ([URL]) -> Void
+    let onOpenSettings: () -> Void
 
     @State private var isDropTargeted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -686,6 +776,21 @@ private struct NotchCapsuleView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture { onToggle() }
+        .contextMenu {
+            Button("Open Dynamic Pill") { onToggle() }
+            Button("Settings & Welcome…") { onOpenSettings() }
+            Divider()
+            Button(model.keepAwake.isActive ? "Turn Off Keep Awake" : "Keep Awake") {
+                model.keepAwake.toggle()
+            }
+            Button(workspace.hideNotchEnabled ? "Show Notch Bar" : "Hide Notch Bar") {
+                workspace.setHideNotchEnabled(!workspace.hideNotchEnabled)
+            }
+            Divider()
+            Button("Quit Dynamic Pill") {
+                NSApp.terminate(nil)
+            }
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             model.isDragActive = true
             guard !providers.isEmpty else {

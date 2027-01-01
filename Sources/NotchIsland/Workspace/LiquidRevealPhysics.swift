@@ -43,6 +43,7 @@ public struct LiquidRevealFrame: Equatable, Sendable {
 
 public enum LiquidRevealPhysics {
     public static let totalDuration: TimeInterval = 0.92
+    public static let islandRevealDelay: TimeInterval = 0.68
     public static let stage1End: TimeInterval = 0.42
     public static let stage2End: TimeInterval = 0.66
 
