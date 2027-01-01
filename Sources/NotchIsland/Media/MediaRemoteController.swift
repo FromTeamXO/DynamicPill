@@ -765,15 +765,43 @@ final class MediaRemoteController: ObservableObject {
     }
 
     func handleMediaRemoteUpdate(bundleID: String, appName: String, playing: Bool, info: [String: Any]) {
-        let title = info["kMRMediaRemoteNowPlayingInfoTitle"] as? String ?? ""
+        let rawTitle = (info["kMRMediaRemoteNowPlayingInfoTitle"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rate = Self.finiteNonNegative((info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double) ?? 0)
+        let duration = Self.finiteNonNegative((info["kMRMediaRemoteNowPlayingInfoDuration"] as? Double) ?? 0)
         let music = info["kMRMediaRemoteNowPlayingInfoIsMusicApp"] as? Bool == true
         var id = bundleID
-        if id.isEmpty && !title.isEmpty {
-            let matching = independent.filter { deck.sessions[$0]?.state.title == title }
+        if id.isEmpty && !rawTitle.isEmpty {
+            let matching = independent.filter { deck.sessions[$0]?.state.title == rawTitle }
             if music { id = PlaybackDeck.music }
             else if matching.count == 1, let match = matching.first { id = match }
             else { id = PlaybackDeck.anonymous }
         }
+        let isBrowserApp = PlayerCommand.isBrowser(id)
+        let isActive = isBrowserApp ? playing : (rate > 0 || playing)
+        // Short looping clips (e.g. WhatsApp statuses on Desktop or Web) often emit
+        // active MediaRemote updates with an empty title. Synthesize a clean app label
+        // instead of dropping the session so the waveform and controls keep working.
+        let fallbackTitle: String?
+        if rawTitle.isEmpty && isActive && !id.isEmpty && id != PlaybackDeck.anonymous {
+            if MediaPlatformTheme.isWhatsAppBundle(id)
+                || (activeHosts[id]?.lowercased().contains("whatsapp") == true) {
+                fallbackTitle = "WhatsApp"
+            } else if isBrowserApp || duration > 0 {
+                let resolvedName = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !resolvedName.isEmpty {
+                    fallbackTitle = resolvedName
+                } else {
+                    fallbackTitle = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                        .first?.localizedName
+                }
+            } else {
+                fallbackTitle = nil
+            }
+        } else {
+            fallbackTitle = nil
+        }
+        let title = rawTitle.isEmpty ? (fallbackTitle ?? "") : rawTitle
         let prior = remoteBundleID
         remoteBundleID = title.isEmpty ? "" : id
         remoteAppName = appName
@@ -782,7 +810,7 @@ final class MediaRemoteController: ObservableObject {
         if !prior.isEmpty && prior != remoteBundleID && prior != deck.held && !independent.contains(prior) && (PlayerCommand.isBrowser(prior) || !outputIDs.contains(prior)) {
             deck.remove(prior)
         }
-        if !title.isEmpty { apply(info: info) }
+        if !title.isEmpty { apply(info: info, fallbackTitle: fallbackTitle) }
         if prior != remoteBundleID { objectWillChange.send() }
         publish()
     }
@@ -870,9 +898,22 @@ final class MediaRemoteController: ObservableObject {
         return true
     }
 
-    private func apply(info: [String: Any]) {
-        let title = (info["kMRMediaRemoteNowPlayingInfoTitle"] as? String) ?? ""
-        let artist = (info["kMRMediaRemoteNowPlayingInfoArtist"] as? String) ?? ""
+    private func apply(info: [String: Any], fallbackTitle: String? = nil) {
+        let rawTitle = ((info["kMRMediaRemoteNowPlayingInfoTitle"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty ? (fallbackTitle ?? "") : rawTitle
+        let rawArtist = (info["kMRMediaRemoteNowPlayingInfoArtist"] as? String) ?? ""
+        let artist: String
+        if rawArtist.isEmpty, fallbackTitle != nil {
+            if MediaPlatformTheme.isWhatsAppBundle(remoteBundleID)
+                || (activeHosts[remoteBundleID]?.lowercased().contains("whatsapp") == true) {
+                artist = "Status"
+            } else {
+                artist = "Media playing"
+            }
+        } else {
+            artist = rawArtist
+        }
         let album = (info["kMRMediaRemoteNowPlayingInfoAlbum"] as? String) ?? ""
         let duration = Self.finiteNonNegative((info["kMRMediaRemoteNowPlayingInfoDuration"] as? Double) ?? 0)
         let elapsed = Self.finiteNonNegative((info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double) ?? 0)
@@ -1018,8 +1059,9 @@ final class MediaRemoteController: ObservableObject {
         sendingToggle = true
         pendingPlayer = id
         toggleHint = nil
-        Task {
+        Task { [weak self] in
             let result = await Task.detached { PlayerCommand.failureCode(script, id: id) }.value
+            guard let self else { return }
             pendingPlayer = nil
             sendingToggle = false
             lastProbe[id] = nil

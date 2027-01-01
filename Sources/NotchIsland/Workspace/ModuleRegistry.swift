@@ -469,6 +469,33 @@ enum WorkspaceActionRegistry {
             handler: { model.quietHours.openFaceTime() }
         ))
         list.append(WorkspaceAction(
+            id: "dragSnap.toggle",
+            title: model.windowDragSnap.isEnabled ? "Disable Drag-Window-to-Notch Snap" : "Toggle Drag-Window-to-Notch Snap",
+            subtitle: "Show magnetic snap zones when dragging near the notch",
+            keywords: ["drag", "snap", "window", "notch", "magnetic", "zones"],
+            systemImage: "rectangle.topthird.inset.filled",
+            handler: { model.windowDragSnap.setEnabled(!model.windowDragSnap.isEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "haptics.toggle",
+            title: model.haptics.hapticsEnabled ? "Disable Trackpad Haptics" : "Toggle Trackpad Haptics",
+            subtitle: "Enable or mute tactile feedback across Dynamic Pill",
+            keywords: ["haptics", "feedback", "trackpad", "vibrate", "toggle"],
+            systemImage: "hand.tap",
+            handler: { model.haptics.setHapticsEnabled(!model.haptics.hapticsEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "settings.toggleTheme",
+            title: "Toggle Settings Appearance (Obsidian / Cyber Aurora)",
+            subtitle: "Current: \(model.settingsTheme.appearance.title)",
+            keywords: ["theme", "appearance", "obsidian", "titanium", "cyber", "aurora", "settings"],
+            systemImage: "paintpalette",
+            handler: {
+                let next: SettingsAppearance = model.settingsTheme.appearance == .obsidianTitanium ? .cyberAurora : .obsidianTitanium
+                model.settingsTheme.setAppearance(next)
+            }
+        ))
+        list.append(WorkspaceAction(
             id: "nav.openBattery",
             title: "Open Battery & Power",
             subtitle: "Inspect battery status and energy mode",

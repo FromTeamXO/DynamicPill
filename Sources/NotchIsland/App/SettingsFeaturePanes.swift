@@ -615,6 +615,8 @@ struct SettingsUtilitiesPane: View {
     @ObservedObject var systemPulse: SystemPulseController
     @ObservedObject var screenCapture: ScreenCaptureController
     @ObservedObject var quietHours: FocusQuietHoursController
+    @ObservedObject var windowDragSnap: WindowDragSnapMonitor
+    @ObservedObject var haptics: HapticFeedbackManager
 
     @State private var newTitle = ""
     @State private var newTrigger = ""
@@ -644,6 +646,8 @@ struct SettingsUtilitiesPane: View {
         self.systemPulse = model.systemPulse
         self.screenCapture = model.screenCapture
         self.quietHours = model.quietHours
+        self.windowDragSnap = model.windowDragSnap
+        self.haptics = model.haptics
     }
 
     var body: some View {
@@ -835,6 +839,7 @@ struct SettingsUtilitiesPane: View {
         systemPulseCard
         screenCaptureCard
         quietHoursCard
+        hapticsAndAlertsCard
     }
 
     private var teleprompterCard: some View {
@@ -1377,6 +1382,28 @@ struct SettingsUtilitiesPane: View {
                     .font(.caption)
                     .foregroundStyle(CyberPalette.neonCoral)
                     .lineLimit(2)
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "arrow.up.to.line.compact",
+                title: "Drag window to top notch to snap",
+                subtitle: "Opt-in passive drag monitor reveals the 6-zone Obsidian Titanium strip.",
+                accent: CyberPalette.auroraViolet,
+                isOn: Binding(
+                    get: { windowDragSnap.isEnabled },
+                    set: { windowDragSnap.setEnabled($0) }
+                )
+            )
+            if windowDragSnap.permissionDenied {
+                HStack {
+                    CyberStatusChip(text: "PERMISSION DENIED", color: CyberPalette.neonCoral, icon: "exclamationmark.shield.fill")
+                    Spacer()
+                    CyberPillButton("Open Accessibility Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        windowDragSnap.openAccessibilitySettings()
+                    }
+                }
             }
         }
     }
@@ -2022,6 +2049,49 @@ struct SettingsUtilitiesPane: View {
                     quietHours.openFaceTime()
                 }
                 Spacer()
+            }
+        }
+    }
+
+    private var hapticsAndAlertsCard: some View {
+        CyberGlassCard(
+            title: "Haptics & Alert Categories",
+            subtitle: "Control trackpad haptic ticks and choose which notch alerts appear.",
+            icon: "bell.badge.fill",
+            accent: CyberPalette.neonMint
+        ) {
+            CyberToggleRow(
+                icon: "hand.tap.fill",
+                title: "Trackpad haptics",
+                subtitle: "Subtle alignment and level-change ticks for notch interactions.",
+                accent: CyberPalette.neonMint,
+                isOn: Binding(
+                    get: { haptics.hapticsEnabled },
+                    set: { haptics.setHapticsEnabled($0) }
+                )
+            )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            ForEach(AlertCategory.allCases) { category in
+                CyberToggleRow(
+                    icon: category.symbol,
+                    title: category.title,
+                    accent: category == .trackChange ? CyberPalette.auroraPink : CyberPalette.neonSky,
+                    isOn: Binding(
+                        get: { haptics.isAlertEnabled(category) },
+                        set: { haptics.setAlertEnabled($0, for: category) }
+                    )
+                )
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            HStack {
+                Spacer()
+                CyberPillButton("Reset Defaults", icon: "arrow.counterclockwise", accent: CyberPalette.neonSky) {
+                    haptics.resetDefaults()
+                }
             }
         }
     }

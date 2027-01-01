@@ -89,6 +89,10 @@ final class ActivityModel: ObservableObject {
     let systemPulse: SystemPulseController
     let screenCapture: ScreenCaptureController
     let quietHours: FocusQuietHoursController
+    let windowDragSnap: WindowDragSnapMonitor
+    let haptics: HapticFeedbackManager
+    let localization: LocalizationSettings
+    let settingsTheme: SettingsThemeStore
     var isAnyToolPresented: Bool {
         teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen || terminal.isRunning || keystrokeHUD.isEnabled
     }
@@ -151,6 +155,10 @@ final class ActivityModel: ObservableObject {
             self.systemPulse = SystemPulseController()
             self.screenCapture = ScreenCaptureController(outputDirectory: testDir.appendingPathComponent("captures", isDirectory: true))
             self.quietHours = FocusQuietHoursController(defaults: nil)
+            self.windowDragSnap = WindowDragSnapMonitor(defaults: nil, installMonitors: false)
+            self.haptics = HapticFeedbackManager(defaults: nil)
+            self.localization = LocalizationSettings(defaults: nil)
+            self.settingsTheme = SettingsThemeStore(defaults: nil)
         } else {
             self.teleprompter = TeleprompterController()
             self.focusTimer = FocusTimerController()
@@ -171,6 +179,10 @@ final class ActivityModel: ObservableObject {
             self.systemPulse = SystemPulseController()
             self.screenCapture = ScreenCaptureController()
             self.quietHours = FocusQuietHoursController(defaults: defaults)
+            self.windowDragSnap = WindowDragSnapMonitor(defaults: defaults)
+            self.haptics = HapticFeedbackManager(defaults: defaults)
+            self.localization = LocalizationSettings(defaults: defaults)
+            self.settingsTheme = SettingsThemeStore(defaults: defaults)
         }
         let trayRef = self.tray
         var screenshotNotifier: (@MainActor (URL) -> Void)?
@@ -334,6 +346,14 @@ final class ActivityModel: ObservableObject {
                 seconds: 2.5
             )
         }
+        windowDragSnap.onHoverZoneChanged = { [weak self] zone in
+            if zone != nil {
+                self?.haptics.perform(.alignment)
+            }
+        }
+        windowDragSnap.onSnapRequested = { [weak self] zone in
+            _ = self?.windowSnapper.snapFrontmostWindow(to: zone)
+        }
         syncWorkspaceSettings()
         syncM3Settings()
         refresh()
@@ -385,6 +405,7 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        windowDragSnap.stop()
         menuBarSeparator.stop()
         systemPulse.stop()
         keystrokeHUD.stop()

@@ -50,6 +50,30 @@ enum ToolSection: String, CaseIterable, Identifiable {
         }
     }
 
+    var localizationKey: String {
+        switch self {
+        case .focus: "Focus"
+        case .notes: "Notes"
+        case .prompter: "Teleprompter"
+        case .shortcuts: "Shortcuts"
+        case .lock: "Clean Lock"
+        case .calendar: "Calendar"
+        case .mirror: "Mirror"
+        case .snap: "Snap"
+        case .ai: "AI Usage"
+        case .api: "Dev API"
+        case .remind: "Reminders"
+        case .shell: "Terminal"
+        case .keys: "Keystrokes"
+        case .cameraGuard: "Camera Guard"
+        case .idle: "Idle Animation"
+        case .pulse: "System Pulse"
+        case .capture: "Screen Capture"
+        case .quiet: "Quiet Hours"
+        case .menubar: "Menu Bar Hide"
+        }
+    }
+
     static let row1: [ToolSection] = [.focus, .notes, .prompter, .shortcuts, .lock]
     static let row2: [ToolSection] = [.calendar, .mirror, .snap, .ai, .api]
     static let row3: [ToolSection] = [.remind, .shell, .keys, .cameraGuard, .idle]
@@ -58,8 +82,14 @@ enum ToolSection: String, CaseIterable, Identifiable {
 
 struct ToolsTabView: View {
     @ObservedObject var model: ActivityModel
+    @ObservedObject var localization: LocalizationSettings
     @State private var selectedSection: ToolSection = .focus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(model: ActivityModel) {
+        self.model = model
+        self.localization = model.localization
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -82,7 +112,7 @@ struct ToolsTabView: View {
                 case .mirror:
                     MirrorToolPane(cameraMirror: model.cameraMirror)
                 case .snap:
-                    SnapToolPane(windowSnapper: model.windowSnapper)
+                    SnapToolPane(windowSnapper: model.windowSnapper, windowDragSnap: model.windowDragSnap)
                 case .ai:
                     AIToolPane(aiUsage: model.aiUsage)
                 case .api:
@@ -138,11 +168,14 @@ struct ToolsTabView: View {
                         selectedSection = section
                     }
                 } label: {
-                    Text(section.title)
+                    let label = localization.languageOverride == "system"
+                        ? section.title
+                        : localization.tr(section.localizationKey)
+                    Text(label)
                         .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium, design: .rounded))
                         .foregroundStyle(isSelected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.68)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4.5)
                         .padding(.horizontal, 2)
@@ -1194,6 +1227,7 @@ private struct MirrorToolPane: View {
 
 private struct SnapToolPane: View {
     @ObservedObject var windowSnapper: WindowSnapper
+    @ObservedObject var windowDragSnap: WindowDragSnapMonitor
     private let columns = [
         GridItem(.flexible(), spacing: 6),
         GridItem(.flexible(), spacing: 6),
@@ -1201,7 +1235,7 @@ private struct SnapToolPane: View {
     ]
 
     var body: some View {
-        let needsPermission = windowSnapper.permissionDenied || !AXIsProcessTrusted()
+        let needsPermission = windowSnapper.permissionDenied || windowDragSnap.permissionDenied || !AXIsProcessTrusted()
 
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -1265,13 +1299,29 @@ private struct SnapToolPane: View {
                     .lineLimit(2)
             }
 
+            Toggle(
+                "Drag window to notch",
+                isOn: Binding(
+                    get: { windowDragSnap.isEnabled },
+                    set: { windowDragSnap.setEnabled($0) }
+                )
+            )
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.system(size: 10, weight: .medium, design: .rounded))
+            .foregroundStyle(PremiumPalette.inkSecondary)
+
             if needsPermission {
                 ToolActionButton(
                     title: "Open Accessibility Settings",
                     symbol: "gearshape.fill",
                     tint: PremiumPalette.amber
                 ) {
-                    windowSnapper.openAccessibilitySettings()
+                    if windowDragSnap.permissionDenied {
+                        windowDragSnap.openAccessibilitySettings()
+                    } else {
+                        windowSnapper.openAccessibilitySettings()
+                    }
                 }
             }
         }

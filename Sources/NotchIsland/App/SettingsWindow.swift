@@ -142,6 +142,8 @@ private struct SettingsRootView: View {
     @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var receipts: AirDropReceipts
     @ObservedObject var updater: UpdateManager
+    @ObservedObject var settingsTheme: SettingsThemeStore
+    @ObservedObject var localization: LocalizationSettings
 
     init(model: ActivityModel, state: SettingsWindowState) {
         self.model = model
@@ -149,6 +151,8 @@ private struct SettingsRootView: View {
         self.workspace = model.workspace
         self.receipts = model.receipts
         self.updater = model.updater
+        self.settingsTheme = model.settingsTheme
+        self.localization = model.localization
     }
 
     var body: some View {
@@ -197,6 +201,8 @@ private struct SettingsRootView: View {
                                     model: model,
                                     workspace: workspace,
                                     receipts: receipts,
+                                    settingsTheme: settingsTheme,
+                                    localization: localization,
                                     onOpenWelcome: { state.selectedPane = .welcome }
                                 )
                             case .notch:
@@ -223,6 +229,7 @@ private struct SettingsRootView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 500)
+        .environment(\.settingsAppearance, settingsTheme.appearance)
     }
 
     private var sidebar: some View {
@@ -1081,9 +1088,15 @@ private struct SettingsGeneralPane: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var receipts: AirDropReceipts
+    @ObservedObject var settingsTheme: SettingsThemeStore
+    @ObservedObject var localization: LocalizationSettings
     let onOpenWelcome: () -> Void
 
     var body: some View {
+        let languageOptions: [(value: String, label: String)] =
+            [("system", localization.tr("System Default"))] +
+            L10n.supportedLocales.map { ($0.code, $0.nativeName) }
+
         CyberHeroBanner(
             icon: "gearshape.fill",
             title: "General",
@@ -1093,6 +1106,27 @@ private struct SettingsGeneralPane: View {
         )
 
         CyberGlassCard(title: "Presentation", icon: "rectangle.on.rectangle.angled", accent: CyberPalette.neonSky, interactiveTilt: false) {
+            CyberMenuPicker(
+                "Appearance",
+                selection: Binding(
+                    get: { settingsTheme.appearance },
+                    set: { settingsTheme.setAppearance($0) }
+                ),
+                options: SettingsAppearance.allCases.map { ($0, $0.title) },
+                accent: CyberPalette.neonSky,
+                subtitle: "Obsidian Titanium matches the notch hardware; Cyber Aurora adds vibrant neon pools."
+            )
+            CyberMenuPicker(
+                "Language",
+                selection: Binding(
+                    get: { localization.languageOverride },
+                    set: { localization.setLanguageOverride($0) }
+                ),
+                options: languageOptions,
+                accent: CyberPalette.auroraCyan,
+                subtitle: "Applies across \(localization.tr("Tools")) and localized Dynamic Pill labels."
+            )
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
             CyberMenuPicker(
                 "Mode",
                 selection: Binding(

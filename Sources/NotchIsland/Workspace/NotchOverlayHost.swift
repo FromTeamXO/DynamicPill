@@ -68,6 +68,7 @@ final class NotchOverlayHost: ActivityHost {
     private let teleprompterOverlay = TeleprompterOverlayController()
     private let cameraMirrorOverlay = CameraMirrorOverlayController()
     private let keystrokeOverlay = KeystrokeHUDOverlayController()
+    private let snapZoneOverlay = WindowSnapZoneOverlayController()
     private let revealState = ExpandedRevealState()
     private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
@@ -111,6 +112,7 @@ final class NotchOverlayHost: ActivityHost {
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     func stop() {
@@ -133,10 +135,12 @@ final class NotchOverlayHost: ActivityHost {
         teleprompterOverlay.hide()
         cameraMirrorOverlay.hide()
         keystrokeOverlay.hide()
+        snapZoneOverlay.hide()
         model.cameraMirror.close()
         model.keystrokeHUD.stop()
         model.terminal.stop()
         model.systemPulse.stop()
+        model.windowDragSnap.stop()
         model.developerAPI.stop()
         model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
@@ -432,9 +436,12 @@ final class NotchOverlayHost: ActivityHost {
             teleprompterOverlay.hide()
             cameraMirrorOverlay.hide()
             keystrokeOverlay.hide()
+            snapZoneOverlay.hide()
             model.cameraMirror.close()
             model.keystrokeHUD.stop()
             model.terminal.stop()
+            model.systemPulse.stop()
+            model.windowDragSnap.stop()
             model.developerAPI.stop()
             model.cleaningLock.unlock()
             revealState.isAppsDockOpen = false
@@ -449,6 +456,7 @@ final class NotchOverlayHost: ActivityHost {
             syncTeleprompterOverlay()
             syncCameraMirrorOverlay()
             syncKeystrokeHUDOverlay()
+            syncSnapZoneOverlay()
             if model.developerAPI.isEnabled {
                 model.developerAPI.start()
             }
@@ -610,6 +618,16 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
             .store(in: &cancellables)
+
+        model.windowDragSnap.$isDraggingNearNotch
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncSnapZoneOverlay() }
+            .store(in: &cancellables)
+        model.windowDragSnap.$hoveredZone
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncSnapZoneOverlay() }
+            .store(in: &cancellables)
     }
 
     private func syncTeleprompterOverlay() {
@@ -657,6 +675,23 @@ final class NotchOverlayHost: ActivityHost {
             return
         }
         keystrokeOverlay.update(controller: model.keystrokeHUD, on: screen)
+    }
+
+    private func syncSnapZoneOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.windowDragSnap.isEnabled,
+              model.windowDragSnap.isDraggingNearNotch,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            snapZoneOverlay.hide()
+            return
+        }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let anchor = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        snapZoneOverlay.update(monitor: model.windowDragSnap, on: screen, capsuleRect: anchor)
     }
 
     private func syncVisualizerTimer() {
@@ -806,6 +841,7 @@ final class NotchOverlayHost: ActivityHost {
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     private func repositionCapsules() {
@@ -824,6 +860,7 @@ final class NotchOverlayHost: ActivityHost {
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     private func syncBluetoothAlert() {
@@ -849,6 +886,7 @@ final class NotchOverlayHost: ActivityHost {
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     private func handleEventPopup(_ state: PillState) {
@@ -923,6 +961,21 @@ final class NotchOverlayHost: ActivityHost {
 
         let alertPriority: AlertPriority = (state.notice?.symbol == "bolt.fill" && state.notice?.color == .red) ? .critical : .normal
         guard !model.quietHours.shouldSuppressAlert(priority: alertPriority) else { return }
+
+        let alertCategory: AlertCategory? = {
+            if isTrackEvent { return .trackChange }
+            if state.headphone != nil { return .bluetooth }
+            if state.batteryBanner != nil || state.notice?.symbol == "bolt.fill" { return .battery }
+            if state.notice?.symbol == "arrow.down.circle.fill" { return .downloads }
+            if state.notice?.symbol == "externaldrive.fill" { return .usbMounts }
+            if state.notice?.symbol == "timer" || event.symbol == "timer" { return .focusTimer }
+            if state.notice?.symbol == "camera.fill" && state.notice?.text == "Camera active" { return .cameraGuard }
+            if state.notice?.text.hasPrefix("Ran \"") == true { return .shortcuts }
+            return nil
+        }()
+        if let alertCategory, !model.haptics.isAlertEnabled(alertCategory) {
+            return
+        }
 
         let module: WorkspaceModuleID = state.notice?.symbol == "bolt.fill" ? .power : state.notice != nil ? .systemHUD
             : state.batteryBanner != nil ? .power

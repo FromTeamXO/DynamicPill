@@ -42,7 +42,14 @@ struct MediaPlatformTheme: Equatable, Sendable {
         return false
     }
 
+    static func isWhatsAppBundle(_ bundleID: String) -> Bool {
+        bundleID.lowercased().contains("whatsapp")
+    }
+
     private static func detectByHost(_ host: String) -> MediaPlatformTheme? {
+        if matchesHost(host, domains: ["whatsapp.com", "whatsapp.net"]) {
+            return MediaPlatformTheme(id: "whatsapp", displayName: "WhatsApp", symbol: "message.circle.fill", primaryColorHex: 0x25D366, secondaryColorHex: 0x075E54)
+        }
         if matchesHost(host, domains: ["music.youtube.com"]) {
             return MediaPlatformTheme(id: "youtube_music", displayName: "YouTube Music", symbol: "music.note", primaryColorHex: 0xFF0033, secondaryColorHex: 0x282828)
         }
@@ -100,7 +107,16 @@ struct MediaPlatformTheme: Equatable, Sendable {
     ) -> MediaPlatformTheme? {
         let normalizedBundle = bundleID.lowercased()
 
-        // Explicit social desktop apps (e.g. Discord).
+        // Explicit social desktop apps (e.g. Discord, WhatsApp).
+        if isWhatsAppBundle(normalizedBundle) {
+            return MediaPlatformTheme(
+                id: "whatsapp",
+                displayName: "WhatsApp",
+                symbol: "message.circle.fill",
+                primaryColorHex: 0x25D366,
+                secondaryColorHex: 0x075E54
+            )
+        }
         if normalizedBundle.contains("discord") {
             return MediaPlatformTheme(
                 id: "discord",
@@ -124,6 +140,15 @@ struct MediaPlatformTheme: Equatable, Sendable {
             .joined(separator: " ")
             .lowercased()
 
+        if haystack.contains("whatsapp") {
+            return MediaPlatformTheme(
+                id: "whatsapp",
+                displayName: "WhatsApp",
+                symbol: "message.circle.fill",
+                primaryColorHex: 0x25D366,
+                secondaryColorHex: 0x075E54
+            )
+        }
         if haystack.contains("youtube music") || haystack.contains("music.youtube") {
             return MediaPlatformTheme(
                 id: "youtube_music",

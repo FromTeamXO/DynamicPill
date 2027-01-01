@@ -831,6 +831,12 @@ extension ActivityTests {
 
 extension ActivityTests {
     @Test func idleBatteryOnlyOnExternalPower() throws {
+        func rgbaBytes(_ image: NSImage) throws -> Data {
+            let tiff = try #require(image.tiffRepresentation)
+            let rep = try #require(NSBitmapImageRep(data: tiff))
+            guard let pixels = rep.bitmapData else { return tiff }
+            return Data(bytes: pixels, count: rep.bytesPerRow * rep.pixelsHigh)
+        }
         for percent in [0, 9, 20, 78, 100] {
             let unplugged = PillState(batteryPercent: percent)
             let charging = PillState(isCharging: true, batteryPercent: percent)
@@ -838,9 +844,9 @@ extension ActivityTests {
             let powered = try #require(ActivityPill(state: charging, height: 26, reveal: 0).image())
             #expect(unplugged.idleCharge == nil && charging.idleCharge == percent)
             let waveform = try #require(ActivityPill(state: PillState(), height: 26, reveal: 0).image())
-            #expect(regular.tiffRepresentation == waveform.tiffRepresentation)
+            #expect(try regular.size == waveform.size && rgbaBytes(regular) == rgbaBytes(waveform))
             #expect(powered.size.width > 55 && powered.size.width < 96)
-            #expect(regular.tiffRepresentation != powered.tiffRepresentation)
+            #expect(try rgbaBytes(regular) != rgbaBytes(powered))
             #expect(!charging.containsPower(at: 12, expanded: false))
             let hover = try #require(ActivityPill(state: charging, height: 26, powerHover: 1).image())
             #expect(hover.size == powered.size)

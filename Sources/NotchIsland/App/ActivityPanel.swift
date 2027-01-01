@@ -78,6 +78,7 @@ struct ActivityPanel: View {
     @ObservedObject var terminal: NotchTerminalController
     @ObservedObject var keystrokeHUD: KeystrokeHUDController
     @ObservedObject var quietHours: FocusQuietHoursController
+    @ObservedObject var localization: LocalizationSettings
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -129,6 +130,7 @@ struct ActivityPanel: View {
         terminal = model.terminal
         keystrokeHUD = model.keystrokeHUD
         quietHours = model.quietHours
+        localization = model.localization
     }
 
     private var showingLyrics: Bool {
@@ -159,7 +161,7 @@ struct ActivityPanel: View {
         let oldIndex = tabs.firstIndex(of: model.selectedTab) ?? 0
         let newIndex = tabs.firstIndex(of: tab) ?? 0
         tabSlideForward = newIndex >= oldIndex
-        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+        model.haptics.perform(.alignment)
         withAnimation(tabSlideAnimation) {
             model.selectTab(tab)
         }
@@ -693,7 +695,7 @@ struct ActivityPanel: View {
                             HStack(spacing: tabs.count > 3 ? 3.5 : 5) {
                                 Image(systemName: tab.symbol)
                                     .font(.system(size: tabs.count > 3 ? 10 : 10.5, weight: .semibold))
-                                Text(tab == .music ? media.activeTabLabel : tab.title)
+                                Text(tab == .music ? media.activeTabLabel : (tab == .tools ? localization.tr("Tools") : localization.tr(tab.title)))
                                     .font(.system(size: tabs.count > 3 ? 10.5 : 11.5, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
@@ -1868,6 +1870,12 @@ private struct FileSection: View {
                         .foregroundStyle(PremiumPalette.inkSecondary)
                 }
                 Spacer()
+                if clipboard.entries.contains(where: { !$0.isPinned }) {
+                    Button("Clear Unpinned") { clipboard.clearUnpinned() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(PremiumPalette.amber.opacity(0.92))
+                }
                 if !clipboard.entries.isEmpty {
                     Button("Clear All") { clipboard.clearAll() }
                         .buttonStyle(.plain)
@@ -1930,6 +1938,27 @@ private struct FileSection: View {
                                     .controlSize(.mini)
                                     .help("Copy recognized OCR text")
                             }
+                            Button { clipboard.togglePin(id: entry.id) } label: {
+                                Image(systemName: entry.isPinned ? "pin.fill" : "pin")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(entry.isPinned ? PremiumPalette.amber : PremiumPalette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(entry.isPinned ? "Unpin entry" : "Pin entry")
+                            Button { _ = clipboard.copyPlainText(id: entry.id) } label: {
+                                Image(systemName: "doc.plaintext")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(PremiumPalette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Copy as plain text")
+                            Button { _ = clipboard.sendToFileTray(id: entry.id, tray: trayManager) } label: {
+                                Image(systemName: "tray.and.arrow.down")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(PremiumPalette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Send to File Tray")
                             Button("Copy") { clipboard.copyToClipboard(entry) }
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)
