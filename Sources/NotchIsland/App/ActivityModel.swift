@@ -58,6 +58,12 @@ final class ActivityModel: ObservableObject {
     let audioOutputs = AudioOutputSwitcher()
     let peripherals = PeripheralBatteryMonitor()
     let systemStats = SystemStatsReader()
+    let m3: WorkspaceM3Settings
+    let clipboard = ClipboardHistoryManager()
+    let screenshots: ScreenshotWatcher
+    let volumes = VolumeMountMonitor()
+    let meetingKit = MeetingSurvivalController()
+    let snippets: SnippetsAndLauncherStore
     let updater: UpdateManager
     let workspace: WorkspacePreferences
     @Published private(set) var compact = PillState()
@@ -94,6 +100,13 @@ final class ActivityModel: ObservableObject {
         self.receipts = AirDropReceipts(defaults: defaults)
         self.updater = UpdateManager(defaults: defaults, startAutoCheck: defaults != nil)
         self.workspace = WorkspacePreferences(defaults: defaults)
+        self.m3 = WorkspaceM3Settings(defaults: defaults)
+        self.snippets = SnippetsAndLauncherStore(defaults: defaults)
+        let trayRef = self.tray
+        var screenshotNotifier: (@MainActor (URL) -> Void)?
+        self.screenshots = ScreenshotWatcher { url in
+            screenshotNotifier?(url)
+        }
         alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? workspace.alwaysShow(.power)
         if let defaults, defaults.object(forKey: "lyricsEnabled") != nil {
             lyricsEnabled = defaults.bool(forKey: "lyricsEnabled")
@@ -101,13 +114,29 @@ final class ActivityModel: ObservableObject {
             lyricsEnabled = workspace.isEnabled(.lyrics)
         }
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
+        screenshotNotifier = { [weak self] url in
+            _ = trayRef.addFiles(urls: [url])
+            self?.showBriefNotice("Screenshot staged", symbol: "camera.viewfinder", color: .cyan)
+        }
 
         for updates in [clock.objectWillChange, media.objectWillChange,
                         airDrop.objectWillChange, receipts.objectWillChange, battery.objectWillChange,
                         updater.objectWillChange, workspace.objectWillChange, clockControls.objectWillChange,
-                        keepAwake.objectWillChange, audioOutputs.objectWillChange, peripherals.objectWillChange] {
+                        keepAwake.objectWillChange, audioOutputs.objectWillChange, peripherals.objectWillChange,
+                        volumes.objectWillChange, meetingKit.objectWillChange] {
             updates.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
         }
+        m3.objectWillChange.sink { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.syncM3Settings()
+            }
+        }.store(in: &cancellables)
+        volumes.$latestAlert.compactMap { $0 }.sink { [weak self] volume in
+            self?.showBriefNotice("Mounted \(volume.name)", symbol: "externaldrive.fill", color: .cyan, seconds: 3.0)
+        }.store(in: &cancellables)
+        receipts.$latestDownload.compactMap { $0 }.sink { [weak self] url in
+            self?.showBriefNotice("Downloaded \(url.lastPathComponent)", symbol: "arrow.down.circle.fill", color: .green, seconds: 3.0)
+        }.store(in: &cancellables)
         workspace.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 self?.syncWorkspaceSettings()
@@ -184,7 +213,35 @@ final class ActivityModel: ObservableObject {
             headphoneMonitor = HeadphoneMonitor(buds: buds) { [weak self] in self?.showConnection($0) }
         }
         syncWorkspaceSettings()
+        syncM3Settings()
         refresh()
+    }
+
+    func syncM3Settings() {
+        guard defaults != nil else {
+            clipboard.setMonitoringEnabled(false)
+            screenshots.setEnabled(false)
+            receipts.setRegularDownloadsEnabled(false)
+            volumes.setMonitoringEnabled(false)
+            meetingKit.setMonitoringEnabled(false)
+            return
+        }
+        clipboard.setMonitoringEnabled(m3.clipboardHistoryEnabled)
+        screenshots.setEnabled(m3.screenshotAutoStageEnabled)
+        receipts.setRegularDownloadsEnabled(m3.downloadAlertsEnabled)
+        volumes.setMonitoringEnabled(m3.usbMountAlertsEnabled)
+        meetingKit.setMonitoringEnabled(m3.meetingKitEnabled)
+    }
+
+    func pickColor() {
+        ColorEyedropper.pickAndCopy { [weak self] hex in
+            guard let hex else { return }
+            self?.showBriefNotice("Copied \(hex)", symbol: "eyedropper", color: .cyan)
+        }
+    }
+
+    func showBriefNotice(_ text: String, symbol: String, color: Color, seconds: Double = 2.5) {
+        show(BriefStatus(symbol: symbol, text: text, color: color), seconds: seconds)
     }
 
     func syncWorkspaceSettings() {
@@ -207,6 +264,11 @@ final class ActivityModel: ObservableObject {
 
     func shutdown() {
         keepAwake.release()
+        meetingKit.restoreMuteIfNeeded()
+        meetingKit.setMonitoringEnabled(false)
+        clipboard.setMonitoringEnabled(false)
+        screenshots.setEnabled(false)
+        volumes.setMonitoringEnabled(false)
         peripherals.setMonitoringEnabled(false)
         audioOutputs.setMonitoringEnabled(false)
         hud.setMonitoringEnabled(false)
@@ -214,11 +276,7 @@ final class ActivityModel: ObservableObject {
     }
 
     func showRunningInNotchNotice() {
-        show(BriefStatus(
-            symbol: "rectangle.topthird.inset.filled",
-            text: "Running in notch",
-            color: .cyan
-        ), seconds: 2.5)
+        showBriefNotice("Running in notch", symbol: "rectangle.topthird.inset.filled", color: .cyan, seconds: 2.5)
     }
 
     func showConnection(_ connection: HeadphoneConnection?) {

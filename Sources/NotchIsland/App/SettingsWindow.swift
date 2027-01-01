@@ -10,6 +10,7 @@ final class SettingsWindow {
         case general
         case notch
         case modules
+        case utilities
         case controls
         case powerAudio
         case about
@@ -22,6 +23,7 @@ final class SettingsWindow {
             case .general: return "General"
             case .notch: return "Notch & Liquid"
             case .modules: return "Modules"
+            case .utilities: return "Utilities"
             case .controls: return "Controls"
             case .powerAudio: return "Power & Audio"
             case .about: return "About"
@@ -34,6 +36,7 @@ final class SettingsWindow {
             case .general: return "gearshape"
             case .notch: return "rectangle.topthird.inset.filled"
             case .modules: return "square.grid.2x2"
+            case .utilities: return "wand.and.stars"
             case .controls: return "keyboard"
             case .powerAudio: return "battery.100.bolt"
             case .about: return "info.circle"
@@ -147,6 +150,13 @@ private struct SettingsRootView: View {
                         SettingsNotchPane(model: model, workspace: workspace)
                     case .modules:
                         SettingsModulesPane(model: model, workspace: workspace)
+                    case .utilities:
+                        SettingsUtilitiesPane(
+                            model: model,
+                            m3: model.m3,
+                            meetingKit: model.meetingKit,
+                            snippets: model.snippets
+                        )
                     case .controls:
                         SettingsControlsPane(model: model, workspace: workspace)
                     case .powerAudio:
@@ -1162,6 +1172,181 @@ private struct SettingsPowerAudioPane: View {
                         Text("\(device.percentage)%")
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(device.percentage <= workspace.lowPeripheralBatteryThreshold ? .orange : .secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsUtilitiesPane: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var m3: WorkspaceM3Settings
+    @ObservedObject var meetingKit: MeetingSurvivalController
+    @ObservedObject var snippets: SnippetsAndLauncherStore
+
+    @State private var newTitle = ""
+    @State private var newTrigger = ""
+    @State private var newBody = ""
+
+    var body: some View {
+        SettingsCard("Shelf, Capture & Alerts") {
+            Toggle("Clipboard History + Vision OCR (memory only)", isOn: Binding(
+                get: { m3.clipboardHistoryEnabled },
+                set: { m3.setClipboardHistoryEnabled($0) }
+            ))
+            Toggle("Screenshot Auto-Stage", isOn: Binding(
+                get: { m3.screenshotAutoStageEnabled },
+                set: { m3.setScreenshotAutoStageEnabled($0) }
+            ))
+            Toggle("Download Finished Alerts", isOn: Binding(
+                get: { m3.downloadAlertsEnabled },
+                set: { m3.setDownloadAlertsEnabled($0) }
+            ))
+            Toggle("USB / DMG Mount Alerts", isOn: Binding(
+                get: { m3.usbMountAlertsEnabled },
+                set: { m3.setUSBMountAlertsEnabled($0) }
+            ))
+            Toggle("Meeting Kit (Camera/Mic dot & Mute, 0 purple dot)", isOn: Binding(
+                get: { m3.meetingKitEnabled },
+                set: { m3.setMeetingKitEnabled($0) }
+            ))
+        }
+        .toggleStyle(.switch)
+
+        SettingsCard("Quick Tools") {
+            HStack(spacing: 10) {
+                Button {
+                    model.pickColor()
+                } label: {
+                    Label("Pick Color (#HEX)", systemImage: "eyedropper")
+                }
+
+                Button {
+                    _ = meetingKit.toggleMicMute()
+                } label: {
+                    Label(
+                        meetingKit.isMicMuted ? "Unmute Microphones" : "Mute All Microphones",
+                        systemImage: meetingKit.isMicMuted ? "mic.fill" : "mic.slash.fill"
+                    )
+                }
+            }
+        }
+
+        SettingsCard("Text Snippets") {
+            if snippets.snippets.isEmpty {
+                Text("No snippets saved yet.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(snippets.snippets) { snippet in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(snippet.title)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                if !snippet.trigger.isEmpty {
+                                    Text(snippet.trigger)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                }
+                            }
+                            Text(snippet.body)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Paste") {
+                            _ = snippets.pasteSnippet(snippet)
+                        }
+                        .controlSize(.small)
+                        Button {
+                            snippets.removeSnippet(id: snippet.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Delete \(snippet.title)")
+                    }
+                }
+            }
+
+            Divider().overlay(.white.opacity(0.08))
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField("Title", text: $newTitle)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Trigger (e.g. /sig)", text: $newTrigger)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 160)
+                }
+                TextField("Snippet text…", text: $newBody)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Add Snippet") {
+                        guard snippets.addSnippet(title: newTitle, trigger: newTrigger, body: newBody) != nil else { return }
+                        newTitle = ""
+                        newTrigger = ""
+                        newBody = ""
+                    }
+                    .controlSize(.small)
+                    .disabled(
+                        newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || newBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                }
+            }
+        }
+
+        SettingsCard("Pinned Apps") {
+            if snippets.pinnedApps.isEmpty {
+                Text("Pin favorite apps for quick launch from the Command Palette (⌃⌥K).")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(snippets.pinnedApps) { app in
+                    HStack(spacing: 10) {
+                        Image(systemName: "app.fill")
+                            .foregroundStyle(.mint)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(app.name)
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(app.bundleID.isEmpty ? app.path : app.bundleID)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Open") {
+                            snippets.openApp(app)
+                        }
+                        .controlSize(.small)
+                        Button("Remove") {
+                            snippets.removeApp(id: app.id)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Add App…") {
+                    let panel = NSOpenPanel()
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    panel.canChooseFiles = true
+                    panel.allowedContentTypes = [.applicationBundle]
+                    panel.directoryURL = URL(fileURLWithPath: "/Applications")
+                    if panel.runModal() == .OK, let url = panel.url {
+                        _ = snippets.addApp(url: url)
                     }
                 }
             }

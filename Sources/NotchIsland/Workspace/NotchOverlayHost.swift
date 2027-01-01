@@ -999,6 +999,29 @@ private struct NotchCapsuleView: View {
                         .foregroundStyle(.white.opacity(0.75))
                 }
             }
+            if model.meetingKit.isCameraActive {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 5.5, height: 5.5)
+                    .accessibilityLabel("Camera active")
+            }
+            if model.meetingKit.isMicMuted {
+                Image(systemName: "mic.slash.fill")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Color.red)
+                    .accessibilityLabel("Microphone muted")
+            } else if model.meetingKit.isMicActive {
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: 5.5, height: 5.5)
+                    .accessibilityLabel("Microphone active")
+            }
+            if model.volumes.latestAlert != nil {
+                Image(systemName: "externaldrive.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color.cyan)
+                    .accessibilityLabel("External volume mounted")
+            }
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1056,6 +1079,12 @@ private struct NotchCapsuleView: View {
             }
             Button(workspace.underNotchWaveformEnabled ? "Hide Music Wave" : "Show Music Wave") {
                 workspace.setUnderNotchWaveformEnabled(!workspace.underNotchWaveformEnabled)
+            }
+            Button("Pick Color (#HEX)") {
+                model.pickColor()
+            }
+            Button(model.meetingKit.isMicMuted ? "Unmute Mic" : "Mute Mic") {
+                _ = model.meetingKit.toggleMicMute()
             }
             Divider()
             Button("Quit Dynamic Pill") {

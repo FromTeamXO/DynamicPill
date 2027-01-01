@@ -505,6 +505,91 @@ enum WorkspaceActionRegistry {
             ))
         }
 
+        // Milestone 3 utilities, meeting kit, alerts, clipboard, snippets & pinned apps
+        list.append(WorkspaceAction(
+            id: "tool.eyedropper",
+            title: "Pick Color (Eyedropper)",
+            subtitle: "Sample any pixel and copy #HEX to clipboard",
+            keywords: ["color", "eyedropper", "hex", "picker", "sample"],
+            systemImage: "eyedropper",
+            handler: { model.pickColor() }
+        ))
+        list.append(WorkspaceAction(
+            id: "meeting.toggleMicMute",
+            title: model.meetingKit.isMicMuted ? "Unmute Microphones" : "Mute All Microphones",
+            subtitle: model.meetingKit.micUser.map { "In use by \($0)" } ?? "Toggle default input device mute",
+            keywords: ["mic", "microphone", "mute", "unmute", "meeting", "call"],
+            systemImage: model.meetingKit.isMicMuted ? "mic.fill" : "mic.slash.fill",
+            handler: { _ = model.meetingKit.toggleMicMute() }
+        ))
+        if let volume = model.volumes.latestAlert {
+            list.append(WorkspaceAction(
+                id: "volume.ejectLatest",
+                title: "Eject \(volume.name)",
+                subtitle: volume.isDiskImage ? "Unmount disk image" : "Safely eject removable volume",
+                keywords: ["usb", "eject", "drive", "disk", "unmount", "dmg"],
+                systemImage: "eject.fill",
+                handler: { model.volumes.eject(volume) }
+            ))
+        }
+        if let downloadURL = model.receipts.latestDownload {
+            list.append(WorkspaceAction(
+                id: "downloads.revealLatest",
+                title: "Reveal \(downloadURL.lastPathComponent) in Finder",
+                subtitle: "Open recently downloaded file",
+                keywords: ["download", "reveal", "finder", "file"],
+                systemImage: "arrow.down.circle.fill",
+                handler: { model.receipts.revealLatestDownload() }
+            ))
+        }
+        if !model.clipboard.entries.isEmpty {
+            list.append(WorkspaceAction(
+                id: "clipboard.clear",
+                title: "Clear Clipboard History",
+                subtitle: "Remove all \(model.clipboard.entries.count) in-memory entries",
+                keywords: ["clipboard", "clear", "history", "wipe"],
+                systemImage: "trash",
+                handler: { model.clipboard.clearAll() }
+            ))
+            for entry in model.clipboard.entries.prefix(5) {
+                var keywords = ["clipboard", "paste", "copy", "history"]
+                if let ocr = entry.ocrText, !ocr.isEmpty {
+                    keywords.append(ocr)
+                }
+                if let name = entry.fileURL?.lastPathComponent {
+                    keywords.append(name)
+                }
+                list.append(WorkspaceAction(
+                    id: "clipboard.\(entry.id.uuidString)",
+                    title: "Copy: \(entry.displayTitle.prefix(48))",
+                    subtitle: entry.ocrText != nil ? "Clipboard Image (OCR)" : "Clipboard \(entry.kind.rawValue.capitalized)",
+                    keywords: keywords,
+                    systemImage: entry.kind == .image ? "photo" : (entry.kind == .file ? "doc" : "doc.on.clipboard"),
+                    handler: { model.clipboard.copyToClipboard(entry) }
+                ))
+            }
+        }
+        for snippet in model.snippets.snippets {
+            list.append(WorkspaceAction(
+                id: "snippet.\(snippet.id.uuidString)",
+                title: "Snippet: \(snippet.title)",
+                subtitle: snippet.trigger.isEmpty ? "Copy snippet to clipboard" : "Trigger: \(snippet.trigger)",
+                keywords: ["snippet", "text", "template", snippet.trigger, snippet.body],
+                systemImage: "text.insert",
+                handler: { _ = model.snippets.pasteSnippet(snippet) }
+            ))
+        }
+        for app in model.snippets.pinnedApps {
+            list.append(WorkspaceAction(
+                id: "app.\(app.id.uuidString)",
+                title: "Open \(app.name)",
+                subtitle: "Pinned app launcher",
+                keywords: ["app", "open", "launch", app.bundleID],
+                systemImage: "app.dashed",
+                handler: { model.snippets.openApp(app) }
+            ))
+        }
+
         list.append(WorkspaceAction(
             id: "app.checkUpdates",
             title: "Check for Updates",

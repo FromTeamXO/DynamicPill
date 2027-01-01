@@ -111,6 +111,8 @@ struct ActivityPanel: View {
     @ObservedObject var updater: UpdateManager
     @ObservedObject var systemStats: SystemStatsReader
     @ObservedObject var keepAwake: KeepAwakeController
+    @ObservedObject var volumes: VolumeMountMonitor
+    @ObservedObject var meetingKit: MeetingSurvivalController
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -136,6 +138,8 @@ struct ActivityPanel: View {
         updater = model.updater
         systemStats = model.systemStats
         keepAwake = model.keepAwake
+        volumes = model.volumes
+        meetingKit = model.meetingKit
     }
 
     private var showingLyrics: Bool {
@@ -273,7 +277,14 @@ struct ActivityPanel: View {
                         .transition(tabTransition)
 
                     case .fileTray:
-                        FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
+                        FileSection(
+                            trayManager: model.tray,
+                            airDrop: model.airDrop,
+                            receipts: receipts,
+                            clipboard: model.clipboard,
+                            targeted: targeted,
+                            pinTray: pinTray
+                        )
                             .padding(11)
                             .background { tabCardBackground }
                             .id("tab-fileTray")
@@ -399,16 +410,55 @@ struct ActivityPanel: View {
             ))
         }
 
+        if let vol = volumes.latestAlert {
+            chips.append(LiveActivityChip(
+                id: "volume.eject",
+                symbol: "eject.fill",
+                title: "Eject \(vol.name)",
+                color: .cyan,
+                isSelected: false,
+                action: { volumes.eject(vol) }
+            ))
+        }
+
+        if let download = receipts.latestDownload {
+            chips.append(LiveActivityChip(
+                id: "download.reveal",
+                symbol: "arrow.down.circle.fill",
+                title: download.lastPathComponent,
+                color: .green,
+                isSelected: false,
+                action: { receipts.revealLatestDownload() }
+            ))
+        }
+
+        if meetingKit.isMicActive || meetingKit.isMicMuted {
+            chips.append(LiveActivityChip(
+                id: "meeting.mic",
+                symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                title: meetingKit.isMicMuted ? "Muted" : "Mic Live",
+                color: meetingKit.isMicMuted ? .red : .orange,
+                isSelected: meetingKit.isMicMuted,
+                action: { _ = meetingKit.toggleMicMute() }
+            ))
+        }
+
         return chips
     }
 
     private var idleQuickHub: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             quickHubPill("Music", symbol: "music.note") {
                 model.media.openPlayer(PlaybackDeck.music)
             }
             quickHubPill("Spotify", symbol: "play.circle") {
                 model.media.openPlayer(PlaybackDeck.spotify)
+            }
+            quickHubPill("Color", symbol: "eyedropper") {
+                model.pickColor()
+            }
+            quickHubPill(meetingKit.isMicMuted ? "Unmute" : "Mic", symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill", active: meetingKit.isMicMuted) {
+                _ = meetingKit.toggleMicMute()
             }
             quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
                 keepAwake.toggle()
@@ -1330,21 +1380,36 @@ private struct FileSection: View {
     @ObservedObject var trayManager: DropTrayManager
     @ObservedObject var airDrop: AirDropController
     @ObservedObject var receipts: AirDropReceipts
+    @ObservedObject var clipboard: ClipboardHistoryManager
     let targeted: Bool
     let pinTray: () -> Void
+    @State private var showClipboard = false
+    @State private var convertStatus: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(spacing: 9) {
-            HStack(spacing: 7) {
-                Text("File Tray").font(.system(size: 14, weight: .semibold))
+            HStack(spacing: 6) {
+                Text("File Tray").font(.system(size: 13.5, weight: .semibold))
                 Spacer(minLength: 0)
                 if !trayManager.items.isEmpty {
                     Button("Clear") { trayManager.clearAll() }.disabled(trayManager.importing)
                         .foregroundStyle(.white.opacity(0.68))
                 }
+                Button {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.20)) {
+                        showClipboard.toggle()
+                    }
+                } label: {
+                    Image(systemName: showClipboard ? "doc.on.clipboard.fill" : "list.clipboard")
+                        .frame(width: 24, height: 24)
+                        .foregroundStyle(showClipboard ? Color.cyan : Color.white.opacity(0.8))
+                        .background(showClipboard ? Color.cyan.opacity(0.16) : Color.white.opacity(0.09), in: Circle())
+                }
+                .help("Searchable Clipboard History (password-manager safe)")
+                .accessibilityLabel("Toggle Clipboard History")
                 Button { pinTray(); trayManager.pasteFromClipboard() } label: {
                     Label("Paste", systemImage: "doc.on.clipboard")
-                        .padding(.horizontal, 9).frame(height: 26)
+                        .padding(.horizontal, 8).frame(height: 24)
                         .background(.white.opacity(0.09), in: Capsule())
                 }
                 Button {
@@ -1359,13 +1424,18 @@ private struct FileSection: View {
                         Text(trayManager.items.count > 1 ? "AirDrop All" : "AirDrop")
                     }
                     .foregroundStyle(.cyan)
-                    .padding(.horizontal, 10).frame(height: 26)
+                    .padding(.horizontal, 9).frame(height: 24)
                     .background(.cyan.opacity(0.12), in: Capsule())
                 }
                 .disabled(airDrop.isPresenting || trayManager.importing)
             }
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.system(size: 11, weight: .medium))
             .buttonStyle(PressStyle())
+
+            if showClipboard {
+                clipboardDrawer
+                    .transition(.opacity)
+            }
 
             if trayManager.items.isEmpty {
                 Label(targeted ? "Release to add files" : "Drop files here or on the pill", systemImage: "tray.and.arrow.down")
@@ -1381,7 +1451,9 @@ private struct FileSection: View {
                     }
                 }.frame(height: 90)
             }
-            if trayManager.importing {
+            if let convertStatus {
+                Text(convertStatus).font(.system(size: 11)).foregroundStyle(.cyan)
+            } else if trayManager.importing {
                 Text("Adding files…").font(.system(size: 12)).foregroundStyle(.secondary)
             } else if let message = trayManager.notice {
                 Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -1402,6 +1474,97 @@ private struct FileSection: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: trayManager.items)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: targeted)
         .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: receipts.latest)
+    }
+
+    private var clipboardDrawer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                TextField("Search text, file, or OCR…", text: $clipboard.searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                if !clipboard.entries.isEmpty {
+                    Button("Clear") { clipboard.clearAll() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            Text("Password-manager safe · memory only")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+
+            let items = clipboard.filteredEntries
+            if items.isEmpty {
+                Text(clipboard.searchQuery.isEmpty ? "No clipboard items yet." : "No matching items.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(items.prefix(8)) { entry in
+                            HStack(spacing: 6) {
+                                Image(systemName: entry.kind == .image ? "photo" : (entry.kind == .file ? "doc" : "text.alignleft"))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.cyan)
+                                Text(entry.displayTitle)
+                                    .font(.system(size: 10.5))
+                                    .lineLimit(1)
+                                Spacer(minLength: 2)
+                                if let ocr = entry.ocrText, !ocr.isEmpty {
+                                    Button("OCR") { clipboard.copyOCRText(entry) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                        .help("Copy recognized OCR text")
+                                }
+                                Button("Copy") { clipboard.copyToClipboard(entry) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                Button { clipboard.remove(entry) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 8.5))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                    }
+                }
+                .frame(maxHeight: 110)
+            }
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func convertOutputDir() -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DynamicPillConvert", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func runConvert(_ label: String, work: @escaping () async throws -> URL) {
+        convertStatus = "\(label)…"
+        Task {
+            do {
+                let outURL = try await work()
+                _ = trayManager.addFiles(urls: [outURL])
+                convertStatus = "Added \(outURL.lastPathComponent)"
+            } catch {
+                convertStatus = error.localizedDescription
+            }
+            try? await Task.sleep(for: .seconds(3))
+            convertStatus = nil
+        }
     }
 
     private func trayItemCard(_ item: TrayItem) -> some View {
@@ -1458,6 +1621,48 @@ private struct FileSection: View {
         }
         .onDrag {
             NSItemProvider(object: item.url as NSURL)
+        }
+        .contextMenu {
+            Button("Open") { trayManager.open(item) }
+            Button("Reveal in Finder") { trayManager.reveal(item) }
+            Divider()
+            let ext = item.url.pathExtension.lowercased()
+            if ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "webp", "bmp"].contains(ext) {
+                Menu("Convert Image") {
+                    ForEach(QuickImageFormat.allCases) { format in
+                        Button("Convert to \(format.title)") {
+                            let dir = convertOutputDir()
+                            runConvert("Converting to \(format.title)") {
+                                try await FileQuickConvert.convertImage(at: item.url, to: format, in: dir)
+                            }
+                        }
+                    }
+                }
+            }
+            if ["mp4", "mov", "m4v", "webm"].contains(ext) {
+                Button("Convert Video → GIF") {
+                    let dir = convertOutputDir()
+                    runConvert("Creating GIF") {
+                        try await FileQuickConvert.videoToGIF(at: item.url, in: dir)
+                    }
+                }
+            }
+            Button("Zip") {
+                let dir = convertOutputDir()
+                runConvert("Zipping") {
+                    try await FileQuickConvert.zip(url: item.url, in: dir)
+                }
+            }
+            if ext == "zip" {
+                Button("Unzip") {
+                    let dir = convertOutputDir()
+                    runConvert("Unzipping") {
+                        try await FileQuickConvert.unzip(url: item.url, in: dir)
+                    }
+                }
+            }
+            Divider()
+            Button("Remove") { trayManager.remove(item) }
         }
     }
 
@@ -1666,6 +1871,7 @@ struct DetachedTabContent: View {
                     trayManager: model.tray,
                     airDrop: model.airDrop,
                     receipts: model.receipts,
+                    clipboard: model.clipboard,
                     targeted: targeted,
                     pinTray: pinTray
                 )
