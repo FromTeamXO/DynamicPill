@@ -1347,7 +1347,7 @@ final class ActivityBar: NSObject, ActivityHost {
             try? await Task.sleep(for: .milliseconds(650))
             let host = popup.contentViewController as? PanelHost<ActivityPanel>
             let frame = host?.view.window?.frame ?? .zero
-            let pinned = popup.isShown && !autoOpened && frame.width == 358 && frame.height > 260
+            let pinned = popup.isShown && !autoOpened && frame.width == 342 && frame.height > 190
             if musicOnly && model.clock.current == nil && pinned {
                 // Drive only the local presentation state. Do not issue a Clock command.
                 model.clock.applyOptimistic(.start(25), minutes: 25)
