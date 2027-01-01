@@ -26,6 +26,8 @@ final class AirDropReceipts: ObservableObject {
     @Published private(set) var enabled = false
     @Published private(set) var unavailable = false
     @Published private(set) var latest: URL?
+    @Published private(set) var latestDownload: URL?
+    var regularDownloadsEnabled = false
     private var watch: DispatchSourceFileSystemObject?
     private var folder: URL?
     private var known = Set<URL>()
@@ -33,10 +35,12 @@ final class AirDropReceipts: ObservableObject {
     private var firstPendingEventAt: ContinuousClock.Instant?
     private var retry: Task<Void, Never>?
     private var expires: Task<Void, Never>?
+    private var downloadExpires: Task<Void, Never>?
     private var pending = Set<URL>()
     private static let scanDebounce: Duration = .milliseconds(350)
     private static let scanMaxWait: Duration = .seconds(1)
     private static let preference = "showIncomingAirDrop"
+    private static let inProgressExtensions: Set<String> = ["download", "crdownload", "part", "tmp"]
     private let defaults: UserDefaults?
 
     init(defaults: UserDefaults? = nil) {
@@ -44,11 +48,36 @@ final class AirDropReceipts: ObservableObject {
         if defaults?.bool(forKey: Self.preference) == true { setEnabled(true) }
     }
 
+    func setRegularDownloadsEnabled(_ value: Bool) {
+        regularDownloadsEnabled = value
+        if !value {
+            dismissLatestDownload()
+            if defaults?.bool(forKey: Self.preference) != true && watch != nil {
+                stop()
+            }
+        } else if watch == nil,
+                  let directory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            start(in: directory)
+        }
+    }
+
+    func dismissLatestDownload() {
+        downloadExpires?.cancel()
+        downloadExpires = nil
+        latestDownload = nil
+    }
+
+    func revealLatestDownload() {
+        guard let url = latestDownload else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     func setEnabled(_ value: Bool) {
         stop()
         unavailable = false
         defaults?.set(value, forKey: Self.preference)
-        if value, let directory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+        if (value || regularDownloadsEnabled),
+           let directory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
             start(in: directory)
         }
     }
@@ -119,15 +148,35 @@ final class AirDropReceipts: ObservableObject {
     }
 
     private func checkPending() {
-        for url in pending where ReceiptMetadata.hasAirDropMarker(url) {
-            latest = url
-            pending.remove(url)
-            expires?.cancel()
-            expires = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                if !Task.isCancelled { self?.latest = nil }
+        for url in pending {
+            if ReceiptMetadata.hasAirDropMarker(url) {
+                latest = url
+                pending.remove(url)
+                expires?.cancel()
+                expires = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(15))
+                    if !Task.isCancelled { self?.latest = nil }
+                }
+            } else if regularDownloadsEnabled, Self.isRegularDownload(url) {
+                latestDownload = url
+                pending.remove(url)
+                downloadExpires?.cancel()
+                downloadExpires = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(12))
+                    if !Task.isCancelled { self?.latestDownload = nil }
+                }
             }
         }
+    }
+
+    static func isRegularDownload(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        guard !name.isEmpty, !name.hasPrefix(".") else { return false }
+        let ext = url.pathExtension.lowercased()
+        guard !inProgressExtensions.contains(ext) else { return false }
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFREG
     }
 
     private func stop() {
@@ -143,7 +192,10 @@ final class AirDropReceipts: ObservableObject {
         retry = nil
         expires?.cancel()
         expires = nil
+        downloadExpires?.cancel()
+        downloadExpires = nil
         latest = nil
+        latestDownload = nil
         enabled = false
     }
 }

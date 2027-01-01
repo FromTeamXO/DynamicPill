@@ -5,6 +5,7 @@ import SwiftUI
 enum ActivityTab: String, CaseIterable, Identifiable {
     case music
     case fileTray
+    case clock
 
     var id: String { rawValue }
 
@@ -12,6 +13,7 @@ enum ActivityTab: String, CaseIterable, Identifiable {
         switch self {
         case .music: return "Music"
         case .fileTray: return "File Tray"
+        case .clock: return "Clock"
         }
     }
 
@@ -19,6 +21,24 @@ enum ActivityTab: String, CaseIterable, Identifiable {
         switch self {
         case .music: return "music.note"
         case .fileTray: return "tray.and.arrow.down"
+        case .clock: return "timer"
+        }
+    }
+
+    var moduleID: WorkspaceModuleID {
+        switch self {
+        case .music: return .music
+        case .fileTray: return .fileTray
+        case .clock: return .clock
+        }
+    }
+
+    init?(moduleID: WorkspaceModuleID) {
+        switch moduleID {
+        case .music: self = .music
+        case .fileTray: self = .fileTray
+        case .clock: self = .clock
+        default: return nil
         }
     }
 }
@@ -32,12 +52,27 @@ final class ActivityModel: ObservableObject {
     let tray: DropTrayManager
     let battery = BatteryMonitor()
     let clock = ClockActivity()
+    let clockControls = ClockControls()
     let hud = SystemHUDMonitor()
+    let keepAwake = KeepAwakeController()
+    let audioOutputs = AudioOutputSwitcher()
+    let peripherals = PeripheralBatteryMonitor()
+    let systemStats = SystemStatsReader()
+    let m3: WorkspaceM3Settings
+    let clipboard = ClipboardHistoryManager()
+    let screenshots: ScreenshotWatcher
+    let volumes = VolumeMountMonitor()
+    let meetingKit = MeetingSurvivalController()
+    let snippets: SnippetsAndLauncherStore
     let updater: UpdateManager
+    let workspace: WorkspacePreferences
     @Published private(set) var compact = PillState()
     @Published var selectedTab: ActivityTab = .music
     @Published var showSettings = false
     @Published var showBattery = false
+    @Published var isFullscreenHidden = false
+    @Published var isDragActive = false
+    @Published var isCommandEntryActive = false
     private var cancellables = Set<AnyCancellable>()
     let buds = GalaxyBuds()
     private var headphoneMonitor: HeadphoneMonitor?
@@ -50,6 +85,9 @@ final class ActivityModel: ObservableObject {
     @Published private(set) var alwaysShowBattery = false
     @Published private(set) var lyricsEnabled = true
     var onLyricsPinChanged: ((Bool) -> Void)?
+    var onPreviewLiquidReveal: (() -> Void)?
+    var onOpenCommandPalette: (() -> Void)?
+    var onRequestQuit: (() -> Void)?
     var hasAvailableUpdate: Bool { updater.isUpdateReadyToPrompt }
     private var iconsOnly: Bool
     private let defaults: UserDefaults?
@@ -62,30 +100,74 @@ final class ActivityModel: ObservableObject {
         self.lyrics = LyricsController(media: media)
         self.receipts = AirDropReceipts(defaults: defaults)
         self.updater = UpdateManager(defaults: defaults, startAutoCheck: defaults != nil)
-        alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? false
+        self.workspace = WorkspacePreferences(defaults: defaults)
+        self.m3 = WorkspaceM3Settings(defaults: defaults)
+        self.snippets = SnippetsAndLauncherStore(defaults: defaults)
+        let trayRef = self.tray
+        var screenshotNotifier: (@MainActor (URL) -> Void)?
+        self.screenshots = ScreenshotWatcher { url in
+            screenshotNotifier?(url)
+        }
+        alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? workspace.alwaysShow(.power)
         if let defaults, defaults.object(forKey: "lyricsEnabled") != nil {
             lyricsEnabled = defaults.bool(forKey: "lyricsEnabled")
         } else {
-            lyricsEnabled = true
+            lyricsEnabled = workspace.isEnabled(.lyrics)
         }
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
+        screenshotNotifier = { [weak self] url in
+            _ = trayRef.addFiles(urls: [url])
+            self?.showBriefNotice("Screenshot staged", symbol: "camera.viewfinder", color: .cyan)
+        }
 
         for updates in [clock.objectWillChange, media.objectWillChange,
                         airDrop.objectWillChange, receipts.objectWillChange, battery.objectWillChange,
-                        updater.objectWillChange] {
+                        updater.objectWillChange, workspace.objectWillChange, clockControls.objectWillChange,
+                        keepAwake.objectWillChange, audioOutputs.objectWillChange, peripherals.objectWillChange,
+                        volumes.objectWillChange, meetingKit.objectWillChange] {
             updates.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
         }
+        m3.objectWillChange.sink { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.syncM3Settings()
+            }
+        }.store(in: &cancellables)
+        volumes.$latestAlert.compactMap { $0 }.sink { [weak self] volume in
+            self?.showBriefNotice("Mounted \(volume.name)", symbol: "externaldrive.fill", color: .cyan, seconds: 3.0)
+        }.store(in: &cancellables)
+        receipts.$latestDownload.compactMap { $0 }.sink { [weak self] url in
+            self?.showBriefNotice("Downloaded \(url.lastPathComponent)", symbol: "arrow.down.circle.fill", color: .green, seconds: 3.0)
+        }.store(in: &cancellables)
+        workspace.objectWillChange.sink { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.syncWorkspaceSettings()
+            }
+        }.store(in: &cancellables)
         battery.$peekEvent.compactMap { $0 }.sink { [weak self] event in
+            guard let self else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .power,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
             switch event.kind {
             case .charging, .full:
-                self?.showBatteryBanner(.init(kind: .connected, percentage: event.percentage), seconds: 2.4)
+                self.showBatteryBanner(.init(kind: .connected, percentage: event.percentage), seconds: 2.4)
             case .unplugged:
-                self?.showBatteryBanner(.init(kind: .disconnected, percentage: event.percentage), seconds: 1.9)
+                self.showBatteryBanner(.init(kind: .disconnected, percentage: event.percentage), seconds: 1.9)
             case .low:
-                self?.show(BriefStatus(symbol: "bolt.fill", text: "", color: .red), seconds: 3)
+                self.show(BriefStatus(symbol: "bolt.fill", text: "", color: .red), seconds: 3)
             }
         }.store(in: &cancellables)
         hud.$activeHUD.compactMap { $0 }.sink { [weak self] hud in
+            guard let self else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .systemHUD,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
             let status: BriefStatus
             switch hud {
             case let .volume(value, muted):
@@ -94,7 +176,35 @@ final class ActivityModel: ObservableObject {
             case .brightness(let value):
                 status = BriefStatus(symbol: "sun.max.fill", text: "\(Int((value * 100).rounded()))%", color: .yellow)
             }
-            self?.show(status, seconds: 1.6)
+            self.show(status, seconds: 1.6)
+        }.store(in: &cancellables)
+        hud.$capsLockEvent.compactMap { $0 }.sink { [weak self] isOn in
+            guard let self else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .systemHUD,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
+            self.show(BriefStatus(
+                symbol: "capslock.fill",
+                text: isOn ? "Caps On" : "Caps Off",
+                color: isOn ? .yellow : .secondary
+            ), seconds: 1.5)
+        }.store(in: &cancellables)
+        peripherals.$lowBatteryAlerts.filter { !$0.isEmpty }.sink { [weak self] alerts in
+            guard let self, let first = alerts.first else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .power,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
+            self.show(BriefStatus(
+                symbol: "battery.25",
+                text: "\(first.name) \(first.percentage)%",
+                color: .orange
+            ), seconds: 3.5)
         }.store(in: &cancellables)
         if defaults != nil {
             buds.received = { [weak self] name, value in
@@ -103,7 +213,71 @@ final class ActivityModel: ObservableObject {
             }
             headphoneMonitor = HeadphoneMonitor(buds: buds) { [weak self] in self?.showConnection($0) }
         }
+        syncWorkspaceSettings()
+        syncM3Settings()
         refresh()
+    }
+
+    func syncM3Settings() {
+        guard defaults != nil else {
+            clipboard.setMonitoringEnabled(false)
+            screenshots.setEnabled(false)
+            receipts.setRegularDownloadsEnabled(false)
+            volumes.setMonitoringEnabled(false)
+            meetingKit.setMonitoringEnabled(false)
+            return
+        }
+        clipboard.setMonitoringEnabled(m3.clipboardHistoryEnabled)
+        screenshots.setEnabled(m3.screenshotAutoStageEnabled)
+        receipts.setRegularDownloadsEnabled(m3.downloadAlertsEnabled)
+        volumes.setMonitoringEnabled(m3.usbMountAlertsEnabled)
+        meetingKit.setMonitoringEnabled(m3.meetingKitEnabled)
+    }
+
+    func pickColor() {
+        ColorEyedropper.pickAndCopy { [weak self] hex in
+            guard let hex else { return }
+            self?.showBriefNotice("Copied \(hex)", symbol: "eyedropper", color: .cyan)
+        }
+    }
+
+    func showBriefNotice(_ text: String, symbol: String, color: Color, seconds: Double = 2.5) {
+        show(BriefStatus(symbol: symbol, text: text, color: color), seconds: seconds)
+    }
+
+    func syncWorkspaceSettings() {
+        battery.fullChargeThreshold = workspace.fullChargeThreshold
+        battery.lowBatterySoundEnabled = workspace.lowBatterySoundEnabled
+        hud.capsLockHUDEnabled = workspace.capsLockHUDEnabled
+        peripherals.lowThreshold = workspace.lowPeripheralBatteryThreshold
+        guard defaults != nil else {
+            media.setMonitoringEnabled(false)
+            hud.setMonitoringEnabled(false)
+            peripherals.setMonitoringEnabled(false)
+            audioOutputs.setMonitoringEnabled(false)
+            return
+        }
+        media.setMonitoringEnabled(workspace.isEnabled(.music))
+        hud.setMonitoringEnabled(workspace.isEnabled(.systemHUD))
+        peripherals.setMonitoringEnabled(workspace.isEnabled(.power))
+        audioOutputs.setMonitoringEnabled(workspace.isEnabled(.music) || workspace.isEnabled(.systemHUD))
+    }
+
+    func shutdown() {
+        keepAwake.release()
+        meetingKit.restoreMuteIfNeeded()
+        meetingKit.setMonitoringEnabled(false)
+        clipboard.setMonitoringEnabled(false)
+        screenshots.setEnabled(false)
+        volumes.setMonitoringEnabled(false)
+        peripherals.setMonitoringEnabled(false)
+        audioOutputs.setMonitoringEnabled(false)
+        hud.setMonitoringEnabled(false)
+        media.setMonitoringEnabled(false)
+    }
+
+    func showRunningInNotchNotice() {
+        showBriefNotice("Running in notch", symbol: "rectangle.topthird.inset.filled", color: .cyan, seconds: 2.5)
     }
 
     func showConnection(_ connection: HeadphoneConnection?) {
@@ -145,12 +319,14 @@ final class ActivityModel: ObservableObject {
     func setIdleBattery(_ enabled: Bool) {
         alwaysShowBattery = enabled
         defaults?.set(enabled, forKey: "alwaysShowBattery")
+        workspace.setAlwaysShow(enabled, for: .power)
         refresh()
     }
 
     func setLyricsEnabled(_ enabled: Bool) {
         lyricsEnabled = enabled
         defaults?.set(enabled, forKey: "lyricsEnabled")
+        workspace.setEnabled(enabled, for: .lyrics)
         if !enabled {
             closeLyrics()
         }

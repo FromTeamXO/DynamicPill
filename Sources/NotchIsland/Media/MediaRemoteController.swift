@@ -51,6 +51,23 @@ final class MediaRemoteController: ObservableObject {
     @Published private(set) var state = NowPlayingState()
     @Published private(set) var musicAccessDenied = false
     @Published private(set) var trackChangeToken: Int = 0
+    @Published private(set) var isCurrentTrackFavorited = false
+    @Published private(set) var playbackSpeed: Double = 1.0
+    /// Privacy-strict domain hosts only (never full URLs), keyed by browser bundle ID.
+    @Published private(set) var activeHosts: [String: String] = [:]
+    private static let localFavoritesKey = "media.localFavorites"
+
+    var currentPlatformTheme: MediaPlatformTheme? {
+        guard state.hasMedia else { return nil }
+        return MediaPlatformTheme.detect(
+            bundleID: state.sourceBundleID,
+            appName: state.sourceAppName,
+            title: state.title,
+            artist: state.artist,
+            album: state.album,
+            host: activeHosts[state.sourceBundleID]
+        )
+    }
 
     private typealias RegisterNotificationsFn = @convention(c) (DispatchQueue) -> Void
     private typealias GetNowPlayingInfoFn = @convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void
@@ -95,6 +112,7 @@ final class MediaRemoteController: ObservableObject {
     private(set) var isScrubbing = false
     private var tickCount = 0
     var panelVisible = false
+    private var monitoringEnabled = true
     nonisolated(unsafe) private var tickTimer: Timer?
     private var powerLifecycle: SystemPowerLifecycle?
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
@@ -171,12 +189,26 @@ final class MediaRemoteController: ObservableObject {
             guard let self else { return }
             if suspended {
                 stopTimer()
-            } else {
+            } else if monitoringEnabled {
                 updateLiveElapsed()
                 refreshOutputs()
                 refreshNowPlaying()
                 startTimer()
             }
+        }
+    }
+
+    func setMonitoringEnabled(_ enabled: Bool) {
+        guard enabled != monitoringEnabled else { return }
+        monitoringEnabled = enabled
+        if enabled {
+            guard observeSystem, powerLifecycle?.isSuspended != true else { return }
+            updateLiveElapsed()
+            refreshOutputs()
+            refreshNowPlaying()
+            startTimer()
+        } else {
+            stopTimer()
         }
     }
 
@@ -270,6 +302,14 @@ final class MediaRemoteController: ObservableObject {
             state.artist != next.artist || state.sourceBundleID != next.sourceBundleID) {
             trackChangeToken += 1
         }
+        if state.title != next.title || state.sourceBundleID != next.sourceBundleID {
+            playbackSpeed = 1.0
+            if next.sourceBundleID == PlaybackDeck.music {
+                isCurrentTrackFavorited = false
+            } else {
+                isCurrentTrackFavorited = isLocalFavorite(bundleID: next.sourceBundleID, title: next.title, artist: next.artist)
+            }
+        }
         if state.sourceBundleID != next.sourceBundleID { toggleHint = nil }
         if state != next { state = next }
     }
@@ -287,34 +327,111 @@ final class MediaRemoteController: ObservableObject {
     private var lastProbe: [String: Date] = [:]
 
     private func probe(_ id: String, app: NSRunningApplication) {
-        guard PlayerCommand.hasTransport(id), !readingTiming.contains(id), pendingPlayer != id,
-              Date().timeIntervalSince(lastProbe[id] ?? .distantPast) >= (panelVisible ? 1.4 : 3) else { return }
+        let isBrowserApp = PlayerCommand.isBrowser(id)
+        guard isBrowserApp || PlayerCommand.hasTransport(id),
+              !readingTiming.contains(id), pendingPlayer != id,
+              Date().timeIntervalSince(lastProbe[id] ?? .distantPast) >= (panelVisible ? 1.4 : 2.2) else { return }
         let started = Date()
         lastProbe[id] = started
         readingTiming.insert(id)
         let title = deck.sessions[id]?.state.title
+        let appName = app.localizedName ?? id
         Task {
-            let timing = await Task.detached(priority: .utility) { PlayerCommand.timing(id) }.value
+            let (timing, tabInfo) = await Task.detached(priority: .utility) { () -> (PlayerCommand.Timing?, (host: String?, title: String?)) in
+                let t = PlayerCommand.hasTransport(id) ? PlayerCommand.timing(id) : nil
+                let info = isBrowserApp ? PlayerCommand.activeTabHostAndTitle(for: id) : (nil, nil)
+                return (t, info)
+            }.value
             readingTiming.remove(id)
             guard lastProbe[id] == started, !app.isTerminated, previousOutputs.contains(id),
                   pendingPlayer != id, deck.sessions[id]?.state.title == title,
                   powerLifecycle?.isSuspended != true, scrubID != id else { return }
+
+            if isBrowserApp {
+                if let host = tabInfo.host, !host.isEmpty {
+                    activeHosts[id] = host
+                } else {
+                    activeHosts.removeValue(forKey: id)
+                }
+            }
+
+            let resolvedTheme = isBrowserApp
+                ? MediaPlatformTheme.detect(
+                    bundleID: id,
+                    appName: appName,
+                    title: tabInfo.title ?? title ?? "",
+                    artist: "",
+                    album: "",
+                    host: activeHosts[id]
+                )
+                : nil
+
             guard let timing else {
-                if PlayerCommand.isBrowser(id), deck.sessions[id]?.outputOnly == true, deck.held != id {
-                    deck.remove(id)
+                // Keep actively-outputting browser sessions alive using active tab host + title
+                // even for Firefox/Zen/Orion or when JS from Apple Events is disabled.
+                if isBrowserApp, previousOutputs.contains(id) {
+                    let existing = deck.sessions[id]?.state
+                    let isOutputOnly = existing == nil ? true : (deck.sessions[id]?.outputOnly ?? true)
+                    let resolvedTitle = (tabInfo.title?.isEmpty == false ? tabInfo.title : nil) ?? existing?.title ?? appName
+                    let icon = existing?.sourceAppIcon ?? appIcon(id)
+                    var sessionState = existing ?? NowPlayingState(
+                        title: resolvedTitle,
+                        artist: resolvedTheme?.displayName ?? "Audio output",
+                        sourceBundleID: id,
+                        sourceAppName: appName,
+                        sourceAppIcon: icon,
+                        accentColor: resolvedTheme?.primaryColor ?? ArtworkColorExtractor.extractAccent(from: icon)
+                    )
+                    if let tabTitle = tabInfo.title, !tabTitle.isEmpty {
+                        sessionState.title = tabTitle
+                    }
+                    if isOutputOnly, let resolvedTheme {
+                        sessionState.artist = resolvedTheme.displayName
+                        sessionState.accentColor = resolvedTheme.primaryColor
+                    }
+                    sessionState.isPlaying = true
+                    sessionState.playbackRate = 1
+                    deck.update(sessionState, outputOnly: isOutputOnly)
                     publish()
                 }
                 return
             }
-            applyTiming(timing, id: id, name: app.localizedName ?? id)
+            applyTiming(timing, id: id, name: appName)
+            if isBrowserApp, var updated = deck.sessions[id]?.state {
+                let isOutputOnly = deck.sessions[id]?.outputOnly ?? true
+                if let tabTitle = tabInfo.title, !tabTitle.isEmpty {
+                    updated.title = tabTitle
+                }
+                if isOutputOnly, let resolvedTheme {
+                    updated.artist = resolvedTheme.displayName
+                    updated.accentColor = resolvedTheme.primaryColor
+                }
+                deck.update(updated, outputOnly: isOutputOnly)
+                publish()
+            }
         }
     }
 
     func applyTiming(_ timing: PlayerCommand.Timing, id: String, name: String) {
         let session = deck.sessions[id]
         if !timing.playing {
+            let isBrowserApp = PlayerCommand.isBrowser(id)
+            let isRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+            if !isBrowserApp && isRunning {
+                // Keep dedicated music app cards visible while paused in the background.
+                if var paused = session?.state {
+                    paused.isPlaying = false
+                    paused.playbackRate = 0
+                    paused.elapsedTime = timing.position
+                    if timing.duration > 0 { paused.duration = timing.duration }
+                    deck.update(paused, outputOnly: session?.outputOnly ?? false)
+                    publish()
+                }
+                return
+            }
             if session?.outputOnly == true && deck.held != id {
                 deck.remove(id)
+                activeHosts.removeValue(forKey: id)
                 publish()
             }
             return
@@ -349,9 +466,15 @@ final class MediaRemoteController: ObservableObject {
         }
         for id in Array(deck.sessions.keys) where id != PlaybackDeck.anonymous {
             let exited = NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-            if (exited && (id != remoteBundleID || PlayerCommand.isBrowser(id))) || (pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
+            let isBrowserApp = PlayerCommand.isBrowser(id)
+            if exited {
                 deck.remove(id)
                 independent.remove(id)
+                activeHosts.removeValue(forKey: id)
+            } else if isBrowserApp && pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id) {
+                deck.remove(id)
+                independent.remove(id)
+                activeHosts.removeValue(forKey: id)
             }
         }
         for id in sustained.sorted() {
@@ -835,8 +958,53 @@ final class MediaRemoteController: ObservableObject {
         state.elapsedTime = session.reading(at: Date()).elapsedTime
     }
 
+    var switcherPlayers: [NowPlayingState] {
+        deck.backgroundSessions
+    }
+
+    func selectPlayerSession(_ id: String) {
+        deck.selectSession(id)
+        publish()
+    }
+
+    var activeTabLabel: String {
+        guard state.hasMedia else { return "Media" }
+        switch state.sourceBundleID {
+        case PlaybackDeck.music: return "Apple Music"
+        case PlaybackDeck.spotify: return "Spotify"
+        case "org.videolan.vlc": return "VLC"
+        case "com.apple.podcasts": return "Podcasts"
+        case "com.google.Chrome": return "Chrome"
+        case "com.apple.Safari": return "Safari"
+        case "com.microsoft.edgemac": return "Edge"
+        case "com.brave.Browser": return "Brave"
+        case "company.thebrowser.Browser": return "Arc"
+        case "org.mozilla.firefox": return "Firefox"
+        case "com.operasoftware.Opera": return "Opera"
+        case "com.vivaldi.Vivaldi": return "Vivaldi"
+        case "app.zen-browser.zen": return "Zen"
+        case "com.kagi.kagimacOS": return "Orion"
+        case "org.chromium.Chromium": return "Chromium"
+        default:
+            return state.sourceAppName.isEmpty ? "Media" : state.sourceAppName
+        }
+    }
+
+    private var toggleHintClearTask: Task<Void, Never>?
+
     @Published private(set) var sendingToggle = false
-    @Published private(set) var toggleHint: String?
+    @Published private(set) var toggleHint: String? {
+        didSet {
+            toggleHintClearTask?.cancel()
+            toggleHintClearTask = nil
+            guard let message = toggleHint, !message.isEmpty else { return }
+            toggleHintClearTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3.5))
+                guard !Task.isCancelled, self?.toggleHint == message else { return }
+                self?.toggleHint = nil
+            }
+        }
+    }
 
 
     private func sendDirect(_ action: PlayerCommand.Transport) -> Bool {
@@ -851,23 +1019,83 @@ final class MediaRemoteController: ObservableObject {
         pendingPlayer = id
         toggleHint = nil
         Task {
-            let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
+            let result = await Task.detached { PlayerCommand.failureCode(script, id: id) }.value
             pendingPlayer = nil
             sendingToggle = false
             lastProbe[id] = nil
             guard state.sourceBundleID == id else { return }
-            toggleHint = failure
-            if failure == nil { refreshNowPlaying() }
+            if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8 || result.code == -600) {
+                switch action {
+                case .next:
+                    PlayerCommand.postMediaKey(.next)
+                    toggleHint = nil
+                    refreshNowPlaying()
+                    return
+                case .previous:
+                    PlayerCommand.postMediaKey(.previous)
+                    toggleHint = nil
+                    refreshNowPlaying()
+                    return
+                case .seek(let time):
+                    if remoteBundleID == id {
+                        setElapsedTimeFn?(Self.finiteNonNegative(time))
+                        toggleHint = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                            self?.refreshNowPlaying()
+                        }
+                        return
+                    }
+                case .jump(let delta):
+                    if remoteBundleID == id {
+                        let base = Self.finiteNonNegative(state.elapsedTime)
+                        let dur = Self.finiteNonNegative(state.duration)
+                        let raw = max(0, base + delta)
+                        let target = dur > 0 ? min(raw, dur) : raw
+                        setElapsedTimeFn?(target)
+                        toggleHint = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                            self?.refreshNowPlaying()
+                        }
+                        return
+                    }
+                }
+            }
+            toggleHint = result.message
+            if result.message == nil { refreshNowPlaying() }
         }
         return true
     }
 
     func togglePlayPause() {
         guard observeSystem else { return }
-        if !canControl || state.sourceBundleID == PlaybackDeck.spotify || state.sourceBundleID == "org.videolan.vlc"
-            || (PlayerCommand.webPlayers.contains(state.sourceBundleID) && PlayerCommand.authorized(state.sourceBundleID)) {
-            let id = state.sourceBundleID
-            let pause = state.isPlaying
+        let id = state.sourceBundleID
+        let pause = state.isPlaying
+
+        // Priority 1 for browsers: native macOS MediaRemote (works even with JS from Apple Events OFF).
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            _ = sendCommandFn?(MRCommand.togglePlayPause.rawValue, nil)
+            toggleHint = nil
+            if !pause { waitingForSilence.remove(id) }
+            lastProbe[id] = Date()
+            if let session = deck.sessions[id] {
+                var player = session.reading(at: Date())
+                player.isPlaying = !pause
+                player.playbackRate = pause ? 0 : 1
+                if pause {
+                    waitingForSilence.insert(id)
+                    deck.hold(id)
+                }
+                deck.update(player, outputOnly: session.outputOnly)
+                publish()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.refreshNowPlaying()
+            }
+            return
+        }
+
+        if !canControl || id == PlaybackDeck.spotify || id == "org.videolan.vlc"
+            || (PlayerCommand.webPlayers.contains(id) && PlayerCommand.authorized(id)) {
             guard !sendingToggle, let script = PlayerCommand.script(id: id, pause: pause),
                   !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
             if id == PlaybackDeck.spotify { spotifyRevision &+= 1 }
@@ -875,11 +1103,29 @@ final class MediaRemoteController: ObservableObject {
             toggleHint = nil
             pendingPlayer = id
             Task {
-                let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
+                let result = await Task.detached { PlayerCommand.failureCode(script, id: id) }.value
                 sendingToggle = false
                 pendingPlayer = nil
-                guard failure == nil, let session = deck.sessions[id] else {
-                    if state.sourceBundleID == id { toggleHint = failure }
+                if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8 || result.code == -600) {
+                    PlayerCommand.postMediaKey(.playPause)
+                    if state.sourceBundleID == id {
+                        toggleHint = nil
+                    }
+                    if let session = deck.sessions[id] {
+                        var player = session.reading(at: Date())
+                        player.isPlaying = !pause
+                        player.playbackRate = pause ? 0 : 1
+                        if pause {
+                            waitingForSilence.insert(id)
+                            deck.hold(id)
+                        }
+                        deck.update(player, outputOnly: session.outputOnly)
+                        publish()
+                    }
+                    return
+                }
+                guard result.message == nil, let session = deck.sessions[id] else {
+                    if state.sourceBundleID == id { toggleHint = result.message }
                     return
                 }
                 if id == PlaybackDeck.spotify { deferSpotifyRefresh() }
@@ -931,17 +1177,27 @@ final class MediaRemoteController: ObservableObject {
 
     func skipBackward(_ seconds: TimeInterval = 10) {
         if !seconds.isFinite { return }
-        if sendDirect(.jump(-seconds)) { return }
+        let id = state.sourceBundleID
         let target = max(state.elapsedTime - seconds, 0)
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            seek(to: target)
+            return
+        }
+        if sendDirect(.jump(-seconds)) { return }
         seek(to: target)
     }
 
     func skipForward(_ seconds: TimeInterval = 10) {
         if !seconds.isFinite { return }
-        if sendDirect(.jump(seconds)) { return }
+        let id = state.sourceBundleID
         let target = state.duration > 0
             ? min(state.elapsedTime + seconds, state.duration)
             : state.elapsedTime + seconds
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            seek(to: target)
+            return
+        }
+        if sendDirect(.jump(seconds)) { return }
         seek(to: target)
     }
 
@@ -971,16 +1227,156 @@ final class MediaRemoteController: ObservableObject {
 
     func seek(to time: TimeInterval) {
         guard canTransport else { return }
+        let id = state.sourceBundleID
         let safeTime = Self.finiteNonNegative(time)
         let safeDuration = Self.finiteNonNegative(state.duration)
         let clamped = safeDuration > 0 ? min(safeTime, safeDuration) : safeTime
         state.elapsedTime = clamped
         deck.update(state)
+        lastProbe[id] = Date()
+        // Priority 1 for browsers: native macOS MediaRemote seek (works even with JS disabled).
+        if PlayerCommand.isBrowser(id) && remoteBundleID == id {
+            setElapsedTimeFn?(clamped)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.refreshNowPlaying()
+            }
+            return
+        }
         if sendDirect(.seek(clamped)) { return }
         if sendMusic("set player position to \(clamped)") { return }
         setElapsedTimeFn?(clamped)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             self?.refreshNowPlaying()
+        }
+    }
+
+    private func localFavoriteKey(bundleID: String, title: String, artist: String) -> String {
+        "\(bundleID)|\(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private func loadLocalFavorites() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: Self.localFavoritesKey) ?? [])
+    }
+
+    private func saveLocalFavorites(_ favorites: Set<String>) {
+        UserDefaults.standard.set(Array(favorites).sorted(), forKey: Self.localFavoritesKey)
+    }
+
+    private func isLocalFavorite(bundleID: String, title: String, artist: String) -> Bool {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return loadLocalFavorites().contains(localFavoriteKey(bundleID: bundleID, title: title, artist: artist))
+    }
+
+    private func showTemporaryHint(_ message: String, seconds: Double = 2.2) {
+        toggleHint = message
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if self?.toggleHint == message {
+                self?.toggleHint = nil
+            }
+        }
+    }
+
+    func setPlaybackSpeed(_ rate: Double) {
+        guard state.hasMedia, rate.isFinite, rate >= 0.5, rate <= 2.5 else { return }
+        let targetBundle = state.sourceBundleID
+        let targetTitle = state.title
+        guard let script = PlayerCommand.playbackRateScript(id: targetBundle, rate: rate) else {
+            return
+        }
+        Task { @MainActor [weak self] in
+            let message = await Task.detached(priority: .userInitiated) {
+                PlayerCommand.failure(script, id: targetBundle)
+            }.value
+            guard let self,
+                  self.state.sourceBundleID == targetBundle,
+                  self.state.title == targetTitle else { return }
+            if let message {
+                self.showTemporaryHint(message, seconds: 3.0)
+            } else {
+                self.playbackSpeed = rate
+                self.toggleHint = nil
+            }
+        }
+    }
+
+    func toggleFavorite() {
+        guard state.hasMedia else { return }
+        // No favorites on browser/social video players.
+        if currentPlatformTheme != nil { return }
+
+        guard state.sourceBundleID == PlaybackDeck.music else {
+            let key = localFavoriteKey(bundleID: state.sourceBundleID, title: state.title, artist: state.artist)
+            var favorites = loadLocalFavorites()
+            if favorites.contains(key) {
+                favorites.remove(key)
+                isCurrentTrackFavorited = false
+                showTemporaryHint("Removed from Favorites")
+            } else {
+                favorites.insert(key)
+                isCurrentTrackFavorited = true
+                showTemporaryHint("Saved to Favorites")
+            }
+            saveLocalFavorites(favorites)
+            return
+        }
+        guard UserDefaults.standard.bool(forKey: "allowMusicAutomation"), !musicAccessDenied else {
+            toggleHint = "Enable Apple Music access in Settings"
+            return
+        }
+        let targetBundle = state.sourceBundleID
+        let targetTitle = state.title
+        let script = """
+        if application id "com.apple.Music" is not running then return "stopped"
+        with timeout of 3 seconds
+            tell application id "com.apple.Music"
+                if player state is stopped then return "stopped"
+                try
+                    set nextState to not (favorited of current track)
+                    set favorited of current track to nextState
+                    return nextState as text
+                on error
+                    try
+                        set nextLoved to not (loved of current track)
+                        set loved of current track to nextLoved
+                        return nextLoved as text
+                    on error
+                        return "error"
+                    end try
+                end try
+            end tell
+        end timeout
+        """
+        Task { @MainActor [weak self] in
+            let output = try? await ProcessRunner.runAsync(
+                "/usr/bin/osascript",
+                arguments: ["-e", script],
+                timeout: 4,
+                maxOutputBytes: 4096
+            )
+            guard let self,
+                  self.state.sourceBundleID == targetBundle,
+                  self.state.title == targetTitle else { return }
+            guard let output, output.exitCode == 0 else {
+                let errText = output.map { String(decoding: $0.stderr, as: UTF8.self) } ?? ""
+                if errText.contains("-1743") || errText.contains("-1744") {
+                    self.musicAccessDenied = true
+                    self.toggleHint = "Allow Music in Privacy & Security → Automation"
+                } else {
+                    self.toggleHint = "Could not toggle favorite"
+                }
+                return
+            }
+            let raw = String(decoding: output.stdout, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if raw == "true" {
+                self.isCurrentTrackFavorited = true
+                self.toggleHint = nil
+            } else if raw == "false" {
+                self.isCurrentTrackFavorited = false
+                self.toggleHint = nil
+            }
         }
     }
 }

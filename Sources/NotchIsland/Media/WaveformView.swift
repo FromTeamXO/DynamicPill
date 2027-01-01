@@ -124,19 +124,73 @@ import SwiftUI
         let rate = state.playbackRate > 0 ? state.playbackRate : 1
         let position = samplePosition + min(1.2, max(0, now - sampleDate)) * rate
         let bpm = (35...250).contains(tempo) ? tempo : 112
-        // Playback-timed motion only. No audio capture outside hover.
-        let phase = position * (bpm / 60) * 2 * Double.pi
-        let swell = 0.46 + 0.17 * sin(phase * 0.51) + 0.12 * sin(phase * 1.12)
-        let kick = pow(max(0, cos(phase)), 4)
-        let bass = pow(max(0, sin(phase * 0.75)), 3)
-        approach([
-            0.37 + 0.43 * kick + 0.09 * sin(phase * 0.37),
-            0.41 + 0.39 * bass + 0.10 * cos(phase * 0.63),
-            swell + 0.14 * cos(phase * 1.4),
-            swell + 0.17 * sin(phase * 1.9),
-            swell + 0.16 * cos(phase * 2.0),
-            swell + 0.14 * sin(phase * 1.6)
-        ].map { CGFloat($0) })
+        // Zero-permission playback-timed groove engine: no mic, no audio tap, no purple dot.
+        let groove = Self.trackGroove(title: state.title, artist: state.artist)
+        let beats = position * (bpm / 60.0)
+        let phase = beats * 2.0 * Double.pi
+        let barPhase = phase * 0.25
+
+        // Natural song energy arc: gentle intro rise + 16/32-beat chorus swell.
+        let intro = min(1.0, max(0.58, position / 12.0))
+        let phrase = 0.84 + 0.16 * sin(beats * (Double.pi / 16.0) + groove.phraseOffset)
+        let energy = intro * phrase
+
+        // BPM-adaptive rhythmic feel.
+        let kickSharpness: Double = bpm < 92 ? 2.5 : (bpm > 124 ? 5.2 : 3.8)
+        let hatRate: Double = bpm > 124 ? 2.0 : (groove.hatDoubleTime ? 2.0 : 1.0)
+        let kick = pow(max(0.0, cos(phase * 0.5 + groove.kickShift)), kickSharpness)
+        let snare = pow(max(0.0, sin(phase * 0.5 + Double.pi * 0.5)), 4.5) * (bpm < 92 ? 0.55 : 1.0)
+        let bass = pow(max(0.0, sin(phase * 0.75 + groove.bassOffset)), 3.0)
+        let hat = pow(max(0.0, sin(phase * hatRate + groove.hatOffset)), 5.0)
+        let swell = 0.34 + 0.16 * sin(barPhase + groove.phraseOffset) + 0.10 * sin(phase * 0.87 + groove.bassOffset)
+
+        let raw: [Double] = [
+            (0.24 + 0.56 * kick * groove.lowBias + 0.10 * sin(phase * 0.37)) * energy,
+            (0.26 + 0.44 * bass + 0.18 * kick + 0.08 * cos(phase * 0.63)) * energy,
+            (swell + 0.26 * snare + 0.14 * cos(phase * 1.15 + groove.midOffset)) * energy,
+            (swell + 0.22 * snare + 0.18 * sin(phase * 1.45 + groove.midOffset)) * energy,
+            (0.24 + 0.28 * swell + 0.30 * hat + 0.12 * cos(phase * 2.0 + groove.hatOffset)) * energy,
+            (0.18 + 0.22 * swell + 0.36 * hat * groove.highBias + 0.10 * sin(phase * 2.5)) * energy
+        ]
+        approach(raw.map { CGFloat(min(1.0, max(0.08, $0))) })
+    }
+
+    private struct GrooveProfile {
+        let phraseOffset: Double
+        let kickShift: Double
+        let bassOffset: Double
+        let midOffset: Double
+        let hatOffset: Double
+        let lowBias: Double
+        let highBias: Double
+        let hatDoubleTime: Bool
+    }
+
+    private static func trackGroove(title: String, artist: String) -> GrooveProfile {
+        // Fast allocation-free FNV-1a hash so every song has its own unique dance feel.
+        var hash: UInt64 = 14695981039346656037
+        for byte in title.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        hash ^= 0x9e3779b97f4a7c15
+        for byte in artist.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        func unit(_ shift: UInt64) -> Double {
+            Double((hash >> shift) & 0xff) / 255.0
+        }
+        return GrooveProfile(
+            phraseOffset: unit(0) * Double.pi * 2.0,
+            kickShift: (unit(8) - 0.5) * 0.28,
+            bassOffset: unit(16) * Double.pi * 2.0,
+            midOffset: unit(24) * Double.pi * 2.0,
+            hatOffset: unit(32) * Double.pi * 2.0,
+            lowBias: 0.88 + unit(40) * 0.26,
+            highBias: 0.82 + unit(48) * 0.34,
+            hatDoubleTime: (hash & (1 << 56)) != 0
+        )
     }
 }
 

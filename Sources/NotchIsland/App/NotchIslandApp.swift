@@ -7,7 +7,19 @@ import UniformTypeIdentifiers
 @main
 @MainActor
 final class NotchIslandApp: NSObject, NSApplicationDelegate {
+    private var model: ActivityModel?
     private var bar: ActivityBar?
+    private var notchHost: NotchOverlayHost?
+    private var palette: CommandPaletteController?
+    private var hotKeyCenter = GlobalHotKeyCenter()
+    private var knockMonitor: KnockMonitor?
+    private var hideNotchOverlay: HideNotchOverlayController?
+    private var detachedHost: DetachedTabHost?
+    private var workspaceObservations = Set<AnyCancellable>()
+    private var sharedLevels: MusicLevels?
+    private var sharedPowerLifecycle: SystemPowerLifecycle?
+    private var forceMenuBarForChecks = false
+    private var allowTerminate = false
 
     static func main() {
         let application = NSApplication.shared
@@ -19,11 +31,134 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let checking = CommandLine.arguments.contains("--check-activities")
+        forceMenuBarForChecks = checking || CommandLine.arguments.contains("--check-clock")
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let model = ActivityModel(defaults: checking ? nil : .standard,
                                   trayDirectory: checking ? fixture.appendingPathComponent("Tray") : nil)
-        let controller = ActivityBar(model: model)
+        self.model = model
+        let levels = MusicLevels(liveAudio: !checking)
+        let powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
+            self?.notchHost?.handlePowerSuspended(suspended)
+            self?.bar?.handlePowerSuspended(suspended)
+            self?.hideNotchOverlay?.setSuspended(suspended)
+        }
+        sharedLevels = levels
+        sharedPowerLifecycle = powerLifecycle
+
+        let controller = ActivityBar(model: model, levels: levels, powerLifecycle: powerLifecycle)
         bar = controller
+        let overlay = NotchOverlayHost(model: model, levels: levels, powerLifecycle: powerLifecycle)
+        notchHost = overlay
+        model.onPreviewLiquidReveal = { [weak self] in
+            self?.notchHost?.previewLiquidReveal()
+        }
+        model.onRequestQuit = { [weak self] in
+            self?.requestExplicitQuit()
+        }
+        model.onOpenCommandPalette = { [weak self] in
+            guard let self else { return }
+            self.activeHost()?.hidePanel()
+            self.palette?.show(on: self.activeHost()?.primaryAnchorScreen())
+        }
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willPowerOffNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.allowTerminate = true
+            }
+            .store(in: &workspaceObservations)
+
+        let commandPalette = CommandPaletteController(model: model) { [weak self] in
+            self?.makeHostCallbacks(model: model) ?? .init()
+        }
+        palette = commandPalette
+
+        applyPresentationMode(model.workspace.presentationMode, model: model)
+        if !checking {
+            NSApp.setActivationPolicy(model.workspace.showInDock ? .regular : .accessory)
+            model.workspace.$showInDock
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { showInDock in
+                    NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+                }
+                .store(in: &workspaceObservations)
+            _ = hotKeyCenter.register(shortcut: model.workspace.commandPaletteShortcut) { [weak self] in
+                self?.palette?.toggle(on: self?.activeHost()?.primaryAnchorScreen())
+            }
+            let knock = KnockMonitor(modifier: model.workspace.knockModifier) { [weak self] in
+                guard let self else { return }
+                if self.bar?.isHostActive == true {
+                    self.bar?.togglePanel()
+                } else {
+                    self.notchHost?.handleKnock()
+                }
+            }
+            knock.start()
+            knockMonitor = knock
+
+            let hideNotch = HideNotchOverlayController()
+            hideNotch.setFullscreenHidden(model.isFullscreenHidden)
+            hideNotch.setSuspended(powerLifecycle.isSuspended)
+            hideNotch.setEnabled(model.workspace.hideNotchEnabled)
+            hideNotchOverlay = hideNotch
+
+            let detached = DetachedTabHost(model: model, levels: levels)
+            detached.sync(detached: model.workspace.detachedTabs)
+            detachedHost = detached
+
+            model.workspace.$knockModifier
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] modifier in
+                    self?.knockMonitor?.setModifier(modifier)
+                }
+                .store(in: &workspaceObservations)
+            model.workspace.$hideNotchEnabled
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] enabled in
+                    self?.hideNotchOverlay?.setEnabled(enabled)
+                }
+                .store(in: &workspaceObservations)
+            model.$isFullscreenHidden
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] hidden in
+                    self?.hideNotchOverlay?.setFullscreenHidden(hidden)
+                }
+                .store(in: &workspaceObservations)
+            model.workspace.$detachedTabs
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] tabs in
+                    self?.detachedHost?.sync(detached: tabs)
+                }
+                .store(in: &workspaceObservations)
+            model.workspace.$moduleConfigs
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.detachedHost?.sync(detached: model.workspace.detachedTabs)
+                }
+                .store(in: &workspaceObservations)
+        }
+        model.workspace.$presentationMode
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] mode in
+                self?.applyPresentationMode(mode, model: model)
+            }
+            .store(in: &workspaceObservations)
+        model.workspace.$commandPaletteShortcut
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] shortcut in
+                guard let self, !checking else { return }
+                _ = self.hotKeyCenter.register(shortcut: shortcut) { [weak self] in
+                    self?.palette?.toggle(on: self?.activeHost()?.primaryAnchorScreen())
+                }
+            }
+            .store(in: &workspaceObservations)
         if CommandLine.arguments.contains("--check-artwork") {
             Task { @MainActor in
                 for _ in 0..<3 {
@@ -97,9 +232,80 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    func requestExplicitQuit() {
+        allowTerminate = true
+        NSApp.terminate(nil)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if allowTerminate || forceMenuBarForChecks { return .terminateNow }
+        for window in NSApp.windows where window.title == "Dynamic Pill" || window.title == "Dynamic Pill Settings" {
+            window.orderOut(nil)
+        }
+        NSApp.setActivationPolicy(.accessory)
+        model?.workspace.setShowInDock(false)
+        model?.showRunningInNotchNotice()
+        return .terminateCancel
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        bar?.show()
+        if let model {
+            SettingsWindow.shared.show(model)
+        } else {
+            activeHost()?.showPanel(tab: nil)
+        }
         return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        hotKeyCenter.unregister()
+        knockMonitor?.stop()
+        hideNotchOverlay?.setEnabled(false)
+        detachedHost?.stopAll()
+        model?.shutdown()
+    }
+
+    private func activeHost() -> ActivityHost? {
+        if forceMenuBarForChecks { return bar }
+        return bar?.isHostActive == true ? bar : notchHost
+    }
+
+    private func applyPresentationMode(_ mode: PresentationMode, model: ActivityModel) {
+        if forceMenuBarForChecks || mode == .menuBar {
+            notchHost?.stop()
+            bar?.start()
+        } else {
+            bar?.stop()
+            notchHost?.start()
+        }
+    }
+
+    private func makeHostCallbacks(model: ActivityModel) -> WorkspaceActionRegistry.HostCallbacks {
+        .init(
+            openPanel: { [weak self] in
+                self?.activeHost()?.showPanel(tab: nil)
+            },
+            openTab: { [weak self] tab in
+                self?.activeHost()?.showPanel(tab: tab)
+            },
+            openSettings: { [weak self] in
+                model.showBattery = false
+                model.showSettings = false
+                self?.activeHost()?.hidePanel()
+                SettingsWindow.shared.show(model)
+            },
+            openBattery: { [weak self] in
+                guard model.battery.hasBattery else { return }
+                model.showSettings = false
+                model.showBattery = true
+                model.battery.refreshEnergyDetails()
+                self?.activeHost()?.showPanel(tab: nil)
+            }
+        )
     }
 }
 
@@ -143,7 +349,7 @@ private final class PillImage: NSImageView {
 }
 
 @MainActor
-final class ActivityBar: NSObject {
+final class ActivityBar: NSObject, ActivityHost {
     private let item = NSStatusBar.system.statusItem(withLength: 60)
     private let popup = FloatingActivityPanel()
     private let artwork = PillImage(frame: .zero)
@@ -164,7 +370,8 @@ final class ActivityBar: NSObject {
     private var visualizer: AnyCancellable?
     private var visualizerRate = 0
     private var powerLifecycle: SystemPowerLifecycle?
-    private let levels = MusicLevels(liveAudio: !CommandLine.arguments.contains("--check-activities"))
+    private let levels: MusicLevels
+    private(set) var isHostActive = true
     private var outlinePhase: Double = 0
     private var changedFrames = 0
     private var dragHover = false
@@ -184,8 +391,14 @@ final class ActivityBar: NSObject {
     }
     private var reducedMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    init(model: ActivityModel) {
+    init(
+        model: ActivityModel,
+        levels: MusicLevels = MusicLevels(liveAudio: !CommandLine.arguments.contains("--check-activities")),
+        powerLifecycle: SystemPowerLifecycle? = nil
+    ) {
         self.model = model
+        self.levels = levels
+        self.powerLifecycle = powerLifecycle
         super.init()
         guard let button = item.button else { return }
         // AppKit restores the distance from the trailing edge when attaching
@@ -240,16 +453,9 @@ final class ActivityBar: NSObject {
         // The hosted status item may never receive NSTrackingArea events.
         // Sampling just the cursor position needs no input-monitoring access.
         startPointerTimer()
-        powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
-            guard let self else { return }
-            if suspended {
-                self.stopPointerTimer()
-                self.levels.reset()
-                self.visualizer = nil
-            } else {
-                self.refitIfNeeded()
-                self.syncWaveform()
-                self.startPointerTimer()
+        if self.powerLifecycle == nil {
+            self.powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
+                self?.handlePowerSuspended(suspended)
             }
         }
         popup.appearance = NSAppearance(named: .darkAqua)
@@ -845,9 +1051,17 @@ final class ActivityBar: NSObject {
     @objc private func toggle() {
         if testInside == nil, NSApp.currentEvent?.type == .rightMouseUp, let button = item.button {
             let menu = NSMenu()
+            let settings = menu.addItem(withTitle: "Settings & Welcome…", action: #selector(openSettingsFromMenu), keyEquivalent: ",")
+            settings.target = self
+            settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+            menu.addItem(.separator())
             let paste = menu.addItem(withTitle: "Paste into File Tray", action: #selector(pasteToTray), keyEquivalent: "v")
             paste.target = self
             paste.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
+            menu.addItem(.separator())
+            let quit = menu.addItem(withTitle: "Quit Dynamic Pill", action: #selector(quitApp), keyEquivalent: "q")
+            quit.target = self
+            quit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
         } else if let cue = skipReveal, skipProgress > 0.85,
                   let window = artwork.window, let image = artwork.image,
@@ -865,11 +1079,83 @@ final class ActivityBar: NSObject {
         }
     }
 
+    @objc private func openSettingsFromMenu() {
+        if popup.isShown { popup.performClose(nil) }
+        SettingsWindow.shared.show(model)
+    }
+
+    @objc private func quitApp() {
+        if let delegate = NSApp.delegate as? NotchIslandApp {
+            delegate.requestExplicitQuit()
+        } else {
+            NSApp.terminate(nil)
+        }
+    }
+
     private func fullPanel() {
-        let content = ActivityPanel(model: model, levels: levels, pinTray: { [weak self] in self?.pinTray() })
+        let content = ActivityPanel(
+            model: model,
+            levels: levels,
+            pinTray: { [weak self] in self?.pinTray() },
+            onCloseHost: { [weak self] in self?.popup.performClose(nil) }
+        )
         let host = NSHostingController(rootView: PanelSurface(reveal: popup.reveal, content: content))
         host.sizingOptions = [.preferredContentSize]
         popup.contentViewController = host
+    }
+
+    func handlePowerSuspended(_ suspended: Bool) {
+        if suspended {
+            stopPointerTimer()
+            levels.reset()
+            visualizer = nil
+            if popup.isShown { popup.performClose(nil) }
+        } else if isHostActive {
+            refitIfNeeded()
+            syncWaveform()
+            startPointerTimer()
+        }
+    }
+
+    func start() {
+        isHostActive = true
+        item.isVisible = true
+        refitIfNeeded()
+        syncWaveform()
+        startPointerTimer()
+        draw()
+    }
+
+    func stop() {
+        isHostActive = false
+        hidePanel()
+        stopPointerTimer()
+        levels.reset()
+        visualizer = nil
+        item.isVisible = false
+    }
+
+    func showPanel(tab: ActivityTab?) {
+        guard isHostActive else { return }
+        if let tab { model.selectTab(tab) }
+        fullPanel()
+        show()
+    }
+
+    func hidePanel() {
+        if popup.isShown { popup.performClose(nil) }
+    }
+
+    func togglePanel() {
+        if popup.isShown {
+            hidePanel()
+        } else {
+            showPanel(tab: nil)
+        }
+    }
+
+    func primaryAnchorScreen() -> NSScreen? {
+        item.button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     func show() {

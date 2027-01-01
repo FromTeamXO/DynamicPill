@@ -10,6 +10,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$bin/NotchIsland" "$app/Contents/MacOS/Dynamic Pill"
 install -m 644 Packaging/Info.plist "$app/Contents/Info.plist"
 install -m 644 "Packaging/Clock Minutes.shortcut" "$app/Contents/Resources/Clock Minutes.shortcut"
+if [[ -d "$bin/NotchIsland_NotchIsland.bundle" ]]; then
+    rm -rf "$app/Contents/Resources/NotchIsland_NotchIsland.bundle"
+    ditto "$bin/NotchIsland_NotchIsland.bundle" "$app/Contents/Resources/NotchIsland_NotchIsland.bundle"
+fi
 icons=$(mktemp -d)
 trap 'rm -rf "$icons"' EXIT
 setdir="$icons/AppIcon.iconset"

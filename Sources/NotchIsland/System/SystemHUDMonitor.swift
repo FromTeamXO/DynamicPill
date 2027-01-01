@@ -16,6 +16,10 @@ final class SystemHUDMonitor: ObservableObject {
     @Published private(set) var isMuted: Bool = false
     @Published private(set) var brightness: Float = 0.5
     @Published private(set) var activeHUD: SystemHUDKind?
+    @Published private(set) var capsLockActive: Bool = false
+    @Published private(set) var capsLockEvent: Bool?
+
+    var capsLockHUDEnabled: Bool = true
 
     private typealias GetBrightnessFn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
 
@@ -28,10 +32,12 @@ final class SystemHUDMonitor: ObservableObject {
     nonisolated(unsafe) private var brightnessPollTimer: Timer?
     private var powerLifecycle: SystemPowerLifecycle?
     private var dismissWorkItem: DispatchWorkItem?
+    private var capsLockDismissWorkItem: DispatchWorkItem?
     nonisolated(unsafe) private var monitors: [Any] = []
     private var keyTime = -Double.infinity
     private var hasPrimedBrightness = false
     private var hasPrimedVolume = false
+    private var monitoringEnabled = true
     private var targetDisplayID: CGDirectDisplayID = CGMainDisplayID()
 
     init() {
@@ -43,26 +49,15 @@ final class SystemHUDMonitor: ObservableObject {
             self.getBrightnessFn = nil
         }
 
+        capsLockActive = NSEvent.modifierFlags.contains(.capsLock)
         setupAudioListeners()
-        monitors = [
-            NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
-                MainActor.assumeIsolated {
-                    self?.brightnessKey(event)
-                }
-            },
-            NSEvent.addLocalMonitorForEvents(matching: .systemDefined) { [weak self] event in
-                MainActor.assumeIsolated {
-                    self?.brightnessKey(event)
-                }
-                return event
-            }
-        ].compactMap { $0 }
+        installEventMonitors()
         setupBrightnessPolling()
         powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
             guard let self else { return }
             if suspended {
                 stopBrightnessPolling()
-            } else {
+            } else if monitoringEnabled {
                 refreshDefaultDevice(emitHUD: false)
                 checkBrightness()
                 startBrightnessPolling()
@@ -79,6 +74,82 @@ final class SystemHUDMonitor: ObservableObject {
         if currentOutputDevice != 0, let block = devicePropertyListenerBlock {
             Self.removeDevicePropertyListeners(deviceID: currentOutputDevice, block: block)
         }
+    }
+
+    func setMonitoringEnabled(_ enabled: Bool) {
+        guard enabled != monitoringEnabled else { return }
+        monitoringEnabled = enabled
+        if enabled {
+            capsLockActive = NSEvent.modifierFlags.contains(.capsLock)
+            setupAudioListeners()
+            installEventMonitors()
+            if powerLifecycle?.isSuspended != true {
+                setupBrightnessPolling()
+            }
+        } else {
+            stopBrightnessPolling()
+            removeEventMonitors()
+            removeDeviceListeners()
+            if let block = defaultDeviceListenerBlock {
+                Self.removeDefaultDeviceListener(block: block)
+                defaultDeviceListenerBlock = nil
+            }
+            dismissWorkItem?.cancel()
+            dismissWorkItem = nil
+            capsLockDismissWorkItem?.cancel()
+            capsLockDismissWorkItem = nil
+            activeHUD = nil
+            capsLockEvent = nil
+        }
+    }
+
+    private func installEventMonitors() {
+        removeEventMonitors()
+        monitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.brightnessKey(event)
+                }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: .systemDefined) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.brightnessKey(event)
+                }
+                return event
+            },
+            NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handleFlagsChanged(event)
+                }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handleFlagsChanged(event)
+                }
+                return event
+            }
+        ].compactMap { $0 }
+    }
+
+    private func removeEventMonitors() {
+        for token in monitors {
+            NSEvent.removeMonitor(token)
+        }
+        monitors.removeAll()
+    }
+
+    private func handleFlagsChanged(_ event: NSEvent) {
+        let isOn = event.modifierFlags.contains(.capsLock)
+        guard isOn != capsLockActive else { return }
+        capsLockActive = isOn
+        guard capsLockHUDEnabled else { return }
+        capsLockEvent = isOn
+        capsLockDismissWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.capsLockEvent = nil
+        }
+        capsLockDismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     func updateDisplayID(_ displayID: CGDirectDisplayID) {

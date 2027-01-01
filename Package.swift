@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NotchIsland",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],
@@ -13,16 +14,21 @@ let package = Package(
         .executableTarget(
             name: "NotchIsland",
             path: "Sources/NotchIsland",
+            resources: [
+                .process("Resources")
+            ],
             linkerSettings: [
                 .linkedFramework("Accelerate"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("AudioToolbox"),
+                .linkedFramework("AVFoundation"),
                 .linkedFramework("Combine"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("CoreMediaIO"),
                 .linkedFramework("IOKit"),
                 .linkedFramework("SwiftUI"),
-                .linkedFramework("UniformTypeIdentifiers")
+                .linkedFramework("UniformTypeIdentifiers"),
+                .linkedFramework("Vision")
             ]
         ),
         .testTarget(name: "NotchIslandTests", dependencies: ["NotchIsland"])

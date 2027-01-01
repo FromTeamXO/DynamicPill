@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import ApplicationServices
+import Foundation
 
 enum PlayerCommand {
     // Use the same fixed-script runner as Music. macOS attributes the
@@ -97,16 +98,87 @@ enum PlayerCommand {
         }
     }
 
-    static func failure(_ source: String, id: String) -> String? {
-        let code = run(source)
-        if code == 0 { return nil }
-        if code == -1743 { return "Allow Dynamic Pill in Privacy & Security → Automation." }
+    static func playbackRateScript(id: String, rate: Double) -> String? {
+        guard webPlayers.contains(id), rate.isFinite, rate >= 0.5, rate <= 2.5 else {
+            return nil
+        }
+        let formatted = String(format: "%.2f", rate)
+        let js = "(()=>{const items=Array.from(document.querySelectorAll('video,audio'));const v=items.find(m=>!m.paused&&!m.ended)||items.find(m=>m.currentSrc);if(!v)return false;v.playbackRate=\(formatted);return Math.abs(v.playbackRate-\(formatted))<0.01})()"
+        let invoke = id == "com.apple.Safari"
+            ? "do JavaScript \"\(js)\" in mediaTab"
+            : "execute mediaTab javascript \"\(js)\""
+        let tab = id == "com.apple.Safari" ? "current tab" : "active tab"
+        return """
+        if application id "\(id)" is not running then return false
+        tell application id "\(id)"
+          if (count of windows) is 0 then return false
+          set mediaTab to \(tab) of front window
+          return \(invoke)
+        end tell
+        """
+    }
+
+    enum MediaKey: Int32, Sendable {
+        case playPause = 16
+        case next = 17
+        case previous = 18
+    }
+
+    /// Posts a standard macOS HID system media key event (no private frameworks).
+    static func postMediaKey(_ key: MediaKey) {
+        let down = NSEvent.otherEvent(
+            with: .systemDefined,
+            location: .zero,
+            modifierFlags: NSEvent.ModifierFlags(rawValue: 0xA00),
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            subtype: 8,
+            data1: Int((key.rawValue << 16) | 0x0A00),
+            data2: -1
+        )
+        let up = NSEvent.otherEvent(
+            with: .systemDefined,
+            location: .zero,
+            modifierFlags: NSEvent.ModifierFlags(rawValue: 0xB00),
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            subtype: 8,
+            data1: Int((key.rawValue << 16) | 0x0B00),
+            data2: -1
+        )
+        down?.cgEvent?.post(tap: .cghidEventTap)
+        up?.cgEvent?.post(tap: .cghidEventTap)
+    }
+
+    static func friendlyErrorMessage(code: OSStatus, id: String) -> String {
+        if code == -1743 {
+            return "Allow Dynamic Pill in Privacy & Security → Automation."
+        }
         if code == 8 && id == "com.apple.Safari" {
             return "Safari blocked playback. Check Settings → Developer → Allow JavaScript from Apple Events."
         }
-        if code != -600 { return "Player command failed (\(code)). Check app automation permissions." }
-        if webPlayers.contains(id) { return "Select one media tab. Previous and next require available YouTube playlist controls." }
+        if code == 12 && webPlayers.contains(id) && id != "com.apple.Safari" {
+            return "Enable View → Developer → Allow JavaScript from Apple Events in the browser."
+        }
+        if code != -600 {
+            return "Player command failed (\(code)). Check app automation permissions."
+        }
+        if webPlayers.contains(id) {
+            return "Control unavailable for this browser tab (Next/Previous needs a playlist)."
+        }
         return "Open the player and check its playback queue."
+    }
+
+    static func failureCode(_ source: String, id: String) -> (code: OSStatus, message: String?) {
+        let code = run(source)
+        if code == 0 { return (0, nil) }
+        return (code, friendlyErrorMessage(code: code, id: id))
+    }
+
+    static func failure(_ source: String, id: String) -> String? {
+        failureCode(source, id: id).message
     }
 }
 
@@ -115,9 +187,84 @@ extension PlayerCommand {
         case next, previous, seek(Double), jump(Double)
     }
 
-    static let webPlayers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.Browser"]
+    static let webPlayers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.Browser", "org.chromium.Chromium"]
     static func isBrowser(_ id: String) -> Bool {
-        webPlayers.contains(id) || id == "org.mozilla.firefox"
+        webPlayers.contains(id) || id == "org.mozilla.firefox" || id == "app.zen-browser.zen" || id == "com.kagi.kagimacOS"
+    }
+
+    /// Privacy-strict helper: extracts ONLY the lowercase domain host from a raw URL string
+    /// and discards path, query, fragment, and credentials.
+    static func hostOnly(from rawURL: String) -> String? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              let host = components.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        return host
+    }
+
+    /// Reads ONLY the frontmost/active tab's domain host (full URL discarded immediately)
+    /// and title (never HTML, queries, paths, or unrelated tabs).
+    static func activeTabHostAndTitle(for id: String) -> (host: String?, title: String?) {
+        let separator = "||DP_TAB||"
+        let source: String
+        if id == "com.apple.Safari" {
+            source = """
+            if application id "com.apple.Safari" is not running then return ""
+            tell application id "com.apple.Safari"
+              if (count of windows) is 0 then return ""
+              set tabURL to ""
+              set tabName to ""
+              try
+                set tabURL to (URL of current tab of front window) as text
+              end try
+              try
+                set tabName to (name of current tab of front window) as text
+              end try
+              return tabURL & "\(separator)" & tabName
+            end tell
+            """
+        } else if webPlayers.contains(id) {
+            source = """
+            if application id "\(id)" is not running then return ""
+            tell application id "\(id)"
+              if (count of windows) is 0 then return ""
+              set tabURL to ""
+              set tabTitle to ""
+              try
+                set tabURL to (URL of active tab of front window) as text
+              end try
+              try
+                set tabTitle to (title of active tab of front window) as text
+              end try
+              return tabURL & "\(separator)" & tabTitle
+            end tell
+            """
+        } else {
+            return (nil, nil)
+        }
+        guard let output = try? ProcessRunner.run(
+            "/usr/bin/osascript",
+            arguments: ["-e", source],
+            timeout: 2.0,
+            maxOutputBytes: 64 * 1024
+        ), output.exitCode == 0 else {
+            return (nil, nil)
+        }
+        let raw = String(decoding: output.stdout, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return (nil, nil) }
+        let parts = raw.components(separatedBy: separator)
+        let host = parts.first.flatMap { hostOnly(from: $0) }
+        let titleRaw = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return (host, titleRaw.isEmpty ? nil : titleRaw)
+    }
+
+    /// Reads ONLY the frontmost/active tab's title (never URLs, HTML, or unrelated tabs).
+    static func activeTabTitle(for id: String) -> String? {
+        activeTabHostAndTitle(for: id).title
     }
 
     static func hasTransport(_ id: String) -> Bool {
@@ -158,16 +305,16 @@ extension PlayerCommand {
             let target: String
             if case .jump = action {
                 target = "(\(position) + (\(value)))"
-                body = "if(!v.seekable.length)return false;v.currentTime=Math.max(0,v.currentTime+(\(value)));return true"
+                body = "if(!(v.duration>0||v.seekable.length>0))return false;const maxT=Number.isFinite(v.duration)&&v.duration>0?v.duration:Infinity;v.currentTime=Math.min(maxT,Math.max(0,v.currentTime+(\(value))));return true"
             } else {
                 guard time >= 0 else { return nil }
                 target = value
-                body = "if(!v.seekable.length)return false;v.currentTime=\(value);return true"
+                body = "if(!(v.duration>0||v.seekable.length>0))return false;const maxT=Number.isFinite(v.duration)&&v.duration>0?v.duration:Infinity;v.currentTime=Math.min(maxT,Math.max(0,\(value)));return true"
             }
             command = "set targetTime to \(target)\nif targetTime < 0 then set targetTime to 0\nset \(position) to targetTime"
         }
         if webPlayers.contains(id) {
-            let select = "const m=items.filter(v=>!v.ended&&(!v.paused||(v.__dynamicPillPausedSource&&v.__dynamicPillPausedSource===v.currentSrc)));if(m.length!==1)return false;const v=m[0];"
+            let select = "const m=items.filter(v=>!v.ended&&(!v.paused||(v.__dynamicPillPausedSource&&v.__dynamicPillPausedSource===v.currentSrc)));const cands=m.length?m:items.filter(v=>!v.ended&&v.duration>0&&v.readyState>0);if(!cands.length)return false;const v=cands.sort((a,b)=>(b.clientWidth*b.clientHeight)-(a.clientWidth*a.clientHeight))[0];"
             return webScript(id: id, body: select + body)
         }
         return """

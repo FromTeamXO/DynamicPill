@@ -10,9 +10,9 @@ private struct FrostedSurface: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let rim = LinearGradient(
-            colors: [.white.opacity(0.30), .white.opacity(0.10), .white.opacity(0.18)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
+            colors: [.white.opacity(0.36), .white.opacity(0.14), .white.opacity(0.06), .white.opacity(0.16)],
+            startPoint: .top,
+            endPoint: .bottom
         )
         if reduce {
             shape.fill(Color(white: 0.12))
@@ -20,27 +20,36 @@ private struct FrostedSurface: View {
                     if let tint {
                         shape.fill(
                             LinearGradient(
-                                colors: [tint.opacity(0.24), Color.black.opacity(0.18)],
+                                colors: [tint.opacity(0.26), Color.black.opacity(0.18)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
                     }
                 }
-                .overlay(shape.strokeBorder(rim, lineWidth: 0.9))
+                .overlay(shape.strokeBorder(rim, lineWidth: 1.0))
         } else {
             shape.fill(.ultraThinMaterial)
-                // Keep the backdrop luminous and genuinely glassy rather than dark/opaque.
+                // Liquid Glass luminous backdrop with crisp top specular highlight.
                 .overlay(
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(tint == nil ? 0.05 : 0.06),
-                                Color(red: 0.06, green: 0.10, blue: 0.14).opacity(tint == nil ? 0.24 : 0.28),
-                                Color.black.opacity(tint == nil ? 0.26 : 0.34),
+                                Color.white.opacity(tint == nil ? 0.08 : 0.09),
+                                Color(red: 0.05, green: 0.09, blue: 0.14).opacity(tint == nil ? 0.22 : 0.26),
+                                Color.black.opacity(tint == nil ? 0.28 : 0.34),
                             ],
                             startPoint: .top,
                             endPoint: .bottom
+                        )
+                    )
+                )
+                .overlay(
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.16), Color.clear],
+                            startPoint: .top,
+                            endPoint: UnitPoint(x: 0.5, y: 0.18)
                         )
                     )
                 )
@@ -48,17 +57,18 @@ private struct FrostedSurface: View {
                     if let tint {
                         shape.fill(
                             RadialGradient(
-                                colors: [tint.opacity(0.25), tint.opacity(0.10), .clear],
-                                center: UnitPoint(x: 0.14, y: 0.18),
-                                startRadius: 12,
-                                endRadius: 420
+                                colors: [tint.opacity(0.30), tint.opacity(0.12), .clear],
+                                center: UnitPoint(x: 0.24, y: 0.08),
+                                startRadius: 8,
+                                endRadius: 400
                             )
                         )
                     }
                 }
                 .overlay(
-                    shape.strokeBorder(rim, lineWidth: 0.9)
+                    shape.strokeBorder(rim, lineWidth: 0.95)
                 )
+                .shadow(color: .black.opacity(0.34), radius: 18, x: 0, y: 10)
         }
     }
 }
@@ -90,6 +100,20 @@ private struct LyricsDrawer<Content: View>: View {
     }
 }
 
+private struct PanelTopHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct PanelBodyHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct ActivityPanel: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var battery: BatteryMonitor
@@ -99,17 +123,42 @@ struct ActivityPanel: View {
     @ObservedObject var tray: DropTrayManager
     @ObservedObject var airDrop: AirDropController
     @ObservedObject var updater: UpdateManager
+    @ObservedObject var systemStats: SystemStatsReader
+    @ObservedObject var keepAwake: KeepAwakeController
+    @ObservedObject var volumes: VolumeMountMonitor
+    @ObservedObject var meetingKit: MeetingSurvivalController
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
     @State private var lastDragTab: ActivityTab?
+    @State private var measuredTopHeight: CGFloat = 0
+    @State private var measuredBodyHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let levels: MusicLevels
+    let panelWidth: CGFloat
     let pinTray: () -> Void
-    init(model: ActivityModel, levels: MusicLevels, pinTray: @escaping () -> Void) {
+    let onCloseHost: (() -> Void)?
+    let isAppsDockOpen: Bool
+    let onToggleAppsDock: (() -> Void)?
+    let onIdealHeightChange: ((CGFloat) -> Void)?
+    init(
+        model: ActivityModel,
+        levels: MusicLevels,
+        panelWidth: CGFloat = 342,
+        isAppsDockOpen: Bool = false,
+        pinTray: @escaping () -> Void,
+        onCloseHost: (() -> Void)? = nil,
+        onToggleAppsDock: (() -> Void)? = nil,
+        onIdealHeightChange: ((CGFloat) -> Void)? = nil
+    ) {
         self.pinTray = pinTray
+        self.onCloseHost = onCloseHost
+        self.isAppsDockOpen = isAppsDockOpen
+        self.onToggleAppsDock = onToggleAppsDock
+        self.onIdealHeightChange = onIdealHeightChange
         self.levels = levels
+        self.panelWidth = panelWidth
         self.model = model
         battery = model.battery
         receipts = model.receipts
@@ -118,10 +167,14 @@ struct ActivityPanel: View {
         tray = model.tray
         airDrop = model.airDrop
         updater = model.updater
+        systemStats = model.systemStats
+        keepAwake = model.keepAwake
+        volumes = model.volumes
+        meetingKit = model.meetingKit
     }
 
     private var showingLyrics: Bool {
-        model.selectedTab == .music && model.lyricsEnabled && lyrics.isPanelOpen
+        model.selectedTab == .music && model.lyricsEnabled && lyrics.isPanelOpen && media.currentPlatformTheme == nil
     }
 
     private var drawerAnimation: Animation? {
@@ -132,8 +185,7 @@ struct ActivityPanel: View {
         reduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.84)
     }
 
-    private var panelWidth: CGFloat { 358 }
-    private var panelCornerRadius: CGFloat { showingLyrics ? 32 : 28 }
+    private var panelCornerRadius: CGFloat { showingLyrics ? 26 : 22 }
 
     private var tabTransition: AnyTransition {
         if reduceMotion { return .opacity }
@@ -145,7 +197,7 @@ struct ActivityPanel: View {
 
     private func switchTab(to tab: ActivityTab) {
         guard model.selectedTab != tab else { return }
-        let tabs = ActivityTab.allCases
+        let tabs = availableTabs
         let oldIndex = tabs.firstIndex(of: model.selectedTab) ?? 0
         let newIndex = tabs.firstIndex(of: tab) ?? 0
         tabSlideForward = newIndex >= oldIndex
@@ -155,133 +207,237 @@ struct ActivityPanel: View {
         }
     }
 
+    private func reportIdealHeight() {
+        let total = measuredTopHeight + measuredBodyHeight + 22
+        guard total > 40 else { return }
+        onIdealHeightChange?(total)
+    }
+
+    private func ensureValidSelectedTab() {
+        let tabs = availableTabs
+        if !media.state.isPlaying && !media.state.hasMedia && tabs.contains(.fileTray) && model.selectedTab == .music {
+            model.selectTab(.fileTray)
+            return
+        }
+        guard !tabs.contains(model.selectedTab) else { return }
+        if media.state.isPlaying && media.state.hasMedia && tabs.contains(.music) {
+            model.selectTab(.music)
+        } else if tabs.contains(.fileTray) {
+            model.selectTab(.fileTray)
+        } else if let first = tabs.first {
+            model.selectTab(first)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(model.showSettings ? "Settings" : model.showBattery ? "Battery" : "Live Activities")
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-                if battery.hasBattery {
-                    Button {
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                Text(model.showBattery ? "Battery" : "Dynamic Pill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 2)
+                HeaderIconButton(
+                    symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                    baseTint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .white.opacity(0.82)),
+                    hoverTint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .mint),
+                    isActive: meetingKit.isMicMuted || meetingKit.isMicActive,
+                    rotateOnHover: false,
+                    help: meetingKit.isMicMuted ? "Unmute Microphones" : "Mute All Microphones"
+                ) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                    _ = meetingKit.toggleMicMute()
+                }
+                HeaderIconButton(
+                    symbol: meetingKit.isCameraActive ? "video.fill" : "video.slash",
+                    baseTint: meetingKit.isCameraActive ? .green : .white.opacity(0.75),
+                    hoverTint: meetingKit.isCameraActive ? .green : .cyan,
+                    isActive: meetingKit.isCameraActive,
+                    rotateOnHover: false,
+                    help: meetingKit.cameraStatusTooltip
+                ) {
+                    meetingKit.openCameraPrivacySettings()
+                }
+                if let onToggleAppsDock {
+                    HeaderIconButton(
+                        symbol: "square.grid.2x2.fill",
+                        baseTint: isAppsDockOpen ? .cyan : .white.opacity(0.82),
+                        hoverTint: .cyan,
+                        isActive: isAppsDockOpen,
+                        rotateOnHover: false,
+                        help: isAppsDockOpen ? "Close Pinned Apps Dock" : "Open Pinned Apps Dock"
+                    ) {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                        onToggleAppsDock()
+                    }
+                }
+                HeaderIconButton(
+                    symbol: "magnifyingglass",
+                    baseTint: .white.opacity(0.82),
+                    hoverTint: .indigo,
+                    isActive: false,
+                    rotateOnHover: false,
+                    help: "Quick Actions (⌃⌥K)"
+                ) {
+                    model.showSettings = false
+                    onCloseHost?()
+                    model.onOpenCommandPalette?()
+                }
+                HeaderIconButton(
+                    symbol: model.showBattery ? "xmark" : "ellipsis",
+                    baseTint: .white.opacity(0.82),
+                    hoverTint: .purple,
+                    isActive: model.hasAvailableUpdate && !model.showBattery,
+                    badgeColor: (model.hasAvailableUpdate && !model.showBattery) ? .mint : nil,
+                    rotateOnHover: !model.showBattery,
+                    help: model.showBattery ? "Back to Live Activities" : "Open Settings"
+                ) {
+                    if model.showBattery {
                         withAnimation(drawerAnimation) {
-                            model.showBattery.toggle()
-                            if model.showBattery {
-                                model.showSettings = false
-                                model.closeLyrics()
-                                battery.refreshEnergyDetails()
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            BudsHeader(buds: model.buds)
-                            BatteryReadout(percent: battery.percentage, powered: battery.onExternalPower)
-                        }
-                            .fixedSize()
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 3)
-                            .background(model.showBattery ? .white.opacity(0.14) : .clear, in: Capsule())
-                    }
-                    .buttonStyle(PressStyle())
-                    .focusEffectDisabled()
-                    .help("Battery & Energy Mode")
-                    .accessibilityLabel("Battery controls")
-                }
-                Button {
-                    withAnimation(drawerAnimation) {
-                        if model.showBattery {
                             model.showBattery = false
-                            return
                         }
-                        model.showSettings.toggle()
-                        if model.showSettings {
-                            model.showBattery = false
-                            model.closeLyrics()
-                        }
+                        return
                     }
-                } label: {
-                    Image(systemName: (model.showSettings || model.showBattery) ? "xmark" : "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                        .background(.white.opacity(0.1), in: Circle())
-                        .overlay(alignment: .topTrailing) {
-                            if model.hasAvailableUpdate && !model.showSettings && !model.showBattery {
-                                Circle()
-                                    .fill(.mint)
-                                    .frame(width: 7, height: 7)
-                                    .offset(x: 1, y: -1)
-                            }
-                        }
+                    model.showSettings = false
+                    onCloseHost?()
+                    SettingsWindow.shared.show(model)
                 }
-                .buttonStyle(PressStyle())
-                .focusEffectDisabled()
-                .help(model.showSettings || model.showBattery ? "Back to Live Activities" : "Activity settings")
-                .accessibilityLabel(model.showSettings || model.showBattery ? "Back to Live Activities" : "Activity settings")
+                HeaderIconButton(
+                    symbol: "power",
+                    baseTint: .white.opacity(0.75),
+                    hoverTint: .red,
+                    isActive: false,
+                    rotateOnHover: false,
+                    help: "Quit Dynamic Pill"
+                ) {
+                    if let quit = model.onRequestQuit {
+                        quit()
+                    } else {
+                        NSApp.terminate(nil)
+                    }
+                }
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
 
-            if model.showBattery && battery.hasBattery {
-                GalaxyBatteryRow(buds: model.buds)
-                BatteryControlSection(battery: battery)
-                    .transition(.opacity)
-            } else if model.showSettings {
-                ActivitySettings(model: model, receipts: receipts, updater: updater)
-                    .transition(.opacity)
-            } else {
+            if !(model.showBattery && battery.hasBattery) {
                 if updater.shouldShowBanner {
                     UpdateBannerSection(updater: updater)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, 8)
+                        .transition(.opacity)
+                }
+
+                if !liveActivityChips.isEmpty {
+                    liveActivitiesStrip
+                        .padding(.bottom, 7)
                         .transition(.opacity)
                 }
 
                 tabBar
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 8)
+            }
+            }
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: PanelTopHeightKey.self, value: geo.size.height)
+                }
+            )
 
-                ZStack(alignment: .top) {
-                    switch model.selectedTab {
-                    case .music:
-                        VStack(spacing: 0) {
-                            PlayerSection(
-                                mediaController: model.media,
-                                levels: levels,
-                                lyrics: model.lyrics,
-                                lyricsEnabled: model.lyricsEnabled,
-                                onToggleLyrics: { model.toggleLyrics() }
-                            )
-                            LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
-                                VStack(spacing: 0) {
-                                    separator
-                                    InlineLyricsSection(
-                                        media: model.media,
-                                        lyrics: model.lyrics,
-                                        onTogglePin: { model.toggleLyricsPin() },
-                                        onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
-                                    )
+            if model.showBattery && battery.hasBattery {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        GalaxyBatteryRow(buds: model.buds)
+                        BatteryControlSection(battery: battery)
+                    }
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: PanelBodyHeightKey.self, value: geo.size.height)
+                        }
+                    )
+                }
+                .transition(.opacity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                    ZStack(alignment: .top) {
+                        switch model.selectedTab {
+                        case .music:
+                            VStack(spacing: 0) {
+                                PlayerSection(
+                                    mediaController: model.media,
+                                    levels: levels,
+                                    lyrics: model.lyrics,
+                                    lyricsEnabled: model.lyricsEnabled,
+                                    onToggleLyrics: { model.toggleLyrics() }
+                                )
+                                LyricsDrawer(motion: lyrics.drawer, isOpen: showingLyrics) { drawerHeight in
+                                    VStack(spacing: 0) {
+                                        separator
+                                        InlineLyricsSection(
+                                            media: model.media,
+                                            lyrics: model.lyrics,
+                                            onTogglePin: { model.toggleLyricsPin() },
+                                            onClose: { model.closeLyrics() }, drawerHeight: drawerHeight
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        .id("tab-music")
-                        .transition(tabTransition)
-
-                    case .fileTray:
-                        FileSection(trayManager: model.tray, airDrop: model.airDrop, receipts: receipts, targeted: targeted, pinTray: pinTray)
-                            .padding(14)
-                            .background { tabCardBackground }
-                            .id("tab-fileTray")
+                            .id("tab-music")
                             .transition(tabTransition)
+
+                        case .fileTray:
+                            FileSection(
+                                trayManager: model.tray,
+                                airDrop: model.airDrop,
+                                receipts: receipts,
+                                clipboard: model.clipboard,
+                                targeted: targeted,
+                                pinTray: pinTray
+                            )
+                                .padding(11)
+                                .background { tabCardBackground }
+                                .id("tab-fileTray")
+                                .transition(tabTransition)
+
+                        case .clock:
+                            ClockSection(clock: model.clock, controls: model.clockControls)
+                                .padding(11)
+                                .background { tabCardBackground }
+                                .id("tab-clock")
+                                .transition(tabTransition)
+                        }
                     }
+                    .clipped()
+
+                    if !media.state.isPlaying && !media.state.hasMedia {
+                        idleQuickHub
+                            .padding(.top, 7)
+                            .transition(.opacity)
+                    }
+                    }
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: PanelBodyHeightKey.self, value: geo.size.height)
+                        }
+                    )
                 }
-                .clipped()
-
-
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .onPreferenceChange(PanelTopHeightKey.self) { height in
+            guard height > 0, abs(height - measuredTopHeight) > 0.5 else { return }
+            measuredTopHeight = height
+            reportIdealHeight()
+        }
+        .onPreferenceChange(PanelBodyHeightKey.self) { height in
+            guard height > 0, abs(height - measuredBodyHeight) > 0.5 else { return }
+            measuredBodyHeight = height
+            reportIdealHeight()
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
         .frame(width: panelWidth)
         .background {
             FrostedSurface(
-                tint: model.selectedTab == .music && !model.showBattery && !model.showSettings && media.state.artwork != nil ? media.state.accentColor : nil,
+                tint: model.selectedTab == .music && !model.showBattery && media.state.artwork != nil ? media.state.accentColor : nil,
                 cornerRadius: panelCornerRadius
             )
         }
@@ -292,6 +448,8 @@ struct ActivityPanel: View {
                     .strokeBorder(.cyan.opacity(0.8), lineWidth: 2).allowsHitTesting(false)
             }
         }
+        .onAppear { ensureValidSelectedTab() }
+        .onChange(of: availableTabs) { _, _ in ensureValidSelectedTab() }
         .animation(tabSlideAnimation, value: model.selectedTab)
         .animation(drawerAnimation, value: showingLyrics)
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: media.state.accentColor)
@@ -326,6 +484,184 @@ struct ActivityPanel: View {
         .transaction { if reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
     }
 
+    private struct LiveActivityChip: Identifiable {
+        let id: String
+        let symbol: String
+        let title: String
+        let color: Color
+        let isSelected: Bool
+        let action: () -> Void
+    }
+
+    private var liveActivityChips: [LiveActivityChip] {
+        var chips: [LiveActivityChip] = []
+
+        for other in media.switcherPlayers where other.hasMedia {
+            let appName = media.playerName(other.sourceBundleID)
+            let otherTheme = MediaPlatformTheme.detect(
+                bundleID: other.sourceBundleID,
+                appName: appName,
+                title: other.title,
+                artist: other.artist,
+                album: other.album,
+                host: model.media.activeHosts[other.sourceBundleID]
+            )
+            let label = otherTheme?.displayName ?? appName
+            let chipColor: Color = other.isPlaying ? (otherTheme?.primaryColor ?? .mint) : .secondary
+            chips.append(LiveActivityChip(
+                id: "other.\(other.sourceBundleID)",
+                symbol: otherTheme?.symbol ?? (other.isPlaying ? "play.circle.fill" : "pause.circle"),
+                title: label,
+                color: chipColor,
+                isSelected: false,
+                action: {
+                    model.media.selectPlayerSession(other.sourceBundleID)
+                    switchTab(to: .music)
+                }
+            ))
+        }
+
+        if let timer = model.clock.current {
+            chips.append(LiveActivityChip(
+                id: "clock.live",
+                symbol: "timer",
+                title: timer.text,
+                color: .orange,
+                isSelected: model.selectedTab == .clock,
+                action: { switchTab(to: .clock) }
+            ))
+        }
+
+        if !tray.items.isEmpty || airDrop.status != nil {
+            let title = airDrop.status != nil ? "AirDrop" : "\(tray.items.count) \(tray.items.count == 1 ? "file" : "files")"
+            chips.append(LiveActivityChip(
+                id: "tray.live",
+                symbol: "tray.and.arrow.down.fill",
+                title: title,
+                color: .cyan,
+                isSelected: model.selectedTab == .fileTray,
+                action: { switchTab(to: .fileTray) }
+            ))
+        }
+
+        if let vol = volumes.latestAlert {
+            chips.append(LiveActivityChip(
+                id: "volume.eject",
+                symbol: "eject.fill",
+                title: "Eject \(vol.name)",
+                color: .cyan,
+                isSelected: false,
+                action: { volumes.eject(vol) }
+            ))
+        }
+
+        if let download = receipts.latestDownload {
+            chips.append(LiveActivityChip(
+                id: "download.reveal",
+                symbol: "arrow.down.circle.fill",
+                title: download.lastPathComponent,
+                color: .green,
+                isSelected: false,
+                action: { receipts.revealLatestDownload() }
+            ))
+        }
+
+        if meetingKit.isMicActive || meetingKit.isMicMuted {
+            chips.append(LiveActivityChip(
+                id: "meeting.mic",
+                symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                title: meetingKit.isMicMuted ? "Muted" : "Mic Live",
+                color: meetingKit.isMicMuted ? .red : .orange,
+                isSelected: meetingKit.isMicMuted,
+                action: { _ = meetingKit.toggleMicMute() }
+            ))
+        }
+
+        return chips
+    }
+
+    private var idleQuickHub: some View {
+        HStack(spacing: 5) {
+            quickHubPill("Music", symbol: "music.note") {
+                model.media.openPlayer(PlaybackDeck.music)
+            }
+            quickHubPill("Spotify", symbol: "play.circle") {
+                model.media.openPlayer(PlaybackDeck.spotify)
+            }
+            quickHubPill("Color", symbol: "eyedropper") {
+                model.pickColor()
+            }
+            quickHubPill(meetingKit.isMicMuted ? "Unmute" : "Mic", symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill", active: meetingKit.isMicMuted) {
+                _ = meetingKit.toggleMicMute()
+            }
+            quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
+                keepAwake.toggle()
+            }
+        }
+    }
+
+    private func quickHubPill(_ title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.78))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(active ? Color.cyan.opacity(0.16) : Color.white.opacity(0.065))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(active ? Color.cyan.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 0.6)
+                    )
+            )
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
+    }
+
+    private var liveActivitiesStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(liveActivityChips) { chip in
+                    Button(action: chip.action) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(chip.color)
+                                .frame(width: 5.5, height: 5.5)
+                            Image(systemName: chip.symbol)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(chip.color)
+                            Text(chip.title)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(chip.isSelected ? 0.98 : 0.82))
+                                .lineLimit(1)
+                                .frame(maxWidth: 112, alignment: .leading)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(chip.isSelected ? chip.color.opacity(0.20) : Color.white.opacity(0.08))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(chip.isSelected ? chip.color.opacity(0.55) : Color.white.opacity(0.14), lineWidth: 0.7)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .accessibilityLabel(chip.title)
+                }
+            }
+        }
+    }
+
     private var tabCardBackground: some View {
         let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return cardShape
@@ -333,8 +669,15 @@ struct ActivityPanel: View {
             .overlay(cardShape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6))
     }
 
+    private var availableTabs: [ActivityTab] {
+        let configured = model.workspace.orderedEnabledTabModules()
+            .compactMap { ActivityTab(moduleID: $0) }
+            .filter { $0 != .clock || model.clock.current != nil }
+        return configured.isEmpty ? [.music, .fileTray] : configured
+    }
+
     private var tabBar: some View {
-        let tabs = ActivityTab.allCases
+        let tabs = availableTabs
         let count = CGFloat(tabs.count)
         let selectedIndex = CGFloat(tabs.firstIndex(of: model.selectedTab) ?? 0)
 
@@ -380,9 +723,10 @@ struct ActivityPanel: View {
                             HStack(spacing: 5) {
                                 Image(systemName: tab.symbol)
                                     .font(.system(size: 10.5, weight: .semibold))
-                                Text(tab.title)
+                                Text(tab == .music ? media.activeTabLabel : tab.title)
                                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                                 if let dotColor = tabIndicatorColor(for: tab), !isSelected {
                                     Circle()
                                         .fill(dotColor)
@@ -424,7 +768,7 @@ struct ActivityPanel: View {
                     }
             )
         }
-        .frame(height: 33)
+        .frame(height: 28)
         .background {
             Capsule(style: .continuous)
                 .fill(Color.white.opacity(0.06))
@@ -441,135 +785,13 @@ struct ActivityPanel: View {
             return media.state.isPlaying && media.state.hasMedia ? media.state.accentColor : nil
         case .fileTray:
             return (!tray.items.isEmpty || airDrop.status != nil) ? .cyan : nil
+        case .clock:
+            return model.clock.current != nil ? .orange : nil
         }
     }
 
     private var separator: some View {
         Rectangle().fill(.white.opacity(0.11)).frame(height: 0.7).padding(.vertical, 14)
-    }
-}
-
-private struct ActivitySettings: View {
-    @AppStorage("allowPlaybackAnalysis") private var analyzePlayback = false
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var receipts: AirDropReceipts
-    @ObservedObject var updater: UpdateManager
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Always show battery % when idle", isOn: Binding(
-                get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
-            Toggle("Audio-reactive bars on hover", isOn: $analyzePlayback)
-                .help("Away from the pill, bars animate using playback timing without audio capture.")
-            Toggle("Synchronized lyrics button", isOn: Binding(
-                get: { model.lyricsEnabled }, set: { model.setLyricsEnabled($0) }))
-            Button("Welcome & Permissions…") {
-                model.showSettings = false
-                WelcomeWindow.shared.show(model)
-            }
-            Menu("Connect player…") {
-                ForEach(model.media.connectablePlayers, id: \.self) { id in
-                    Button(model.media.playerName(id)) { model.media.connect(id) }
-                }
-            }
-            Text("Browser controls use the selected tab and require JavaScript from Apple Events.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            Toggle("Icons only", isOn: Binding(get: { model.compact.iconsOnly },
-                set: { model.setIconsOnly($0) }))
-            Toggle("Show incoming AirDrops", isOn: Binding(get: { receipts.enabled },
-                set: { receipts.setEnabled($0) }))
-            if receipts.unavailable {
-                Button("Allow Downloads access…") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }.buttonStyle(.link)
-            } else {
-                Text("Checks transfer metadata on new files in Downloads.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            Divider()
-            GestureSettings()
-            Divider()
-            Toggle("Check for updates automatically", isOn: Binding(
-                get: { updater.autoCheckUpdates },
-                set: { updater.setAutoCheckUpdates($0) }
-            ))
-            HStack(spacing: 8) {
-                Button("Check for Updates…") {
-                    updater.checkForUpdates(userInitiated: true)
-                }
-                .disabled({
-                    if case .checking = updater.phase { return true }
-                    if case .downloading = updater.phase { return true }
-                    if case .verifying = updater.phase { return true }
-                    if case .installing = updater.phase { return true }
-                    return false
-                }())
-                Spacer(minLength: 4)
-                updateStatusView
-            }
-            Divider()
-            HStack {
-                Text("Dynamic Pill " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).foregroundStyle(.secondary)
-                Spacer()
-                Button("Refresh Music") { model.media.retryMusic() }
-                Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
-            }
-        }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .padding(12)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var updateStatusView: some View {
-        switch updater.phase {
-        case .idle:
-            EmptyView()
-        case .checking:
-            HStack(spacing: 5) {
-                ProgressView().controlSize(.small)
-                Text("Checking…").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-        case .upToDate:
-            Text("Up to date")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .available(let release):
-            Text("v\(release.version.description) available")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.mint)
-        case .downloading(_, let progress):
-            Text("Downloading \(Int((progress * 100).rounded()))%")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .verifying:
-            Text("Verifying…")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .installing:
-            Text("Installing…")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .readyInFinder:
-            Text("DMG ready in Finder")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.mint)
-        case .error(let message, let releaseURL):
-            HStack(spacing: 6) {
-                Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.trailing)
-                if let releaseURL {
-                    Button("GitHub") { NSWorkspace.shared.open(releaseURL) }
-                        .buttonStyle(.link)
-                        .font(.system(size: 11))
-                }
-            }
-        }
     }
 }
 
@@ -685,43 +907,6 @@ private struct UpdateBannerSection: View {
         }
         .padding(10)
         .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
-private struct GestureSettings: View {
-    @AppStorage(GesturePreferences.tracksKey) private var tracks = true
-    @AppStorage(GesturePreferences.volumeKey) private var volume = true
-    @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
-    @AppStorage(GesturePreferences.reverseVolumeKey) private var reverseVolume = false
-
-    var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-            GridRow {
-                Text("Two-finger swipes").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Enable")
-                Text("Invert")
-            }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            row("Tracks", symbol: "arrow.left.arrow.right", enabled: $tracks, inverted: $reverseTracks,
-                hint: reverseTracks ? "Left skips forward" : "Right skips forward")
-            row("Volume", symbol: "arrow.up.arrow.down", enabled: $volume, inverted: $reverseVolume,
-                hint: reverseVolume ? "Down raises volume" : "Up raises volume")
-        }
-    }
-
-    private func row(_ name: String, symbol: String, enabled: Binding<Bool>,
-                     inverted: Binding<Bool>, hint: String) -> some View {
-        GridRow {
-            HStack(spacing: 7) {
-                Image(systemName: symbol).foregroundStyle(.mint).frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(.system(size: 12, weight: .medium))
-                    Text(enabled.wrappedValue ? hint : "Off").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Toggle("Enable " + name + " swipes", isOn: enabled).labelsHidden().gridColumnAlignment(.center)
-            Toggle("Invert " + name + " swipes", isOn: inverted).labelsHidden().gridColumnAlignment(.center)
-                .disabled(!enabled.wrappedValue)
-        }
     }
 }
 
@@ -949,23 +1134,66 @@ private struct PlayerSection: View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
                 Button { mediaController.openMusicApp() } label: {
-                    HStack(spacing: 12) {
-                        PlayerCover(animator: mediaController.cover)
-                        VStack(alignment: .leading, spacing: 3) {
-                            RollingTrackTitle(
-                                text: state.hasMedia ? state.title : mediaController.musicAccessDenied ? "Allow Music access" : "Not Playing",
-                                hovered: isHoveringHeader,
-                                reduceMotion: reduceMotion
+                    HStack(spacing: 10) {
+                        if let platform = mediaController.currentPlatformTheme {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [platform.primaryColor, platform.secondaryColor],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                Image(systemName: platform.symbol)
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                            }
+                            .frame(width: 46, height: 46)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
                             )
+                        } else {
+                            PlayerCover(animator: mediaController.cover)
+                                .scaleEffect(46.0 / 55.0)
+                                .frame(width: 46, height: 46)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                RollingTrackTitle(
+                                    text: state.hasMedia ? state.title : mediaController.musicAccessDenied ? "Allow Music access" : "Not Playing",
+                                    hovered: isHoveringHeader,
+                                    reduceMotion: reduceMotion
+                                )
+                                if let platform = mediaController.currentPlatformTheme {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: platform.symbol)
+                                            .font(.system(size: 8.5, weight: .bold))
+                                        Text(platform.displayName)
+                                            .font(.system(size: 9, weight: .bold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        LinearGradient(
+                                            colors: [platform.primaryColor.opacity(0.92), platform.secondaryColor.opacity(0.85)],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        ),
+                                        in: Capsule()
+                                    )
+                                    .fixedSize()
+                                }
+                            }
                             if !(mediaController.musicAccessDenied && !state.hasMedia) {
                                 Text(mediaSubtitle)
-                                    .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                                    .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
                             }
                         }
                         Spacer(minLength: 0)
-                        if state.isPlaying {
-                            LiveWaveform(levels: levels)
-                        }
                     }
                     .contentShape(Rectangle())
                     .onHover { hovering in
@@ -1005,29 +1233,76 @@ private struct PlayerSection: View {
                     .foregroundStyle(.white.opacity(0.7))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                 }
+                if let platform = mediaController.currentPlatformTheme {
+                    HStack(spacing: 4) {
+                        Text("Speed")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .fixedSize()
+                        Spacer(minLength: 4)
+                        ForEach(MediaPlatformTheme.supportedSpeeds, id: \.self) { rate in
+                            let selected = abs(mediaController.playbackSpeed - rate) < 0.01
+                            let label: String = {
+                                if rate == 0.5 { return "0.5×" }
+                                if rate == 1.0 { return "1×" }
+                                if rate == 1.25 { return "1.25×" }
+                                if rate == 1.5 { return "1.5×" }
+                                if rate == 2.0 { return "2×" }
+                                return String(format: "%.2g×", rate)
+                            }()
+                            Button {
+                                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                                mediaController.setPlaybackSpeed(rate)
+                            } label: {
+                                Text(label)
+                                    .font(.system(size: 10.5, weight: selected ? .bold : .medium, design: .rounded))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundStyle(selected ? .white : .white.opacity(0.72))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(selected ? platform.primaryColor.opacity(0.88) : Color.white.opacity(0.08))
+                                    )
+                            }
+                            .buttonStyle(PressStyle())
+                            .focusEffectDisabled()
+                        }
+                    }
+                    .padding(.top, 1)
+                }
                 ZStack {
                     // Keep the 5 transport buttons dead-centered inside the card.
-                    HStack(spacing: preview ? 40 : (lyricsEnabled ? 10 : 19)) {
-                        controlButton(systemName: "backward.fill", size: preview ? 23 : 17) {
+                    HStack(spacing: preview ? 36 : (lyricsEnabled && mediaController.currentPlatformTheme == nil ? 10 : 16)) {
+                        controlButton(systemName: "backward.fill", size: preview ? 21 : 15) {
                             mediaController.previousTrack()
                         }.help("Previous track")
                         if !preview {
-                            controlButton(systemName: "gobackward.10", size: 18) { mediaController.skipBackward(10) }
+                            controlButton(systemName: "gobackward.10", size: 15.5) { mediaController.skipBackward(10) }
                         }
-                        controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 26) {
+                        controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 22) {
                             mediaController.togglePlayPause()
                         }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
                         if !preview {
-                            controlButton(systemName: "goforward.10", size: 18) { mediaController.skipForward(10) }
+                            controlButton(systemName: "goforward.10", size: 15.5) { mediaController.skipForward(10) }
                         }
-                        controlButton(systemName: "forward.fill", size: preview ? 23 : 17) {
+                        controlButton(systemName: "forward.fill", size: preview ? 21 : 15) {
                             mediaController.nextTrack()
                         }.help("Next track")
                     }
-                    if !preview && lyricsEnabled {
+                    if !preview && mediaController.currentPlatformTheme == nil {
                         HStack {
+                            FavoriteTrackButton(
+                                isFavorited: mediaController.isCurrentTrackFavorited,
+                                sourceName: state.sourceAppName
+                            ) {
+                                mediaController.toggleFavorite()
+                            }
                             Spacer()
-                            lyricsButton
+                            if lyricsEnabled {
+                                lyricsButton
+                            }
                         }
                     }
                 }
@@ -1037,7 +1312,7 @@ private struct PlayerSection: View {
             if let message = mediaController.toggleHint {
                 Text(message).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            if mediaController.idle && !preview {
+            if !state.hasMedia && !preview {
                 HStack(spacing: 8) {
                     shortcut("Music", id: PlaybackDeck.music)
                     shortcut("Spotify", id: PlaybackDeck.spotify)
@@ -1049,13 +1324,28 @@ private struct PlayerSection: View {
         .padding(preview ? 16 : 12)
         .background {
             let cardShape = RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous)
-            cardShape
-                .fill(mediaController.otherPlayers.isEmpty
-                      ? Color.white.opacity(preview ? 0.04 : 0.075)
-                      : Color(red: 0.15, green: 0.19, blue: 0.23).opacity(0.88))
-                .overlay(
-                    cardShape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6)
+            ZStack {
+                cardShape
+                    .fill(mediaController.otherPlayers.isEmpty
+                          ? Color.white.opacity(preview ? 0.04 : 0.075)
+                          : Color(red: 0.15, green: 0.19, blue: 0.23).opacity(0.88))
+                if let platform = mediaController.currentPlatformTheme {
+                    cardShape
+                        .fill(
+                            LinearGradient(
+                                colors: [platform.primaryColor.opacity(0.22), platform.secondaryColor.opacity(0.10), .clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                }
+            }
+            .overlay(
+                cardShape.strokeBorder(
+                    mediaController.currentPlatformTheme?.primaryColor.opacity(0.32) ?? .white.opacity(0.11),
+                    lineWidth: 0.7
                 )
+            )
         }
         .onChange(of: state.sourceBundleID) { _, _ in
             dragProgress = nil
@@ -1085,45 +1375,90 @@ private struct PlayerSection: View {
     }
 
     private var scrubberBar: some View {
-        GeometryReader { geo in
-            let width = max(geo.size.width, 1)
-            let fillWidth = max(0, min(width, width * CGFloat(displayedProgress)))
-            let barHeight: CGFloat = isHoveringScrubber || dragProgress != nil ? 11 : 9
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying || reduceMotion)) { timeline in
+            let wavePhase = timeline.date.timeIntervalSinceReferenceDate * 5.2
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let midY = geo.size.height * 0.5
+                let progress = CGFloat(min(max(displayedProgress, 0), 1))
+                let splitX = width * progress
+                let amplitude: CGFloat = (state.isPlaying && !reduceMotion) ? (isHoveringScrubber || dragProgress != nil ? 3.2 : 2.6) : 0
+                let thumbRadius: CGFloat = isHoveringScrubber || dragProgress != nil ? 5.0 : 4.0
 
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(.white.opacity(0.18))
-                    .frame(height: barHeight)
+                Canvas { context, _ in
+                    // Remaining straight track line.
+                    if splitX < width {
+                        var remaining = Path()
+                        remaining.move(to: CGPoint(x: splitX, y: midY))
+                        remaining.addLine(to: CGPoint(x: width, y: midY))
+                        context.stroke(
+                            remaining,
+                            with: .color(.white.opacity(0.22)),
+                            style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                        )
+                    }
 
-                Capsule(style: .continuous)
-                    .fill(.white.opacity(0.57))
-                    .frame(width: fillWidth, height: barHeight)
-                    .animation(!reduceMotion && dragProgress == nil ? .linear(duration: 0.11) : nil, value: fillWidth)
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
-                    isHoveringScrubber = hovering
-                }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        let pct = min(max(Double(value.location.x / width), 0), 1)
-                        if dragProgress == nil {
-                            mediaController.beginScrubbing()
+                    // Moto-style continuous sinusoidal wave along elapsed segment.
+                    if splitX > 0.5 {
+                        var wave = Path()
+                        let step: CGFloat = 1.5
+                        let wavelength: Double = 16.0
+                        var x: CGFloat = 0
+                        while x <= splitX {
+                            let y = midY + amplitude * CGFloat(sin((Double(x) / wavelength) * 2.0 * .pi - wavePhase))
+                            if x == 0 {
+                                wave.move(to: CGPoint(x: x, y: y))
+                            } else {
+                                wave.addLine(to: CGPoint(x: x, y: y))
+                            }
+                            x += step
                         }
-                        dragProgress = pct
-                        mediaController.updateScrubbing(progress: pct)
+                        if x - step < splitX {
+                            let y = midY + amplitude * CGFloat(sin((Double(splitX) / wavelength) * 2.0 * .pi - wavePhase))
+                            wave.addLine(to: CGPoint(x: splitX, y: y))
+                        }
+                        let strokeColor = state.accentColor == .clear ? Color.white : state.accentColor
+                        context.stroke(
+                            wave,
+                            with: .color(strokeColor.opacity(0.95)),
+                            style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
+                        )
                     }
-                    .onEnded { value in
-                        let pct = min(max(Double(value.location.x / width), 0), 1)
-                        dragProgress = nil
-                        mediaController.endScrubbing(progress: pct)
-                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
+
+                    // Smooth glowing thumb dot at splitX.
+                    let thumbY = midY + amplitude * CGFloat(sin((Double(splitX) / 16.0) * 2.0 * .pi - wavePhase))
+                    let dotRect = CGRect(
+                        x: splitX - thumbRadius,
+                        y: thumbY - thumbRadius,
+                        width: thumbRadius * 2,
+                        height: thumbRadius * 2
+                    )
+                    context.fill(Path(ellipseIn: dotRect), with: .color(.white))
+                }
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) {
+                        isHoveringScrubber = hovering
                     }
-            )
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let pct = min(max(Double(value.location.x / width), 0), 1)
+                            if dragProgress == nil {
+                                mediaController.beginScrubbing()
+                            }
+                            dragProgress = pct
+                            mediaController.updateScrubbing(progress: pct)
+                        }
+                        .onEnded { value in
+                            let pct = min(max(Double(value.location.x / width), 0), 1)
+                            dragProgress = nil
+                            mediaController.endScrubbing(progress: pct)
+                            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
+                        }
+                )
+            }
         }
         .frame(height: 16)
     }
@@ -1283,81 +1618,472 @@ struct TimerDial: View {
 }
 
 private struct FileSection: View {
+    private enum SubTab: String, CaseIterable {
+        case files
+        case clipboard
+    }
+
     @ObservedObject var trayManager: DropTrayManager
     @ObservedObject var airDrop: AirDropController
     @ObservedObject var receipts: AirDropReceipts
+    @ObservedObject var clipboard: ClipboardHistoryManager
     let targeted: Bool
     let pinTray: () -> Void
+    @State private var activeSubTab: SubTab = .files
+    @State private var convertStatus: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 7) {
-                Text("File Tray").font(.system(size: 14, weight: .semibold))
-                Spacer(minLength: 0)
-                if !trayManager.items.isEmpty {
-                    Button("Clear") { trayManager.clearAll() }.disabled(trayManager.importing)
-                        .foregroundStyle(.white.opacity(0.68))
+        VStack(spacing: 10) {
+            // Cyber-glass sub-switcher header: Files (N) | Clipboard (N) + Paste + AirDrop
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    subTabButton(.files, label: "Files", count: trayManager.items.count)
+                    subTabButton(.clipboard, label: "Clipboard", count: clipboard.entries.count)
                 }
-                Button { pinTray(); trayManager.pasteFromClipboard() } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard")
-                        .padding(.horizontal, 9).frame(height: 26)
-                        .background(.white.opacity(0.09), in: Capsule())
+                .padding(2)
+                .background(Color.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.6))
+
+                Spacer(minLength: 2)
+
+                Button {
+                    pinTray()
+                    trayManager.pasteFromClipboard()
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Paste")
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(Color.white.opacity(0.09), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
                 }
+                .help("Paste file, image, or text from clipboard")
+
                 Button {
                     airDrop.present(trayManager.items.map(\.url))
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3.5) {
                         if let status = airDrop.status {
                             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || status != .active)) { context in
                                 TransferMark(status: status, phase: (context.date.timeIntervalSinceReferenceDate / 1.25).truncatingRemainder(dividingBy: 1), compact: true)
                             }
-                        } else { AirDropMark() }
-                        Text(trayManager.items.count > 1 ? "AirDrop All" : "AirDrop")
+                        } else {
+                            AirDropMark()
+                        }
+                        Text(trayManager.items.count > 1 ? "Send All" : "AirDrop")
                     }
                     .foregroundStyle(.cyan)
-                    .padding(.horizontal, 10).frame(height: 26)
-                    .background(.cyan.opacity(0.12), in: Capsule())
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(Color.cyan.opacity(0.16), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.36), lineWidth: 0.7))
                 }
                 .disabled(airDrop.isPresenting || trayManager.importing)
             }
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.system(size: 10.5, weight: .semibold))
             .buttonStyle(PressStyle())
 
-            if trayManager.items.isEmpty {
-                Label(targeted ? "Release to add files" : "Drop files here or on the pill", systemImage: "tray.and.arrow.down")
-                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.58))
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(maxWidth: .infinity).frame(height: 44)
-                    .background(.white.opacity(0.033), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [4, 4])) }
+            if activeSubTab == .clipboard {
+                clipboardView
+                    .transition(.opacity)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(trayManager.items) { item in trayItemCard(item) }
-                    }
-                }.frame(height: 90)
+                filesView
+                    .transition(.opacity)
             }
-            if trayManager.importing {
-                Text("Adding files…").font(.system(size: 12)).foregroundStyle(.secondary)
+
+            if let convertStatus {
+                Text(convertStatus)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.cyan)
+            } else if trayManager.importing {
+                Text("Adding files…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             } else if let message = trayManager.notice {
-                Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             } else if let url = receipts.latest {
                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-                    HStack {
+                    HStack(spacing: 6) {
                         AirDropMark()
-                        Text("Received \(url.lastPathComponent)").lineLimit(1).truncationMode(.middle)
+                        Text("Received \(url.lastPathComponent)")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Spacer()
                         Image(systemName: "folder")
                     }
-                }.buttonStyle(.plain).font(.system(size: 12))
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
             } else if let message = airDrop.message {
-                Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: activeSubTab)
         .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: trayManager.notice)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: trayManager.items)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: targeted)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: receipts.latest)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: trayManager.items)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: targeted)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: receipts.latest)
+    }
+
+    private func subTabButton(_ tab: SubTab, label: String, count: Int) -> some View {
+        let selected = activeSubTab == tab
+        return Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.80)) {
+                activeSubTab = tab
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(selected ? .black : .cyan)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(selected ? Color.cyan : Color.cyan.opacity(0.18), in: Capsule())
+                }
+            }
+            .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? .white : .white.opacity(0.65))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(selected ? Color.white.opacity(0.14) : Color.clear)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
+
+    @ViewBuilder
+    private var filesView: some View {
+        if trayManager.items.isEmpty {
+            VStack(spacing: 5) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.65))
+                    .scaleEffect(targeted && !reduceMotion ? 1.18 : 1.0)
+                Text(targeted ? "Release to stage files" : "Drop files here or on the notch")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.86))
+                Text("Right-click any file to convert, zip, or create GIF")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 74)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(targeted ? Color.cyan.opacity(0.11) : Color.white.opacity(0.035))
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: targeted
+                                ? [Color(red: 0.0, green: 0.94, blue: 1.0), Color(red: 0.55, green: 0.36, blue: 0.96)]
+                                : [Color.white.opacity(0.20), Color.white.opacity(0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        style: StrokeStyle(lineWidth: targeted ? 1.5 : 1.0, dash: [5, 4])
+                    )
+            }
+        } else {
+            VStack(spacing: 6) {
+                ForEach(trayManager.items) { item in
+                    trayItemRow(item)
+                }
+                if trayManager.items.count > 1 {
+                    HStack {
+                        Spacer()
+                        Button("Clear All") {
+                            trayManager.clearAll()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .disabled(trayManager.importing)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    private var clipboardView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.cyan.opacity(0.85))
+                TextField("Search text, file, or OCR text…", text: $clipboard.searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                if !clipboard.searchQuery.isEmpty {
+                    Button { clipboard.searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(Color.white.opacity(0.07), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
+
+            HStack {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.mint)
+                    Text("Password-manager safe · RAM-only")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                Spacer()
+                if !clipboard.entries.isEmpty {
+                    Button("Clear All") { clipboard.clearAll() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.red.opacity(0.85))
+                }
+            }
+
+            let items = clipboard.filteredEntries
+            if items.isEmpty {
+                VStack(spacing: 4) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text(clipboard.searchQuery.isEmpty ? "Copy text, images, or files to capture." : "No matching clipboard entries.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+            } else {
+                VStack(spacing: 5) {
+                    ForEach(items.prefix(12)) { entry in
+                        HStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.cyan.opacity(0.14))
+                                Image(systemName: entry.kind == .image ? "photo" : (entry.kind == .file ? "doc.fill" : "text.alignleft"))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.cyan)
+                            }
+                            .frame(width: 26, height: 26)
+
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(entry.displayTitle)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                if let ocr = entry.ocrText, !ocr.isEmpty {
+                                    HStack(spacing: 4) {
+                                        Text("OCR")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(.mint)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 0.5)
+                                            .background(Color.mint.opacity(0.16), in: Capsule())
+                                        Text(ocr)
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if let ocr = entry.ocrText, !ocr.isEmpty {
+                                Button("OCR") { clipboard.copyOCRText(entry) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                    .help("Copy recognized OCR text")
+                            }
+                            Button("Copy") { clipboard.copyToClipboard(entry) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            Button { clipboard.remove(entry) } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Delete entry")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.white.opacity(0.055))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(.white.opacity(0.09), lineWidth: 0.6)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func formattedFileSize(for url: URL) -> String {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let bytes = values.fileSize else { return "File" }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func trayItemRow(_ item: TrayItem) -> some View {
+        HStack(spacing: 8) {
+            Image(nsImage: trayManager.icon(for: item))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 28, height: 28)
+                .padding(3)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.fileName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(formattedFileSize(for: item.url))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.52))
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 5) {
+                Button { airDrop.present([item.url]) } label: {
+                    AirDropMark()
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.cyan)
+                        .frame(width: 22, height: 22)
+                        .background(Color.cyan.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .disabled(airDrop.isPresenting)
+                .help("AirDrop \(item.fileName)")
+
+                Button { trayManager.reveal(item) } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.80))
+                        .frame(width: 22, height: 22)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .help("Reveal in Finder")
+
+                Button { trayManager.remove(item) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .frame(width: 22, height: 22)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .help("Remove from tray")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(0.10), lineWidth: 0.6)
+        )
+        .onTapGesture(count: 2) {
+            trayManager.open(item)
+        }
+        .onDrag {
+            NSItemProvider(object: item.url as NSURL)
+        }
+        .contextMenu {
+            Button("Open") { trayManager.open(item) }
+            Button("Reveal in Finder") { trayManager.reveal(item) }
+            Divider()
+            let ext = item.url.pathExtension.lowercased()
+            if ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "webp", "bmp"].contains(ext) {
+                Menu("Convert Image") {
+                    ForEach(QuickImageFormat.allCases) { format in
+                        Button("Convert to \(format.title)") {
+                            let dir = convertOutputDir()
+                            runConvert("Converting to \(format.title)") {
+                                try await FileQuickConvert.convertImage(at: item.url, to: format, in: dir)
+                            }
+                        }
+                    }
+                }
+            }
+            if ["mp4", "mov", "m4v", "webm"].contains(ext) {
+                Button("Convert Video → GIF") {
+                    let dir = convertOutputDir()
+                    runConvert("Creating GIF") {
+                        try await FileQuickConvert.videoToGIF(at: item.url, in: dir)
+                    }
+                }
+            }
+            Button("Zip") {
+                let dir = convertOutputDir()
+                runConvert("Zipping") {
+                    try await FileQuickConvert.zip(url: item.url, in: dir)
+                }
+            }
+            if ext == "zip" {
+                Button("Unzip") {
+                    let dir = convertOutputDir()
+                    runConvert("Unzipping") {
+                        try await FileQuickConvert.unzip(url: item.url, in: dir)
+                    }
+                }
+            }
+            Divider()
+            Button("Remove") { trayManager.remove(item) }
+        }
+    }
+
+    private func convertOutputDir() -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DynamicPillConvert", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func runConvert(_ label: String, work: @escaping () async throws -> URL) {
+        convertStatus = "\(label)…"
+        Task {
+            do {
+                let outURL = try await work()
+                _ = trayManager.addFiles(urls: [outURL])
+                convertStatus = "Added \(outURL.lastPathComponent)"
+            } catch {
+                convertStatus = error.localizedDescription
+            }
+            try? await Task.sleep(for: .seconds(3))
+            convertStatus = nil
+        }
     }
 
     private func trayItemCard(_ item: TrayItem) -> some View {
@@ -1415,9 +2141,131 @@ private struct FileSection: View {
         .onDrag {
             NSItemProvider(object: item.url as NSURL)
         }
+        .contextMenu {
+            Button("Open") { trayManager.open(item) }
+            Button("Reveal in Finder") { trayManager.reveal(item) }
+            Divider()
+            let ext = item.url.pathExtension.lowercased()
+            if ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "webp", "bmp"].contains(ext) {
+                Menu("Convert Image") {
+                    ForEach(QuickImageFormat.allCases) { format in
+                        Button("Convert to \(format.title)") {
+                            let dir = convertOutputDir()
+                            runConvert("Converting to \(format.title)") {
+                                try await FileQuickConvert.convertImage(at: item.url, to: format, in: dir)
+                            }
+                        }
+                    }
+                }
+            }
+            if ["mp4", "mov", "m4v", "webm"].contains(ext) {
+                Button("Convert Video → GIF") {
+                    let dir = convertOutputDir()
+                    runConvert("Creating GIF") {
+                        try await FileQuickConvert.videoToGIF(at: item.url, in: dir)
+                    }
+                }
+            }
+            Button("Zip") {
+                let dir = convertOutputDir()
+                runConvert("Zipping") {
+                    try await FileQuickConvert.zip(url: item.url, in: dir)
+                }
+            }
+            if ext == "zip" {
+                Button("Unzip") {
+                    let dir = convertOutputDir()
+                    runConvert("Unzipping") {
+                        try await FileQuickConvert.unzip(url: item.url, in: dir)
+                    }
+                }
+            }
+            Divider()
+            Button("Remove") { trayManager.remove(item) }
+        }
     }
 
 }
+private struct HeaderIconButton: View {
+    let symbol: String
+    let baseTint: Color
+    let hoverTint: Color
+    let isActive: Bool
+    var badgeColor: Color? = nil
+    let rotateOnHover: Bool
+    let help: String
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let tint = hovering ? hoverTint : baseTint
+        let bgAlpha: Double = hovering ? 0.24 : (isActive ? 0.18 : 0.10)
+        let borderAlpha: Double = hovering ? 0.65 : (isActive ? 0.35 : 0.08)
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .rotationEffect(.degrees(rotateOnHover && hovering && !reduceMotion ? 90 : 0))
+                .frame(width: 26, height: 26)
+                .background((hovering ? hoverTint : (isActive ? baseTint : Color.white)).opacity(bgAlpha), in: Circle())
+                .overlay(
+                    Circle().strokeBorder((hovering ? hoverTint : baseTint).opacity(borderAlpha), lineWidth: 0.7)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if let badgeColor {
+                        Circle()
+                            .fill(badgeColor)
+                            .frame(width: 6, height: 6)
+                            .offset(x: 1, y: -1)
+                    }
+                }
+                .scaleEffect(hovering && !reduceMotion ? 1.13 : 1.0)
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
+        .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68), value: hovering)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+private struct FavoriteTrackButton: View {
+    let isFavorited: Bool
+    let sourceName: String
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+            action()
+        } label: {
+            Image(systemName: isFavorited ? "heart.fill" : "heart")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(isFavorited || hovering ? Color.pink : Color.white.opacity(0.75))
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle().fill((isFavorited || hovering ? Color.pink : Color.white).opacity(isFavorited ? 0.20 : (hovering ? 0.16 : 0.08)))
+                )
+                .overlay(
+                    Circle().strokeBorder(isFavorited || hovering ? Color.pink.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.7)
+                )
+                .scaleEffect(hovering && !reduceMotion ? 1.12 : 1.0)
+        }
+        .buttonStyle(PressStyle())
+        .focusEffectDisabled()
+        .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.68), value: hovering)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62), value: isFavorited)
+        .help(isFavorited ? "Remove from Favorites" : (sourceName.isEmpty ? "Favorite Track" : "Favorite in \(sourceName)"))
+        .accessibilityLabel(isFavorited ? "Remove Favorite" : "Favorite Track")
+    }
+}
+
 private struct LyricsToggleButton: View {
     @ObservedObject var lyrics: LyricsController
     let accentColor: Color
@@ -1504,5 +2352,171 @@ private struct SharePickerButton: NSViewRepresentable {
             let picker = NSSharingServicePicker(items: [url])
             picker.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         }
+    }
+}
+
+private struct ClockSection: View {
+    @ObservedObject var clock: ClockActivity
+    @ObservedObject var controls: ClockControls
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: clock.current?.stopwatch == true ? "stopwatch.fill" : "timer")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(clock.current?.text ?? "No active timer")
+                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                    Text(statusSubtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let current = clock.current, !current.stopwatch {
+                    Button(current.paused ? "Resume" : "Pause") {
+                        controls.perform(current.paused ? .resume : .pause, clock: clock)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+                    .disabled(controls.busy)
+
+                    Button("Reset") {
+                        controls.perform(.reset, clock: clock)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(controls.busy)
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach([5, 15, 25], id: \.self) { mins in
+                    Button("\(mins)m") {
+                        controls.perform(.start(mins), clock: clock)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(controls.busy)
+                    .accessibilityLabel("Start \(mins)-minute timer")
+                }
+                Spacer()
+                Button("Open Clock") {
+                    controls.openClockApp()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11))
+            }
+
+            if let message = controls.message, !message.isEmpty {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange.opacity(0.9))
+            }
+            if controls.needsAccessibility {
+                Button("Allow Accessibility for Clock controls…") {
+                    controls.openAccessibilitySettings()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11))
+            }
+        }
+    }
+
+    private var statusSubtitle: String {
+        guard let current = clock.current else { return "Start a quick timer using Apple Clock" }
+        if current.stopwatch { return "Stopwatch running" }
+        return current.paused ? "Paused" : "Running"
+    }
+}
+
+struct DetachedTabContent: View {
+    let tab: ActivityTab
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var levels: MusicLevels
+    let pinTray: () -> Void
+    let onReattach: () -> Void
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Label(tab.title, systemImage: tab.symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Re-attach") {
+                    onReattach()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .accessibilityLabel("Re-attach \(tab.title) tab")
+            }
+            .padding(.bottom, 10)
+
+            switch tab {
+            case .music:
+                PlayerSection(
+                    mediaController: model.media,
+                    levels: levels,
+                    lyrics: model.lyrics,
+                    lyricsEnabled: model.lyricsEnabled,
+                    onToggleLyrics: { model.toggleLyrics() }
+                )
+            case .fileTray:
+                FileSection(
+                    trayManager: model.tray,
+                    airDrop: model.airDrop,
+                    receipts: model.receipts,
+                    clipboard: model.clipboard,
+                    targeted: targeted,
+                    pinTray: pinTray
+                )
+                .padding(14)
+                .background(cardBackground)
+            case .clock:
+                ClockSection(clock: model.clock, controls: model.clockControls)
+                    .padding(14)
+                    .background(cardBackground)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(width: 358)
+        .background { FrostedSurface(cornerRadius: 24) }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+            guard tab == .fileTray, !providers.isEmpty else { return false }
+            pinTray()
+            let group = DispatchGroup()
+            let collected = OSAllocatedUnfairLock(initialState: [URL?](repeating: nil, count: providers.count))
+            for (index, provider) in providers.enumerated() {
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
+                    collected.withLock { $0[index] = url }
+                }
+            }
+            group.notify(queue: .main) {
+                let urls = collected.withLock { $0.compactMap { $0 } }
+                guard !urls.isEmpty else { return }
+                MainActor.assumeIsolated {
+                    _ = model.tray.addFiles(urls: urls)
+                }
+            }
+            return true
+        }
+        .environment(\.colorScheme, .dark)
+        .focusEffectDisabled()
+    }
+
+    private var cardBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return shape
+            .fill(Color.white.opacity(0.065))
+            .overlay(shape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6))
     }
 }

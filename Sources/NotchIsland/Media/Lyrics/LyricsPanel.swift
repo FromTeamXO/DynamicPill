@@ -478,7 +478,7 @@ struct InlineLyricsSection: View {
         placeholder(
             symbol: "text.quote",
             title: "No lyrics found",
-            subtitle: "LRCLIB didn't have lyrics for this track.",
+            subtitle: "This track isn't in LRCLIB yet (Apple Music's built-in lyrics are private).",
             actionTitle: "Try Again",
             action: { lyrics.retry() }
         )
@@ -491,29 +491,31 @@ struct InlineLyricsSection: View {
         actionTitle: String? = nil,
         action: (() -> Void)? = nil
     ) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             Image(systemName: symbol)
-                .font(.system(size: 26, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.white.opacity(0.36))
             Text(title)
-                .font(.system(size: 14.5, weight: .bold))
+                .font(.system(size: 13.5, weight: .bold))
                 .foregroundStyle(.white.opacity(0.84))
             Text(subtitle)
-                .font(.system(size: 12))
+                .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.55))
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
+                .lineLimit(2)
+                .padding(.horizontal, 16)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(InlineLyricsPressStyle())
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4.5)
                     .background(Color.white.opacity(0.14), in: Capsule())
-                    .padding(.top, 4)
+                    .padding(.top, 2)
             }
         }
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
