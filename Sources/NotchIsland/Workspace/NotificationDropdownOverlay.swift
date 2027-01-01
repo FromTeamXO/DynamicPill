@@ -38,18 +38,18 @@ struct NotificationDropdownPayload: Equatable {
     }
 
     var preferredCardHeight: CGFloat {
-        if artwork != nil { return 68 }
-        if progress != nil { return 50 }
-        if batteryPercent != nil || subtitle != nil { return 66 }
-        return 58
+        if artwork != nil { return 60 }
+        if progress != nil { return 44 }
+        if batteryPercent != nil || subtitle != nil { return 56 }
+        return 52
     }
 
     var preferredCardWidth: CGFloat {
-        if artwork != nil { return 320 }
-        if progress != nil { return 288 }
-        if batteryPercent != nil { return 308 }
-        if subtitle != nil { return 296 }
-        return 292
+        if artwork != nil { return 300 }
+        if progress != nil { return 264 }
+        if batteryPercent != nil { return 288 }
+        if subtitle != nil { return 286 }
+        return 278
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -76,7 +76,7 @@ final class NotificationDropdownState: ObservableObject {
     @Published var payload: NotificationDropdownPayload?
     @Published var isPresented: Bool = false
     @Published var pulseToken: Int = 0
-    @Published var bottomPadding: CGFloat = 10
+    @Published var bottomPadding: CGFloat = 8
     var onTap: (() -> Void)?
 }
 
@@ -121,8 +121,8 @@ final class NotificationDropdownOverlayController {
 
         let cardWidth = payload.preferredCardWidth
         let cardHeight = payload.preferredCardHeight
-        let topPadding: CGFloat = 22
-        let bottomPadding: CGFloat = 10
+        let topPadding: CGFloat = 14
+        let bottomPadding: CGFloat = 8
 
         let originX = min(
             max((capsuleRect.midX - cardWidth / 2).rounded(), screen.frame.minX + 12),
@@ -162,7 +162,7 @@ final class NotificationDropdownOverlayController {
                 presentTask = Task { @MainActor [weak self] in
                     await Task.yield()
                     guard !Task.isCancelled, let self, self.isVisible else { return }
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
                         self.state.isPresented = true
                     }
                     self.presentTask = nil
@@ -176,7 +176,7 @@ final class NotificationDropdownOverlayController {
                 if reduced {
                     state.isPresented = true
                 } else {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.72)) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
                         state.isPresented = true
                     }
                 }
@@ -230,7 +230,7 @@ final class NotificationDropdownOverlayController {
         }
 
         orderOutTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: .milliseconds(240))
             guard !Task.isCancelled, let self, !self.isVisible else { return }
             self.panel?.orderOut(nil)
             self.orderOutTask = nil
@@ -275,11 +275,11 @@ private struct NotificationDropdownHostView: View {
                 )
                 .frame(width: payload.preferredCardWidth, height: payload.preferredCardHeight)
                 .scaleEffect(
-                    x: state.isPresented || reduceMotion ? 1.0 : 0.56,
-                    y: state.isPresented || reduceMotion ? 1.0 : 0.38,
+                    x: state.isPresented || reduceMotion ? 1.0 : 0.86,
+                    y: state.isPresented || reduceMotion ? 1.0 : 0.74,
                     anchor: .top
                 )
-                .offset(y: state.isPresented || reduceMotion ? 0 : -18)
+                .offset(y: state.isPresented || reduceMotion ? 0 : -10)
                 .opacity(state.isPresented ? 1.0 : 0.0)
             }
             Color.clear.frame(height: state.bottomPadding)
@@ -289,10 +289,9 @@ private struct NotificationDropdownHostView: View {
     }
 }
 
-private struct PrismTheme {
-    let primary: Color
-    let secondary: Color
-    let tertiary: Color
+private struct TitaniumTheme {
+    let tint: Color
+    let tintStrength: Double
     let eyebrow: String
 }
 
@@ -302,48 +301,44 @@ struct NotificationDropdownCardView: View {
     let onTap: () -> Void
 
     @State private var isHovered = false
-    @State private var innerRingExpanded = false
-    @State private var outerRingExpanded = false
-    @State private var rimSwept = false
+    @State private var ringExpanded = false
     @State private var eqExpanded = false
     @State private var arcProgress: Double = 0
     @State private var pulseTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let indigoTop = Color(red: 0.051, green: 0.055, blue: 0.133)    // #0D0E22
-    private static let violetBase = Color(red: 0.071, green: 0.039, blue: 0.133)   // #120A22
-    private static let electricLime = Color(red: 0.720, green: 1.0, blue: 0.220)   // #B8FF38
-    private static let neonOrange = Color(red: 1.0, green: 0.455, blue: 0.145)     // #FF7425
+    private var cornerRadius: CGFloat {
+        if payload.progress != nil { return 22 }
+        if payload.artwork != nil || payload.batteryPercent != nil || payload.subtitle != nil { return 24 }
+        return 22
+    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let theme = resolvedTheme(for: payload)
 
         Button(action: onTap) {
-            ZStack {
-                Group {
-                    if let progress = payload.progress {
-                        levelHUDContent(progress: progress, theme: theme)
-                    } else {
-                        standardPrismContent(theme: theme)
-                    }
+            Group {
+                if let progress = payload.progress {
+                    levelHUDContent(progress: progress, theme: theme)
+                } else {
+                    standardContent(theme: theme)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background {
-                    cardBackdrop(shape: shape, theme: theme)
-                }
-                .overlay {
-                    prismRimOverlay(shape: shape, theme: theme)
-                        .allowsHitTesting(false)
-                }
-                .clipShape(shape)
-                .contentShape(shape)
-
-                notchBridgeGlint(theme: theme)
-                    .allowsHitTesting(false)
             }
-            .scaleEffect(isHovered && !reduceMotion ? 1.022 : 1.0, anchor: .top)
-            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                ObsidianTitaniumSurface(
+                    tint: theme.tint,
+                    tintStrength: theme.tintStrength,
+                    cornerRadius: cornerRadius,
+                    lineWidth: 0.65,
+                    isHovered: isHovered
+                )
+            }
+            .clipShape(shape)
+            .contentShape(shape)
+            .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0, anchor: .top)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -367,392 +362,115 @@ struct NotificationDropdownCardView: View {
         .accessibilityHint("Click to open Dynamic Pill")
     }
 
-    // MARK: - Backdrop, Prism Rim & Notch Bridge Glint
+    // MARK: - Pro Audio Slider Pill (Volume / Brightness)
 
-    private func cardBackdrop(shape: RoundedRectangle, theme: PrismTheme) -> some View {
-        ZStack {
-            // Deep indigo-obsidian glass base (never flat black or dull grey).
-            shape.fill(
-                LinearGradient(
-                    colors: [Self.indigoTop, CyberPalette.obsidian, Self.violetBase],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-
-            // Primary diagonal aurora bloom anchored behind the leading emblem/artwork.
-            shape.fill(
-                RadialGradient(
-                    colors: [
-                        theme.primary.opacity(isHovered ? 0.48 : 0.38),
-                        theme.primary.opacity(0.14),
-                        .clear
-                    ],
-                    center: UnitPoint(x: 0.11, y: 0.22),
-                    startRadius: 2,
-                    endRadius: 155
-                )
-            )
-
-            // Complementary diagonal neon bloom balancing the trailing edge.
-            shape.fill(
-                RadialGradient(
-                    colors: [
-                        theme.secondary.opacity(isHovered ? 0.38 : 0.30),
-                        theme.tertiary.opacity(0.08),
-                        .clear
-                    ],
-                    center: UnitPoint(x: 0.90, y: 0.86),
-                    startRadius: 2,
-                    endRadius: 145
-                )
-            )
-
-            // Top-center notch-beam light spill pouring down into the glass card.
-            shape.fill(
-                RadialGradient(
-                    colors: [
-                        Color.white.opacity(isHovered ? 0.22 : 0.16),
-                        theme.primary.opacity(isHovered ? 0.30 : 0.22),
-                        .clear
-                    ],
-                    center: UnitPoint(x: 0.50, y: 0.0),
-                    startRadius: 1,
-                    endRadius: 72
-                )
-            )
-
-            // Sleek diagonal sapphire prism sheen streak.
-            shape.fill(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: Color.white.opacity(0.065), location: 0.34),
-                        .init(color: theme.primary.opacity(0.06), location: 0.48),
-                        .init(color: .clear, location: 0.68)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-
-            // Delicate top specular wash + grounded lower depth gradient.
-            shape.fill(
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(0.11), location: 0.0),
-                        .init(color: .clear, location: 0.34),
-                        .init(color: Color.black.opacity(0.18), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-        }
-    }
-
-    private func prismRimOverlay(shape: RoundedRectangle, theme: PrismTheme) -> some View {
-        let rimWidth: CGFloat = isHovered ? 1.45 : 1.2
-        let spinAngle: Double = reduceMotion ? -28 : (rimSwept ? -28 : -170)
-
-        return ZStack {
-            // One-shot sweeping iridescent neon-glass rim border (zero blur, zero looping CPU).
-            Color.clear
-                .overlay {
-                    AngularGradient(
-                        gradient: Gradient(colors: [
-                            theme.primary.opacity(isHovered ? 1.0 : 0.88),
-                            Color.white.opacity(0.92),
-                            theme.secondary.opacity(isHovered ? 0.98 : 0.84),
-                            theme.tertiary.opacity(isHovered ? 0.86 : 0.66),
-                            theme.primary.opacity(isHovered ? 1.0 : 0.88)
-                        ]),
-                        center: .center
-                    )
-                    .frame(width: 390, height: 390)
-                    .rotationEffect(.degrees(spinAngle))
-                }
-                .mask {
-                    shape.strokeBorder(Color.white, lineWidth: rimWidth)
-                }
-
-            // Ultra-fine top crystal specular highlight edge.
-            shape.strokeBorder(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: Color.white.opacity(0.84), location: 0.30),
-                        .init(color: theme.primary.opacity(0.75), location: 0.50),
-                        .init(color: Color.white.opacity(0.84), location: 0.70),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                ),
-                lineWidth: 0.55
-            )
-            .mask(alignment: .top) {
-                Rectangle().frame(height: 16)
-            }
-
-            // Subtle inner chamfer line for thick optical-glass dimension.
-            RoundedRectangle(cornerRadius: 21.8, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.065), lineWidth: 0.5)
-                .padding(2.2)
-        }
-    }
-
-    private func notchBridgeGlint(theme: PrismTheme) -> some View {
-        let barWidth: CGFloat = isHovered ? 56 : 42
-
-        return VStack(spacing: 0) {
-            ZStack {
-                // Soft vertical beam aura linking the pill up toward the camera island.
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [.clear, theme.secondary.opacity(0.58), theme.primary.opacity(0.95)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: 2.2, height: 9)
-                    .offset(y: -4.5)
-
-                // Soft non-blurred elliptical crown glow right on the top crystal edge.
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color.white.opacity(0.46),
-                                theme.primary.opacity(0.40),
-                                .clear
-                            ],
-                            center: .center,
-                            startRadius: 1,
-                            endRadius: 20
-                        )
-                    )
-                    .frame(width: 42, height: 42)
-                    .scaleEffect(x: isHovered ? 1.55 : 1.25, y: 0.34)
-                    .offset(y: 0.4)
-
-                // Crisp neon-white notch-bridge glint bar resting flush on the top rim.
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                .clear,
-                                theme.primary.opacity(0.96),
-                                Color.white,
-                                theme.secondary.opacity(0.96),
-                                .clear
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: barWidth, height: 2.6)
-                    .offset(y: 0.4)
-            }
-            .frame(height: 0)
-            Spacer(minLength: 0)
-        }
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72), value: isHovered)
-    }
-
-    // MARK: - Futuristic Single-Row Aurora Meter HUD (Volume / Brightness)
-
-    private func levelHUDContent(progress: Double, theme: PrismTheme) -> some View {
+    private func levelHUDContent(progress: Double, theme: TitaniumTheme) -> some View {
         let clamped = min(1.0, max(0.0, progress))
         let isMuted = clamped <= 0.001 && payload.iconName.hasPrefix("speaker.")
+        let isNeutral = !isMuted && payload.iconName != "sun.max.fill"
         let readout = payload.badgeText ?? "\(Int((clamped * 100).rounded()))%"
+        let iconColor = isMuted ? PremiumPalette.rose.opacity(0.92) : (isNeutral ? PremiumPalette.pearl : theme.tint)
 
-        return HStack(spacing: 12) {
-            // Glowing neon orb icon.
-            ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [theme.primary.opacity(0.52), .clear],
-                            center: .center,
-                            startRadius: 2,
-                            endRadius: 22
-                        )
-                    )
-                    .frame(width: 44, height: 44)
+        return HStack(spacing: 11) {
+            Image(systemName: payload.iconName)
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(iconColor)
+                .frame(width: 20)
 
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [theme.primary, theme.secondary],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 30, height: 30)
-                    .overlay {
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.80), theme.primary.opacity(0.35)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 0.85
-                            )
-                    }
-
-                Image(systemName: payload.iconName)
-                    .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(Color.white)
-            }
-            .frame(width: 30, height: 30)
-
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    eyebrowBadge(text: theme.eyebrow, theme: theme)
+                    Text(theme.eyebrow)
+                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .tracking(0.65)
+                        .foregroundStyle(Color.white.opacity(0.54))
+                        .lineLimit(1)
+
                     Spacer(minLength: 4)
+
                     Text(readout)
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [Color.white, isMuted ? theme.primary.opacity(0.85) : theme.secondary.opacity(0.95)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
+                        .foregroundStyle(isMuted ? PremiumPalette.rose.opacity(0.92) : PremiumPalette.inkPrimary)
+                        .lineLimit(1)
                 }
 
                 GeometryReader { geo in
                     let trackWidth = geo.size.width
-                    let fillWidth: CGFloat = clamped == 0 ? 0 : max(8, trackWidth * clamped)
-                    let beadCenterX = min(trackWidth - 3.5, max(3.5, fillWidth - 3.5))
+                    let fillWidth: CGFloat = clamped == 0 ? 0 : max(4, trackWidth * clamped)
+                    let tipCenterX = min(trackWidth - 2.5, max(2.5, fillWidth - 2.5))
 
                     ZStack(alignment: .leading) {
-                        // Recessed dark track with fine rim.
                         Capsule(style: .continuous)
-                            .fill(Color.white.opacity(0.11))
+                            .fill(Color.white.opacity(0.12))
                             .overlay(
                                 Capsule(style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.55)
+                                    .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.45)
                             )
 
-                        // Subtle instrument tick notches.
-                        HStack(spacing: 0) {
-                            Spacer()
-                            Rectangle().fill(Color.white.opacity(0.18)).frame(width: 0.7, height: 3.8)
-                            Spacer()
-                            Rectangle().fill(Color.white.opacity(0.22)).frame(width: 0.7, height: 4.6)
-                            Spacer()
-                            Rectangle().fill(Color.white.opacity(0.18)).frame(width: 0.7, height: 3.8)
-                            Spacer()
-                        }
-
-                        // Thick glossy aurora fill bar.
                         if clamped > 0 {
-                            ZStack(alignment: .top) {
-                                Capsule(style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [theme.primary, theme.secondary, Color.white.opacity(0.96)],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
+                            Capsule(style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: isNeutral
+                                            ? [Color.white.opacity(0.72), PremiumPalette.pearl]
+                                            : [theme.tint.opacity(0.84), PremiumPalette.pearl],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
                                     )
+                                )
+                                .frame(width: fillWidth)
 
-                                // Upper specular gloss highlight.
-                                Capsule(style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [Color.white.opacity(0.55), .clear],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                    )
-                                    .frame(height: 3.2)
-                                    .padding(.horizontal, 2)
-                                    .padding(.top, 0.8)
-                            }
-                            .frame(width: fillWidth)
-
-                            // Bright luminous tip bead right at the fill head.
-                            ZStack {
-                                Circle()
-                                    .fill(
-                                        RadialGradient(
-                                            colors: [
-                                                Color.white.opacity(0.85),
-                                                theme.primary.opacity(0.65),
-                                                .clear
-                                            ],
-                                            center: .center,
-                                            startRadius: 1,
-                                            endRadius: 9
-                                        )
-                                    )
-                                    .frame(width: 18, height: 18)
-
-                                Circle()
-                                    .fill(Color.white)
-                                    .frame(width: 7, height: 7)
-                                    .overlay(
-                                        Circle().strokeBorder(theme.primary.opacity(0.75), lineWidth: 0.9)
-                                    )
-                            }
-                            .position(x: beadCenterX, y: geo.size.height / 2)
+                            Circle()
+                                .fill(isNeutral ? PremiumPalette.pearl : theme.tint)
+                                .frame(width: 5, height: 5)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(PremiumPalette.obsidianBottom.opacity(0.55), lineWidth: 0.5)
+                                )
+                                .position(x: tipCenterX, y: geo.size.height / 2)
                         }
                     }
                 }
-                .frame(height: 8.5)
-                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: clamped)
+                .frame(height: 4)
+                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: clamped)
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 16)
+        .padding(.horizontal, 15)
     }
 
-    // MARK: - Vibrant Standard / Music / Bluetooth / Battery Content
+    // MARK: - Quiet Luxury Music / Bluetooth / Battery / Notices
 
-    private func standardPrismContent(theme: PrismTheme) -> some View {
+    private func standardContent(theme: TitaniumTheme) -> some View {
         let isBluetoothConnected = payload.subtitle?.hasPrefix("Connected") == true
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: 11) {
             leadingVisual(theme: theme)
 
-            VStack(alignment: .leading, spacing: 2.5) {
-                eyebrowBadge(text: theme.eyebrow, theme: theme)
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(theme.eyebrow)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .tracking(0.70)
+                    .foregroundStyle(Color.white.opacity(0.58))
+                    .lineLimit(1)
 
                 Text(payload.title)
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .tracking(-0.15)
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [Color.white, Color.white.opacity(0.92)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .foregroundStyle(PremiumPalette.inkPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if let subtitle = payload.subtitle, !subtitle.isEmpty {
-                    HStack(spacing: 5.5) {
+                    HStack(spacing: 5) {
                         if isBluetoothConnected {
-                            ZStack {
-                                Circle()
-                                    .fill(CyberPalette.neonMint.opacity(0.28))
-                                    .frame(width: 10, height: 10)
-                                Circle()
-                                    .fill(CyberPalette.neonMint)
-                                    .frame(width: 5, height: 5)
-                            }
+                            Circle()
+                                .fill(PremiumPalette.sage)
+                                .frame(width: 5, height: 5)
                         }
                         Text(subtitle)
-                            .font(.system(size: 10.8, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.68))
+                            .font(.system(size: 10.8, weight: .regular, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -762,327 +480,156 @@ struct NotificationDropdownCardView: View {
 
             trailingAccessory(theme: theme)
         }
-        .padding(.leading, payload.artwork != nil ? 11 : 12)
-        .padding(.trailing, 14)
-    }
-
-    private func eyebrowBadge(text: String, theme: PrismTheme) -> some View {
-        HStack(spacing: 4.5) {
-            Circle()
-                .fill(theme.primary)
-                .frame(width: 4.5, height: 4.5)
-            Text(text)
-                .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                .tracking(1.15)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [theme.primary, theme.secondary.opacity(0.95)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .lineLimit(1)
-        }
+        .padding(.leading, payload.artwork != nil ? 10 : 11)
+        .padding(.trailing, payload.artwork != nil ? 16 : 13)
     }
 
     @ViewBuilder
-    private func leadingVisual(theme: PrismTheme) -> some View {
+    private func leadingVisual(theme: TitaniumTheme) -> some View {
         if let artwork = payload.artwork {
-            ZStack {
-                // Soft dual-tone neon radial halo behind album artwork (zero blur).
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        RadialGradient(
-                            colors: [theme.primary.opacity(0.58), theme.secondary.opacity(0.24), .clear],
-                            center: .center,
-                            startRadius: 14,
-                            endRadius: 34
-                        )
-                    )
-                    .frame(width: 64, height: 64)
-
-                // Outer dual-tone glowing neon frame ring.
-                RoundedRectangle(cornerRadius: 15.5, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [theme.primary, Color.white.opacity(0.88), theme.secondary],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.6
-                    )
-                    .frame(width: 49, height: 49)
-
-                Image(nsImage: artwork)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 43, height: 43)
-                    .clipShape(RoundedRectangle(cornerRadius: 12.5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12.5, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.55)
-                    )
-            }
-            .frame(width: 49, height: 49)
+            Image(nsImage: artwork)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
+                )
         } else {
-            let size: CGFloat = (payload.batteryPercent != nil || payload.subtitle != nil) ? 40 : 36
+            let size: CGFloat = (payload.batteryPercent != nil || payload.subtitle != nil) ? 36 : 32
             ZStack {
-                // One-shot dual concentric sonar pulse rings.
                 if !reduceMotion {
                     Circle()
-                        .stroke(theme.primary.opacity(innerRingExpanded ? 0.0 : 0.65), lineWidth: 1.35)
+                        .stroke(theme.tint.opacity(ringExpanded ? 0.0 : 0.36), lineWidth: 0.75)
                         .frame(width: size, height: size)
-                        .scaleEffect(innerRingExpanded ? 1.56 : 0.88)
-                        .animation(.easeOut(duration: 0.68), value: innerRingExpanded)
-
-                    Circle()
-                        .stroke(theme.secondary.opacity(outerRingExpanded ? 0.0 : 0.52), lineWidth: 1.0)
-                        .frame(width: size, height: size)
-                        .scaleEffect(outerRingExpanded ? 1.88 : 0.86)
-                        .animation(.easeOut(duration: 0.88), value: outerRingExpanded)
+                        .scaleEffect(ringExpanded ? 1.42 : 0.90)
+                        .animation(.easeOut(duration: 0.62), value: ringExpanded)
                 }
 
-                // Soft aurora halo behind orb (zero blur).
                 Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [theme.primary.opacity(0.55), theme.secondary.opacity(0.20), .clear],
-                            center: .center,
-                            startRadius: 6,
-                            endRadius: size * 0.85
-                        )
-                    )
-                    .frame(width: size * 1.65, height: size * 1.65)
-
-                // Layered neon glass orb emblem.
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [theme.primary, theme.secondary],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                    .fill(PremiumPalette.cardRecessed)
+                    .overlay(Circle().fill(theme.tint.opacity(0.14)))
+                    .overlay(
+                        Circle()
+                            .strokeBorder(theme.tint.opacity(0.28), lineWidth: 0.55)
                     )
                     .frame(width: size, height: size)
-                    .overlay {
-                        // Top-left crystal specular reflection inside the orb.
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [Color.white.opacity(0.45), .clear],
-                                    center: UnitPoint(x: 0.28, y: 0.22),
-                                    startRadius: 1,
-                                    endRadius: size * 0.58
-                                )
-                            )
-                    }
-                    .overlay {
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.82), theme.primary.opacity(0.35), theme.tertiary.opacity(0.45)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.0
-                            )
-                    }
 
                 Image(systemName: payload.iconName)
                     .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: size * 0.43, weight: .bold))
-                    .foregroundStyle(Color.white)
+                    .font(.system(size: size * 0.42, weight: .medium))
+                    .foregroundStyle(theme.tint)
             }
             .frame(width: size, height: size)
         }
     }
 
     @ViewBuilder
-    private func trailingAccessory(theme: PrismTheme) -> some View {
+    private func trailingAccessory(theme: TitaniumTheme) -> some View {
         if let battery = payload.batteryPercent {
             batteryGaugeRing(percent: battery)
         } else if payload.artwork != nil {
-            auroraEqualizerGlyph(theme: theme)
+            equalizerBars(theme: theme)
         } else if let badge = payload.badgeText, !badge.isEmpty {
             Text(badge.uppercased())
-                .font(.system(size: 9.5, weight: .heavy, design: .rounded))
-                .tracking(0.6)
+                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                .tracking(0.45)
                 .monospacedDigit()
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
+                .foregroundStyle(theme.tint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [theme.primary.opacity(0.32), theme.secondary.opacity(0.24)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        .fill(PremiumPalette.cardRecessed)
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [theme.primary.opacity(0.80), theme.secondary.opacity(0.60)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    ),
-                                    lineWidth: 0.85
-                                )
+                                .strokeBorder(theme.tint.opacity(0.32), lineWidth: 0.55)
                         )
                 )
         } else {
-            // Subtle glass spark pill giving crisp asymmetric visual closure.
-            let trailingSymbol = trailingGlyphName(for: payload)
             ZStack {
                 Circle()
-                    .fill(theme.primary.opacity(0.14))
+                    .fill(PremiumPalette.cardRecessed)
                 Circle()
-                    .strokeBorder(theme.primary.opacity(0.38), lineWidth: 0.7)
-                Image(systemName: trailingSymbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(theme.primary)
+                    .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.5)
+                Image(systemName: trailingGlyphName(for: payload))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(PremiumPalette.inkSecondary)
             }
-            .frame(width: 24, height: 24)
+            .frame(width: 20, height: 20)
         }
     }
 
     private func batteryGaugeRing(percent: Int) -> some View {
         let clampedPercent = min(100, max(0, percent))
-        let colors = batteryGradientColors(clampedPercent)
+        let tint = batteryTint(clampedPercent)
         let shownFraction = CGFloat(min(1.0, max(0.0, arcProgress)))
-        let ringDiameter: CGFloat = 34
-        let radius: CGFloat = ringDiameter / 2
-        let tipAngle = -Double.pi / 2.0 + Double(shownFraction) * 2.0 * Double.pi
-        let tipX = radius * cos(tipAngle)
-        let tipY = radius * sin(tipAngle)
 
         return ZStack {
-            // Soft neon aura behind gauge.
             Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [colors.start.opacity(0.32), .clear],
-                        center: .center,
-                        startRadius: 8,
-                        endRadius: 23
-                    )
-                )
-                .frame(width: 46, height: 46)
+                .fill(tint.opacity(0.06))
+                .frame(width: 30, height: 30)
 
-            // Recessed obsidian dial center.
             Circle()
-                .fill(CyberPalette.obsidian.opacity(0.72))
-                .frame(width: 34, height: 34)
+                .stroke(tint.opacity(0.18), lineWidth: 2.3)
+                .frame(width: 27, height: 27)
 
-            // Unfilled track ring.
-            Circle()
-                .stroke(colors.start.opacity(0.22), lineWidth: 3.1)
-                .frame(width: ringDiameter, height: ringDiameter)
-
-            // Neon gradient progress arc.
             Circle()
                 .trim(from: 0, to: shownFraction)
-                .stroke(
-                    AngularGradient(
-                        gradient: Gradient(colors: [colors.start, colors.end, colors.start]),
-                        center: .center,
-                        startAngle: .degrees(0),
-                        endAngle: .degrees(360)
-                    ),
-                    style: StrokeStyle(lineWidth: 3.2, lineCap: .round)
-                )
+                .stroke(tint, style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .frame(width: ringDiameter, height: ringDiameter)
+                .frame(width: 27, height: 27)
 
-            // Tiny luminous arc-tip spark dot.
-            if shownFraction > 0.02 {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 4.5, height: 4.5)
-                    .overlay(Circle().strokeBorder(colors.end, lineWidth: 0.7))
-                    .offset(x: tipX, y: tipY)
-            }
-
-            // Crisp bold numeric percentage inside ring.
             Text("\(clampedPercent)")
-                .font(.system(size: clampedPercent == 100 ? 9.5 : 10.5, weight: .heavy, design: .rounded))
+                .font(.system(size: clampedPercent == 100 ? 8.5 : 9.5, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(Color.white)
+                .foregroundStyle(PremiumPalette.inkPrimary)
         }
-        .frame(width: 38, height: 38)
+        .frame(width: 30, height: 30)
     }
 
-    private func auroraEqualizerGlyph(theme: PrismTheme) -> some View {
-        let restHeights: [CGFloat] = [10, 19, 14, 8]
-        let compactHeights: [CGFloat] = [7, 13, 9, 6]
-        let barColors: [[Color]] = [
-            [theme.primary, Color.white.opacity(0.95)],
-            [theme.secondary, theme.primary],
-            [theme.tertiary, Color.white.opacity(0.92)],
-            [theme.primary, theme.secondary]
+    private func equalizerBars(theme: TitaniumTheme) -> some View {
+        let restHeights: [CGFloat] = [7.5, 13.5, 9.5]
+        let initialHeights: [CGFloat] = [5.5, 10.0, 7.0]
+        let colors: [Color] = [
+            theme.tint.opacity(0.76),
+            PremiumPalette.pearl.opacity(0.95),
+            theme.tint.opacity(0.68)
         ]
 
-        return HStack(alignment: .center, spacing: 2.8) {
-            ForEach(0..<4, id: \.self) { index in
-                let targetHeight = (eqExpanded || reduceMotion) ? restHeights[index] : compactHeights[index]
+        return HStack(alignment: .center, spacing: 2.5) {
+            ForEach(0..<3, id: \.self) { index in
+                let targetHeight = (eqExpanded || reduceMotion) ? restHeights[index] : initialHeights[index]
                 Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: barColors[index],
-                            startPoint: .bottom,
-                            endPoint: .top
-                        )
-                    )
-                    .frame(width: 3, height: targetHeight)
+                    .fill(colors[index])
+                    .frame(width: 2.2, height: targetHeight)
                     .animation(
                         reduceMotion
                             ? nil
-                            : .spring(response: 0.42, dampingFraction: 0.52).delay(Double(index) * 0.045),
+                            : .spring(response: 0.36, dampingFraction: 0.72).delay(Double(index) * 0.04),
                         value: eqExpanded
                     )
             }
         }
-        .frame(height: 20)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            Capsule(style: .continuous)
-                .fill(theme.primary.opacity(0.14))
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [theme.primary.opacity(0.55), theme.secondary.opacity(0.40)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.75
-                        )
-                )
-        )
+        .frame(height: 14)
         .accessibilityHidden(true)
     }
 
-    // MARK: - One-Shot Entrance Effects (0% Idle CPU)
+    // MARK: - One-Shot Entrance Motion (0% Idle CPU)
 
     private func triggerEntranceFX() {
         pulseTask?.cancel()
         pulseTask = nil
 
         if reduceMotion {
-            rimSwept = true
+            ringExpanded = true
             eqExpanded = true
-            innerRingExpanded = true
-            outerRingExpanded = true
             syncArcProgress(payload.batteryPercent)
             return
         }
 
-        innerRingExpanded = false
-        outerRingExpanded = false
-        rimSwept = false
+        ringExpanded = false
         eqExpanded = false
         arcProgress = 0
 
@@ -1090,21 +637,14 @@ struct NotificationDropdownCardView: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
 
-            innerRingExpanded = true
+            ringExpanded = true
             eqExpanded = true
 
-            withAnimation(.easeOut(duration: 1.05)) {
-                rimSwept = true
-            }
             if let battery = payload.batteryPercent {
-                withAnimation(.spring(response: 0.58, dampingFraction: 0.76).delay(0.05)) {
+                withAnimation(.spring(response: 0.48, dampingFraction: 0.80).delay(0.04)) {
                     arcProgress = Double(min(100, max(0, battery))) / 100.0
                 }
             }
-
-            try? await Task.sleep(for: .milliseconds(110))
-            guard !Task.isCancelled else { return }
-            outerRingExpanded = true
             pulseTask = nil
         }
     }
@@ -1118,54 +658,33 @@ struct NotificationDropdownCardView: View {
         if reduceMotion {
             arcProgress = target
         } else {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.80)) {
+            withAnimation(.spring(response: 0.40, dampingFraction: 0.82)) {
                 arcProgress = target
             }
         }
     }
 
-    // MARK: - Cyber-Glass Palette Mapping
+    // MARK: - Calm Semantic Palette Classification
 
-    private func resolvedTheme(for payload: NotificationDropdownPayload) -> PrismTheme {
+    private func resolvedTheme(for payload: NotificationDropdownPayload) -> TitaniumTheme {
         let icon = payload.iconName
         let titleLower = payload.title.lowercased()
 
-        // 1. Volume / Brightness meter pills
+        // 1. Volume / Brightness HUD
         if let progress = payload.progress {
             if progress <= 0.001 && icon.hasPrefix("speaker.") {
-                return PrismTheme(
-                    primary: CyberPalette.neonCoral,
-                    secondary: CyberPalette.auroraPink,
-                    tertiary: CyberPalette.auroraViolet,
-                    eyebrow: "AUDIO"
-                )
+                return TitaniumTheme(tint: PremiumPalette.rose, tintStrength: 0.15, eyebrow: "AUDIO")
             }
             if icon == "sun.max.fill" {
-                return PrismTheme(
-                    primary: CyberPalette.neonAmber,
-                    secondary: Self.electricLime,
-                    tertiary: CyberPalette.neonCoral,
-                    eyebrow: "DISPLAY"
-                )
+                return TitaniumTheme(tint: PremiumPalette.amber, tintStrength: 0.14, eyebrow: "DISPLAY")
             }
-            return PrismTheme(
-                primary: CyberPalette.auroraCyan,
-                secondary: CyberPalette.neonMint,
-                tertiary: CyberPalette.auroraViolet,
-                eyebrow: "AUDIO"
-            )
+            return TitaniumTheme(tint: PremiumPalette.pearl, tintStrength: 0.14, eyebrow: "AUDIO")
         }
 
         // 2. Music track-change
         if payload.artwork != nil || icon == "music.note" {
-            let accent = vibrantAccent(payload.iconColor, fallback: CyberPalette.auroraPink)
-            let complement = shiftedComplement(from: accent, fallback: CyberPalette.auroraViolet)
-            return PrismTheme(
-                primary: accent,
-                secondary: complement,
-                tertiary: CyberPalette.auroraCyan,
-                eyebrow: "NOW PLAYING"
-            )
+            let accent = PremiumPalette.calmAccent(from: payload.iconColor, fallback: PremiumPalette.pearl)
+            return TitaniumTheme(tint: accent, tintStrength: 0.16, eyebrow: "NOW PLAYING")
         }
 
         // 3. Bluetooth / Headphones
@@ -1178,111 +697,54 @@ struct NotificationDropdownCardView: View {
             || icon.contains("homepod")
             || icon.contains("hifispeaker")
         {
-            return PrismTheme(
-                primary: CyberPalette.auroraCyan,
-                secondary: CyberPalette.auroraViolet,
-                tertiary: CyberPalette.neonMint,
-                eyebrow: "BLUETOOTH"
-            )
+            return TitaniumTheme(tint: PremiumPalette.slateBlue, tintStrength: 0.16, eyebrow: "BLUETOOTH")
         }
 
-        // 4. Charging / Battery / Power (check low battery before generic bolt.fill!)
+        // 4. Low battery MUST be classified before generic `bolt.fill` charging.
         if titleLower.contains("low battery")
             || titleLower.contains("low power")
             || (icon == "bolt.fill" && payload.iconColor == .red)
         {
-            return PrismTheme(
-                primary: CyberPalette.neonCoral,
-                secondary: CyberPalette.auroraPink,
-                tertiary: CyberPalette.neonAmber,
-                eyebrow: "LOW BATTERY"
-            )
+            return TitaniumTheme(tint: PremiumPalette.rose, tintStrength: 0.17, eyebrow: "LOW BATTERY")
         }
+
         if icon == "bolt.fill" || titleLower.contains("charging") {
-            return PrismTheme(
-                primary: CyberPalette.neonMint,
-                secondary: CyberPalette.auroraCyan,
-                tertiary: CyberPalette.neonAmber,
-                eyebrow: "CHARGING"
-            )
+            return TitaniumTheme(tint: PremiumPalette.sage, tintStrength: 0.16, eyebrow: "CHARGING")
         }
+
         if let battery = payload.batteryPercent {
             if battery <= 20 {
-                return PrismTheme(
-                    primary: CyberPalette.neonCoral,
-                    secondary: CyberPalette.auroraPink,
-                    tertiary: CyberPalette.neonAmber,
-                    eyebrow: "LOW BATTERY"
-                )
+                return TitaniumTheme(tint: PremiumPalette.rose, tintStrength: 0.17, eyebrow: "LOW BATTERY")
             }
             if battery > 50 {
-                return PrismTheme(
-                    primary: CyberPalette.neonMint,
-                    secondary: CyberPalette.auroraCyan,
-                    tertiary: CyberPalette.auroraViolet,
-                    eyebrow: "POWER"
-                )
+                return TitaniumTheme(tint: PremiumPalette.sage, tintStrength: 0.15, eyebrow: "POWER")
             }
-            return PrismTheme(
-                primary: CyberPalette.neonAmber,
-                secondary: Self.neonOrange,
-                tertiary: CyberPalette.auroraPink,
-                eyebrow: "POWER"
-            )
+            return TitaniumTheme(tint: PremiumPalette.amber, tintStrength: 0.16, eyebrow: "POWER")
         }
+
         if icon.hasPrefix("battery.") || titleLower.contains("battery") {
-            return PrismTheme(
-                primary: CyberPalette.neonAmber,
-                secondary: Self.neonOrange,
-                tertiary: CyberPalette.auroraViolet,
-                eyebrow: "POWER"
-            )
+            return TitaniumTheme(tint: PremiumPalette.amber, tintStrength: 0.15, eyebrow: "POWER")
         }
 
         // 5. File Transfer / AirDrop
         if icon == "tray.and.arrow.down" {
             if titleLower.contains("failed") {
-                return PrismTheme(
-                    primary: CyberPalette.neonCoral,
-                    secondary: CyberPalette.auroraPink,
-                    tertiary: CyberPalette.neonAmber,
-                    eyebrow: "FAILED"
-                )
+                return TitaniumTheme(tint: PremiumPalette.rose, tintStrength: 0.16, eyebrow: "FAILED")
             }
             if titleLower.contains("complete") {
-                return PrismTheme(
-                    primary: CyberPalette.neonMint,
-                    secondary: CyberPalette.auroraCyan,
-                    tertiary: CyberPalette.auroraViolet,
-                    eyebrow: "RECEIVED"
-                )
+                return TitaniumTheme(tint: PremiumPalette.sage, tintStrength: 0.16, eyebrow: "RECEIVED")
             }
-            return PrismTheme(
-                primary: CyberPalette.neonSky,
-                secondary: CyberPalette.auroraViolet,
-                tertiary: CyberPalette.auroraCyan,
-                eyebrow: "AIRDROP"
-            )
+            return TitaniumTheme(tint: PremiumPalette.slateBlue, tintStrength: 0.15, eyebrow: "AIRDROP")
         }
 
         // 6. Timer / Clock
         if icon == "timer" || icon.hasPrefix("clock") {
-            return PrismTheme(
-                primary: CyberPalette.neonAmber,
-                secondary: CyberPalette.auroraPink,
-                tertiary: CyberPalette.auroraViolet,
-                eyebrow: "TIMER"
-            )
+            return TitaniumTheme(tint: PremiumPalette.amber, tintStrength: 0.15, eyebrow: "TIMER")
         }
 
-        // 7. Generic vibrant alert fallback
-        let fallbackAccent = vibrantAccent(payload.iconColor, fallback: CyberPalette.auroraCyan)
-        return PrismTheme(
-            primary: fallbackAccent,
-            secondary: CyberPalette.auroraViolet,
-            tertiary: CyberPalette.auroraPink,
-            eyebrow: "ALERT"
-        )
+        // 7. Generic calm fallback
+        let fallbackAccent = PremiumPalette.calmAccent(from: payload.iconColor, fallback: PremiumPalette.pearl)
+        return TitaniumTheme(tint: fallbackAccent, tintStrength: 0.14, eyebrow: "ALERT")
     }
 
     private func trailingGlyphName(for payload: NotificationDropdownPayload) -> String {
@@ -1292,41 +754,14 @@ struct NotificationDropdownCardView: View {
             if lower.contains("failed") { return "exclamationmark" }
             return "arrow.down"
         }
-        if payload.iconName == "timer" { return "bell.fill" }
+        if payload.iconName == "timer" { return "bell" }
         return "chevron.right"
     }
 
-    private func vibrantAccent(_ raw: Color, fallback: Color) -> Color {
-        guard let rgb = NSColor(raw).usingColorSpace(.sRGB) else { return fallback }
-        var h: CGFloat = 0
-        var s: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 0
-        rgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        if s < 0.10 || b < 0.15 { return fallback }
-        return Color(hue: Double(h), saturation: Double(max(0.76, s)), brightness: Double(max(0.95, b)))
-    }
-
-    private func shiftedComplement(from accent: Color, fallback: Color) -> Color {
-        guard let rgb = NSColor(accent).usingColorSpace(.sRGB) else { return fallback }
-        var h: CGFloat = 0
-        var s: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 0
-        rgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        if s < 0.10 { return fallback }
-        let shiftedHue = (Double(h) + 0.16).truncatingRemainder(dividingBy: 1.0)
-        return Color(hue: shiftedHue, saturation: Double(max(0.78, s)), brightness: 0.98)
-    }
-
-    private func batteryGradientColors(_ percent: Int) -> (start: Color, end: Color) {
-        if percent > 50 {
-            return (CyberPalette.neonMint, CyberPalette.auroraCyan)
-        }
-        if percent > 20 {
-            return (CyberPalette.neonAmber, Self.neonOrange)
-        }
-        return (CyberPalette.neonCoral, CyberPalette.auroraPink)
+    private func batteryTint(_ percent: Int) -> Color {
+        if percent > 50 { return PremiumPalette.sage }
+        if percent > 20 { return PremiumPalette.amber }
+        return PremiumPalette.rose
     }
 
     private var accessibilityText: String {

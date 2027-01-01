@@ -6,9 +6,10 @@ private final class PinnedAppsSideDockPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Manages a reusable borderless glass Side-Dock that springs out to the right
+/// Manages a reusable borderless Obsidian Titanium Side-Dock that springs out to the right
 /// (or flips left if constrained) of the expanded Dynamic Island with a one-shot
-/// luminous junction splash arc. Zero `.blur()`, zero `CIFilter`, 0% idle CPU when hidden.
+/// pearl junction glint arc. Zero `.blur()`, zero `CIFilter`, zero `.shadow(radius:)`,
+/// zero `.mask`, 0% idle CPU when hidden.
 @MainActor
 final class PinnedAppsSideDockController: NSObject {
     nonisolated(unsafe) private var panel: PinnedAppsSideDockPanel?
@@ -186,8 +187,9 @@ private struct PinnedAppsSideDockView: View {
                         SideDockAppIconButton(app: app, onLaunch: { onLaunch(app) })
                     }
                 }
-                Divider()
-                    .overlay(Color.white.opacity(0.14))
+                Rectangle()
+                    .fill(PremiumPalette.cardStroke)
+                    .frame(height: 0.5)
                     .padding(.horizontal, 6)
             }
 
@@ -197,25 +199,15 @@ private struct PinnedAppsSideDockView: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(Color(red: 0.05, green: 0.06, blue: 0.09).opacity(0.76)))
-                .overlay(
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.32),
-                                Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.18),
-                                Color.white.opacity(0.08)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-                )
+            ObsidianTitaniumSurface(
+                tint: PremiumPalette.pearl,
+                tintStrength: 0.06,
+                cornerRadius: 20,
+                lineWidth: 0.65
+            )
         }
         .overlay {
-            // One-shot luminous junction splash arc along the inner edge facing the island.
+            // One-shot pearl junction glint arc along the inner edge facing the island.
             if splashActive && !reduceMotion {
                 JunctionSplashArc(
                     progress: splashProgress,
@@ -275,36 +267,41 @@ private struct JunctionSplashArc: View {
             let midY = size.height * 0.35
             let maxReach = min(size.height * 0.48, 34) * (0.35 + 0.65 * progress)
             let fade = Double(max(0, 1.0 - progress))
-
-            var arc = Path()
-            arc.move(to: CGPoint(x: edgeX, y: max(8, midY - maxReach)))
-            arc.addQuadCurve(
-                to: CGPoint(x: edgeX, y: min(size.height - 8, midY + maxReach)),
-                control: CGPoint(x: onRightEdge ? edgeX - 10 * (1 - progress * 0.5) : edgeX + 10 * (1 - progress * 0.5), y: midY)
-            )
-
-            let gradient = Gradient(stops: [
-                .init(color: Color(red: 0.0, green: 0.94, blue: 1.0), location: 0.0),
-                .init(color: Color(red: 0.55, green: 0.36, blue: 0.96), location: 0.5),
-                .init(color: Color(red: 1.0, green: 0.18, blue: 0.58), location: 1.0)
-            ])
             let start = CGPoint(x: edgeX, y: max(8, midY - maxReach))
             let end = CGPoint(x: edgeX, y: min(size.height - 8, midY + maxReach))
+            let bend: CGFloat = 7 * (1 - progress * 0.5)
+
+            var arc = Path()
+            arc.move(to: start)
+            arc.addQuadCurve(
+                to: end,
+                control: CGPoint(x: onRightEdge ? edgeX - bend : edgeX + bend, y: midY)
+            )
+
+            let softGradient = Gradient(stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: PremiumPalette.pearl.opacity(0.24 * fade), location: 0.34),
+                .init(color: PremiumPalette.pearl.opacity(0.38 * fade), location: 0.5),
+                .init(color: PremiumPalette.pearl.opacity(0.24 * fade), location: 0.66),
+                .init(color: .clear, location: 1.0)
+            ])
+            let coreGradient = Gradient(stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: PremiumPalette.pearl.opacity(0.55 * fade), location: 0.36),
+                .init(color: PremiumPalette.inkPrimary.opacity(0.82 * fade), location: 0.5),
+                .init(color: PremiumPalette.pearl.opacity(0.55 * fade), location: 0.64),
+                .init(color: .clear, location: 1.0)
+            ])
 
             context.stroke(
                 arc,
-                with: .linearGradient(gradient, startPoint: start, endPoint: end),
-                style: StrokeStyle(lineWidth: 6.0, lineCap: .round)
+                with: .linearGradient(softGradient, startPoint: start, endPoint: end),
+                style: StrokeStyle(lineWidth: 3.6, lineCap: .round)
             )
             context.stroke(
                 arc,
-                with: .color(Color.cyan.opacity(0.45 * fade)),
-                style: StrokeStyle(lineWidth: 3.2, lineCap: .round)
-            )
-            context.stroke(
-                arc,
-                with: .color(Color.white.opacity(0.95 * fade)),
-                style: StrokeStyle(lineWidth: 1.3, lineCap: .round)
+                with: .linearGradient(coreGradient, startPoint: start, endPoint: end),
+                style: StrokeStyle(lineWidth: 1.05, lineCap: .round)
             )
         }
         .opacity(Double(max(0, 1.0 - progress * 0.92)))
@@ -321,15 +318,12 @@ private struct SideDockAppIconButton: View {
         let icon = NSWorkspace.shared.icon(forFile: app.path)
         Button(action: onLaunch) {
             ZStack {
-                if isHovered {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.cyan.opacity(0.18))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.cyan.opacity(0.55), lineWidth: 0.9)
-                        )
-                        .frame(width: 38, height: 38)
-                }
+                ObsidianCardSurface(
+                    tint: isHovered ? PremiumPalette.pearl : nil,
+                    elevated: isHovered,
+                    cornerRadius: 10
+                )
+                .frame(width: 38, height: 38)
                 Image(nsImage: icon)
                     .resizable()
                     .interpolation(.high)
@@ -337,8 +331,8 @@ private struct SideDockAppIconButton: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .frame(width: 38, height: 38)
-            .scaleEffect(isHovered && !reduceMotion ? 1.18 : 1.0)
-            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: isHovered)
+            .scaleEffect(isHovered && !reduceMotion ? 1.12 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: isHovered)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -356,16 +350,16 @@ private struct SideDockAddButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let fgColor: Color = isHovered ? Color.cyan : Color.white.opacity(0.75)
-        let bgColor: Color = isHovered ? Color.cyan.opacity(0.22) : Color.white.opacity(0.10)
-        let strokeColor: Color = isHovered ? Color.cyan.opacity(0.65) : Color.white.opacity(0.16)
-        let scale: CGFloat = (isHovered && !reduceMotion) ? 1.12 : 1.0
-        let anim: Animation? = reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.72)
+        let fgColor: Color = isHovered ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary
+        let bgColor: Color = isHovered ? PremiumPalette.cardElevated : PremiumPalette.cardRecessed
+        let strokeColor: Color = isHovered ? PremiumPalette.pearl.opacity(0.30) : PremiumPalette.cardStroke
+        let scale: CGFloat = (isHovered && !reduceMotion) ? 1.08 : 1.0
+        let anim: Animation? = reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.74)
 
         Button(action: onTap) {
             ZStack {
                 Circle().fill(bgColor)
-                Circle().strokeBorder(strokeColor, lineWidth: 0.8)
+                Circle().strokeBorder(strokeColor, lineWidth: 0.55)
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(fgColor)
