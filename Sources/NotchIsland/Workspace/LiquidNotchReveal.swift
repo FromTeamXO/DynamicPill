@@ -352,8 +352,8 @@ public final class LiquidSplashOverlayController {
             width: (capsuleRect.width + margin * 2).rounded(),
             height: (capsuleRect.height + dropRoom).rounded()
         )
-        // Clamp vertically inside the screen frame top edge.
-        let clampedTop = min(panelFrame.maxY, screen.frame.maxY)
+        // Inset 2pt from the screen top edge so the top of the edge glow isn't clipped.
+        let clampedTop = min(panelFrame.maxY, screen.frame.maxY - 2)
         let finalFrame = CGRect(
             x: panelFrame.minX,
             y: clampedTop - panelFrame.height,
