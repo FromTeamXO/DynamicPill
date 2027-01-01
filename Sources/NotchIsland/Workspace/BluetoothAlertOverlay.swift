@@ -8,18 +8,20 @@ private final class BluetoothAlertPanel: NSPanel {
 
 /// Manages a single reusable borderless Liquid Glass popup directly beneath the notch
 /// whenever a Bluetooth audio device connects or updates its battery level.
-/// Immediately orders out when hidden so steady-state CPU overhead stays at 0%.
+/// Uses zero `.blur()` / `CIFilter` and immediately orders out when hidden (0% idle CPU).
 @MainActor
 final class BluetoothAlertOverlayController {
-    static let preferredSize = CGSize(width: 248, height: 56)
+    static let preferredSize = CGSize(width: 292, height: 68)
 
     nonisolated(unsafe) private var panel: BluetoothAlertPanel?
     private let state = BluetoothAlertState()
     private var onTapHandler: (@MainActor () -> Void)?
+    private var hideTask: Task<Void, Never>?
 
     init() {}
 
     deinit {
+        hideTask?.cancel()
         let existing = panel
         panel = nil
         guard let existing else { return }
@@ -40,7 +42,10 @@ final class BluetoothAlertOverlayController {
         capsuleRect: CGRect,
         onTap: @escaping @MainActor () -> Void
     ) {
+        hideTask?.cancel()
+        hideTask = nil
         onTapHandler = onTap
+
         let size = Self.preferredSize
         let rawX = (capsuleRect.midX - size.width / 2).rounded()
         let minX = display.frame.minX + 8
@@ -58,20 +63,39 @@ final class BluetoothAlertOverlayController {
         state.connection = connection
         if !targetPanel.isVisible {
             state.isPresented = reduced
+            state.pulseToken &+= 1
             targetPanel.orderFrontRegardless()
             if !reduced {
                 Task { @MainActor [weak self] in
                     self?.state.isPresented = true
                 }
             }
-        } else {
+        } else if !state.isPresented {
+            state.pulseToken &+= 1
             state.isPresented = true
         }
     }
 
     func hide() {
+        hideTask?.cancel()
+        hideTask = nil
+        guard let panel, panel.isVisible else {
+            state.isPresented = false
+            return
+        }
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduced {
+            state.isPresented = false
+            panel.orderOut(nil)
+            return
+        }
         state.isPresented = false
-        panel?.orderOut(nil)
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(240))
+            guard !Task.isCancelled, let self, !self.state.isPresented else { return }
+            self.panel?.orderOut(nil)
+            self.hideTask = nil
+        }
     }
 
     private func ensurePanel(frame: CGRect) -> BluetoothAlertPanel {
@@ -105,102 +129,166 @@ final class BluetoothAlertOverlayController {
 private final class BluetoothAlertState: ObservableObject {
     @Published var connection: HeadphoneConnection?
     @Published var isPresented = false
+    @Published var pulseToken = 0
 }
 
 private struct BluetoothAlertCardView: View {
     @ObservedObject var state: BluetoothAlertState
     let onTap: () -> Void
+    @State private var isHovered = false
+    @State private var ringExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         if let connection = state.connection {
-            HStack(spacing: 11) {
+            let accent = accentColor(for: connection.name)
+            let detailLine = detailSummary(for: connection.details)
+
+            HStack(spacing: 12) {
+                // Pulsing circular device badge (one-shot concentric rings on connect, 0% steady-state burn).
                 ZStack {
+                    if !reduceMotion {
+                        Circle()
+                            .stroke(accent.opacity(ringExpanded ? 0.0 : 0.55), lineWidth: 1.4)
+                            .scaleEffect(ringExpanded ? 1.55 : 0.85)
+                            .animation(.easeOut(duration: 0.72), value: ringExpanded)
+
+                        Circle()
+                            .stroke(accent.opacity(ringExpanded ? 0.0 : 0.36), lineWidth: 1.0)
+                            .scaleEffect(ringExpanded ? 1.88 : 0.85)
+                            .animation(.easeOut(duration: 0.92).delay(0.10), value: ringExpanded)
+                    }
+
                     Circle()
-                        .fill(Color.cyan.opacity(0.16))
+                        .fill(accent.opacity(0.18))
                         .overlay(
                             Circle().strokeBorder(
                                 LinearGradient(
-                                    colors: [Color.cyan.opacity(0.75), Color.mint.opacity(0.35)],
+                                    colors: [accent.opacity(0.85), Color.white.opacity(0.28)],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 ),
                                 lineWidth: 1.0
                             )
                         )
-                    Image(systemName: symbol(for: connection.name))
-                        .font(.system(size: 16, weight: .semibold))
+
+                    Image(systemName: symbol(for: connection))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-                .frame(width: 34, height: 34)
+                .frame(width: 40, height: 40)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.5) {
                     Text(connection.name)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.96))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.97))
                         .lineLimit(1)
-                    Text("Connected")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.62))
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 6, height: 6)
+                        Text("Connected")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.68))
+                    }
+
+                    if let detailLine {
+                        Text(detailLine)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.56))
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: 4)
 
+                // iOS-style circular battery gauge ring or glowing BT indicator.
                 if let battery = connection.battery {
                     let tint = batteryColor(battery)
-                    HStack(spacing: 3.5) {
-                        Image(systemName: batterySymbol(battery))
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text("\(battery)%")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    let fraction = CGFloat(min(100, max(0, battery))) / 100.0
+                    ZStack {
+                        Circle()
+                            .stroke(tint.opacity(0.22), lineWidth: 3.0)
+                        Circle()
+                            .trim(from: 0, to: fraction)
+                            .stroke(tint, style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Text("\(battery)")
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
                             .monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.95))
                     }
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(tint.opacity(0.14), in: Capsule())
-                    .overlay(Capsule().strokeBorder(tint.opacity(0.30), lineWidth: 0.6))
+                    .frame(width: 34, height: 34)
                 } else {
                     HStack(spacing: 4) {
-                        Circle()
-                            .fill(Color.blue)
-                            .frame(width: 6, height: 6)
+                        Image(systemName: "wave.3.right")
+                            .font(.system(size: 10.5, weight: .semibold))
                         Text("BT")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.72))
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Color.blue.opacity(0.16), in: Capsule())
+                    .foregroundStyle(Color(red: 0.45, green: 0.78, blue: 1.0))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color.blue.opacity(0.20), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.35), lineWidth: 0.7))
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(width: BluetoothAlertOverlayController.preferredSize.width,
-                   height: BluetoothAlertOverlayController.preferredSize.height)
-            .background(
+            .padding(.horizontal, 13)
+            .frame(
+                width: BluetoothAlertOverlayController.preferredSize.width,
+                height: BluetoothAlertOverlayController.preferredSize.height
+            )
+            .background {
                 shape.fill(.ultraThinMaterial)
-                    .overlay(shape.fill(Color.black.opacity(0.58)))
+                    .overlay(shape.fill(Color(red: 0.04, green: 0.05, blue: 0.08).opacity(0.72)))
+                    .overlay(
+                        shape.fill(
+                            RadialGradient(
+                                colors: [accent.opacity(0.22), .clear],
+                                center: UnitPoint(x: 0.14, y: 0.50),
+                                startRadius: 4,
+                                endRadius: 118
+                            )
+                        )
+                    )
                     .overlay(
                         shape.strokeBorder(
                             LinearGradient(
-                                colors: [.white.opacity(0.28), .white.opacity(0.08)],
+                                colors: [.white.opacity(0.38), .white.opacity(0.12), .white.opacity(0.06)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: 0.8
+                            lineWidth: 0.9
                         )
                     )
-            )
+            }
             .clipShape(shape)
             .contentShape(shape)
             .opacity(state.isPresented || reduceMotion ? 1 : 0)
-            .scaleEffect(state.isPresented || reduceMotion ? 1 : 0.88, anchor: .top)
-            .offset(y: state.isPresented || reduceMotion ? 0 : -8)
+            .scaleEffect(
+                (state.isPresented || reduceMotion ? 1 : 0.86) * (isHovered && !reduceMotion ? 1.015 : 1.0),
+                anchor: .top
+            )
+            .offset(y: state.isPresented || reduceMotion ? 0 : -10)
             .animation(
-                reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.78),
+                reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.74),
                 value: state.isPresented
             )
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.80),
+                value: isHovered
+            )
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            .onChange(of: state.pulseToken) { _, _ in
+                triggerPulse()
+            }
+            .onAppear {
+                triggerPulse()
+            }
             .onTapGesture(perform: onTap)
             .environment(\.colorScheme, .dark)
             .accessibilityElement(children: .combine)
@@ -209,23 +297,46 @@ private struct BluetoothAlertCardView: View {
         }
     }
 
-    private func symbol(for name: String) -> String {
-        let lower = name.lowercased()
-        if lower.contains("airpods") { return "airpodspro" }
-        if lower.contains("buds") { return "earbuds" }
-        if lower.contains("speaker") || lower.contains("homepod") { return "speaker.wave.2.fill" }
-        return "headphones"
+    private func triggerPulse() {
+        guard !reduceMotion else { return }
+        ringExpanded = false
+        Task { @MainActor in
+            await Task.yield()
+            ringExpanded = true
+        }
     }
 
-    private func batterySymbol(_ percent: Int) -> String {
-        if percent > 50 { return "battery.100" }
-        if percent > 20 { return "battery.50" }
-        return "battery.25"
+    private func symbol(for connection: HeadphoneConnection) -> String {
+        let lower = connection.name.lowercased()
+        if lower.contains("speaker") || lower.contains("homepod") {
+            return "speaker.wave.2.fill"
+        }
+        return connection.symbol
+    }
+
+    private func accentColor(for name: String) -> Color {
+        let lower = name.lowercased()
+        if lower.contains("airpods") || lower.contains("buds") {
+            return .mint
+        }
+        if lower.contains("speaker") || lower.contains("homepod") {
+            return Color(red: 0.25, green: 0.72, blue: 1.0)
+        }
+        return .cyan
     }
 
     private func batteryColor(_ percent: Int) -> Color {
-        if percent > 50 { return .green }
-        if percent > 20 { return .yellow }
-        return .red
+        if percent > 50 { return Color(red: 0.22, green: 0.86, blue: 0.48) }
+        if percent > 20 { return Color(red: 1.0, green: 0.74, blue: 0.18) }
+        return Color(red: 1.0, green: 0.36, blue: 0.34)
+    }
+
+    private func detailSummary(for details: BudsLevels?) -> String? {
+        guard let details else { return nil }
+        var parts: [String] = []
+        if let left = details.left { parts.append("L \(left)%") }
+        if let right = details.right { parts.append("R \(right)%") }
+        if let enclosure = details.enclosure { parts.append("Case \(enclosure)%") }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ")
     }
 }

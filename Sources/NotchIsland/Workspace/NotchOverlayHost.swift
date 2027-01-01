@@ -160,7 +160,7 @@ final class NotchOverlayHost: ActivityHost {
                 self.updateExpandedPanelFrame(panel: panel, on: targetDisplay)
                 panel.makeKeyAndOrderFront(nil)
                 self.installPanelMonitors()
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
                     self.revealState.isRevealed = true
                 }
                 if !self.isPinnedByClick && !self.isPointerOverCapsule {
@@ -379,9 +379,17 @@ final class NotchOverlayHost: ActivityHost {
             .autoconnect()
             .sink { [weak self] _ in
                 guard let self else { return }
+                let underNotchWaveVisible = !self.stateMachine.isExpanded
+                    && self.model.workspace.underNotchWaveformEnabled
+                    && self.model.workspace.isEnabled(.music)
+                    && self.model.media.state.isPlaying
+                    && self.model.media.state.hasMedia
+                    && !self.isFullscreenHidden
+                    && !self.powerLifecycle.isSuspended
+                    && self.model.compact.headphone == nil
                 self.levels.tick(
                     self.model.media.state,
-                    hovering: false,
+                    hovering: underNotchWaveVisible,
                     tempo: self.model.media.musicActive ? self.model.media.tempo : 0
                 )
                 self.syncUnderNotchWaveform()
@@ -746,8 +754,8 @@ private struct ResizableExpandedPanelView: View {
         .frame(minHeight: minHeight, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .opacity(revealState.isRevealed ? 1 : 0)
-        .scaleEffect(x: revealState.isRevealed ? 1 : 0.90, y: revealState.isRevealed ? 1 : 0.86, anchor: .top)
-        .offset(y: revealState.isRevealed ? 0 : -10)
+        .scaleEffect(x: revealState.isRevealed ? 1 : 0.91, y: revealState.isRevealed ? 1 : 0.85, anchor: .top)
+        .offset(y: revealState.isRevealed ? 0 : -8)
         .overlay(alignment: .bottomTrailing) {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(.clear)

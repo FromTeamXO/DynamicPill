@@ -125,6 +125,26 @@ public struct LiquidNotchRevealView: View {
                         context.stroke(leftPath, with: .color(color.opacity(min(1, opacity))), style: style)
                         context.stroke(rightPath, with: .color(color.opacity(min(1, opacity))), style: style)
                     }
+
+                    // Bright luminous wavefront pearls riding the leading tips during Stage 1.
+                    if frame.elapsed < LiquidRevealPhysics.stage1End {
+                        for isRight in [false, true] {
+                            let tip = contourPoint(
+                                at: frame.flowProgress,
+                                origin: origin,
+                                width: w,
+                                height: h,
+                                cornerRadius: r,
+                                rightSide: isRight
+                            )
+                            let haloR = 5.4 * u
+                            let coreR = 2.1 * u
+                            let haloRect = CGRect(x: tip.x - haloR, y: tip.y - haloR, width: haloR * 2, height: haloR * 2)
+                            let coreRect = CGRect(x: tip.x - coreR, y: tip.y - coreR, width: coreR * 2, height: coreR * 2)
+                            context.fill(Path(ellipseIn: haloRect), with: .color(theme.primary.opacity(0.42 * baseAlpha)))
+                            context.fill(Path(ellipseIn: coreRect), with: .color(theme.core.opacity(0.98 * baseAlpha)))
+                        }
+                    }
                 }
 
                 if frame.dropActive && frame.dropOpacity > 0.01 {
@@ -154,18 +174,27 @@ public struct LiquidNotchRevealView: View {
 
                     let dropRect = CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2)
                     let dropPath = Path(ellipseIn: dropRect)
-                    context.fill(dropPath, with: .color(theme.secondary.opacity(0.28 * alpha)))
-                    context.fill(dropPath, with: .color(theme.primary.opacity(0.88 * alpha)))
+                    context.fill(dropPath, with: .color(theme.secondary.opacity(0.32 * alpha)))
+                    context.fill(dropPath, with: .color(theme.primary.opacity(0.90 * alpha)))
 
-                    // Upper-left specular highlight dot.
-                    let specR = max(0.8, rx * 0.28)
-                    let specRect = CGRect(
-                        x: cx - rx * 0.36 - specR,
-                        y: cy - ry * 0.36 - specR,
-                        width: specR * 2,
-                        height: specR * 2
+                    // Glossy inner core sheen.
+                    let innerRect = dropRect.insetBy(dx: rx * 0.28, dy: ry * 0.28)
+                    context.fill(Path(ellipseIn: innerRect), with: .color(theme.core.opacity(0.28 * alpha)))
+
+                    // Curved upper-left specular crescent highlight.
+                    var crescent = Path()
+                    crescent.addArc(
+                        center: CGPoint(x: cx, y: cy),
+                        radius: min(rx, ry) * 0.62,
+                        startAngle: .degrees(198),
+                        endAngle: .degrees(262),
+                        clockwise: false
                     )
-                    context.fill(Path(ellipseIn: specRect), with: .color(theme.core.opacity(0.92 * alpha)))
+                    context.stroke(
+                        crescent,
+                        with: .color(theme.core.opacity(0.95 * alpha)),
+                        style: StrokeStyle(lineWidth: max(1.0, 1.45 * u), lineCap: .round)
+                    )
                 }
 
                 if frame.rippleActive && frame.rippleOpacity > 0.01 {
@@ -184,6 +213,15 @@ public struct LiquidNotchRevealView: View {
                         ring,
                         with: .color(theme.primary.opacity(0.88 * alpha)),
                         lineWidth: 2.4 * u
+                    )
+
+                    // Delicate inner harmonic echo ring (0.72× radius).
+                    let echoR = r * 0.72
+                    let echoRect = CGRect(x: cx - echoR, y: cy - echoR * 0.42, width: echoR * 2, height: echoR * 0.84)
+                    context.stroke(
+                        Path(ellipseIn: echoRect),
+                        with: .color(theme.core.opacity(0.45 * alpha)),
+                        lineWidth: 1.2 * u
                     )
                 }
 
@@ -240,6 +278,42 @@ public struct LiquidNotchRevealView: View {
 
         path.addLine(to: CGPoint(x: midX, y: yBottom))
         return path
+    }
+
+    private func contourPoint(
+        at progress: CGFloat,
+        origin: CGPoint,
+        width: CGFloat,
+        height: CGFloat,
+        cornerRadius: CGFloat,
+        rightSide: Bool
+    ) -> CGPoint {
+        let clamped = min(max(progress, 0), 1)
+        let xEdge = rightSide ? origin.x + width : origin.x
+        let yTop = origin.y
+        let yBottom = origin.y + height
+        let verticalLen = max(0, height - cornerRadius)
+        let arcLen = 0.5 * CGFloat.pi * cornerRadius
+        let horizontalLen = max(0, width * 0.5 - cornerRadius)
+        let totalLen = verticalLen + arcLen + horizontalLen
+        guard totalLen > 0 else { return CGPoint(x: xEdge, y: yTop) }
+
+        var s = clamped * totalLen
+        if s <= verticalLen {
+            return CGPoint(x: xEdge, y: yTop + s)
+        }
+        s -= verticalLen
+        if cornerRadius > 0 && s <= arcLen {
+            let theta = s / cornerRadius
+            let cx = rightSide ? xEdge - cornerRadius : xEdge + cornerRadius
+            let cy = yBottom - cornerRadius
+            let angle = rightSide ? theta : (.pi - theta)
+            return CGPoint(x: cx + cos(angle) * cornerRadius, y: cy + sin(angle) * cornerRadius)
+        }
+        s -= arcLen
+        let startX = rightSide ? xEdge - cornerRadius : xEdge + cornerRadius
+        let dir: CGFloat = rightSide ? -1 : 1
+        return CGPoint(x: startX + dir * min(s, horizontalLen), y: yBottom)
     }
 }
 
