@@ -195,57 +195,6 @@ struct ActivityPanel: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
-                if battery.hasBattery {
-                    Button {
-                        withAnimation(drawerAnimation) {
-                            model.showBattery.toggle()
-                            if model.showBattery {
-                                model.showSettings = false
-                                model.closeLyrics()
-                                battery.refreshEnergyDetails()
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            BudsHeader(buds: model.buds)
-                            BatteryReadout(percent: battery.percentage, powered: battery.onExternalPower)
-                        }
-                            .fixedSize()
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(model.showBattery ? .white.opacity(0.14) : .clear, in: Capsule())
-                    }
-                    .buttonStyle(PressStyle())
-                    .focusEffectDisabled()
-                    .help("Battery & Energy Mode")
-                    .accessibilityLabel("Battery controls")
-                }
-                Button {
-                    systemStats.sampleNow()
-                } label: {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "gauge.with.dots.needle.33percent")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        if let snap = systemStats.snapshot {
-                            Text("\(snap.cpuPercent)% · \(snap.memoryPercent)%")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        } else {
-                            Text("Stats")
-                                .font(.system(size: 9.5, weight: .medium))
-                        }
-                    }
-                    .foregroundStyle(systemStats.snapshot != nil ? Color.cyan : Color.white.opacity(0.75))
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 3)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(systemStats.snapshot != nil ? Color.cyan.opacity(0.16) : Color.white.opacity(0.08))
-                    )
-                }
-                .buttonStyle(PressStyle())
-                .focusEffectDisabled()
-                .help("Sample CPU & RAM once (0% background polling)")
-                .accessibilityLabel("Sample CPU and RAM")
                 Button {
                     if model.showBattery {
                         withAnimation(drawerAnimation) {
@@ -411,18 +360,6 @@ struct ActivityPanel: View {
     private var liveActivityChips: [LiveActivityChip] {
         var chips: [LiveActivityChip] = []
 
-        if media.state.isPlaying && media.state.hasMedia {
-            let label = media.state.title.isEmpty ? media.playerName(media.state.sourceBundleID) : media.state.title
-            chips.append(LiveActivityChip(
-                id: "media.\(media.state.sourceBundleID)",
-                symbol: "music.note",
-                title: label,
-                color: media.state.accentColor,
-                isSelected: model.selectedTab == .music,
-                action: { switchTab(to: .music) }
-            ))
-        }
-
         for other in media.otherPlayers where other.isPlaying && other.hasMedia {
             let name = media.playerName(other.sourceBundleID)
             let label = other.title.isEmpty ? name : name
@@ -475,9 +412,6 @@ struct ActivityPanel: View {
             }
             quickHubPill(keepAwake.isActive ? "Awake On" : "Awake", symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", active: keepAwake.isActive) {
                 keepAwake.toggle()
-            }
-            quickHubPill("Stats", symbol: "gauge.with.dots.needle.33percent", active: systemStats.snapshot != nil) {
-                systemStats.sampleNow()
             }
         }
     }

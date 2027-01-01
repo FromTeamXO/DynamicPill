@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Luminous liquid light-bars glowing directly along the bottom edge seam of the notch.
-/// Uses a single-pass `Canvas` with 3 concentric vector strokes (zero `.blur()` / `CIFilter` / `.shadow(radius:)`).
+/// Continuous album-cover-colored silk wave glowing flush along the bottom seam of the notch.
+/// Single-pass `Canvas` with concentric vector strokes — zero `.blur()`, zero `CIFilter`, zero `.shadow(radius:)`.
 public struct UnderNotchWaveformView: View {
     public static let barCount = 13
-    public static let preferredHeight: CGFloat = 16
-    public static let preferredSize = CGSize(width: 120, height: 16)
+    public static let preferredHeight: CGFloat = 18
+    public static let preferredSize = CGSize(width: 140, height: 18)
 
     public let bars: [CGFloat]
     public let accent: Color
@@ -22,7 +22,8 @@ public struct UnderNotchWaveformView: View {
         self.phase = phase
     }
 
-    /// Interpolates 6 FFT/envelope bands symmetrically into `barCount` center-weighted edge light-bar lengths.
+    /// Interpolates 6 FFT/envelope bands symmetrically into `barCount` center-weighted heights.
+    /// Kept for unit-test and caller compatibility.
     public static func interpolatedHeights(
         bars: [CGFloat],
         isPlaying: Bool,
@@ -32,18 +33,14 @@ public struct UnderNotchWaveformView: View {
     ) -> [CGFloat] {
         let mid = CGFloat(barCount - 1) / 2.0
         let envelope: [CGFloat] = (0..<barCount).map { i in
-            let norm = abs(CGFloat(i) - mid) / max(1, mid) // 0 at center, 1 at ends
-            // Smooth raised-cosine taper so edge bars melt seamlessly into the hairline.
+            let norm = abs(CGFloat(i) - mid) / max(1, mid)
             return 0.14 + 0.86 * pow(cos(norm * .pi / 2), 1.35)
         }
-
         guard isPlaying else {
             return envelope.map { minHeight * (0.55 + 0.45 * $0) }
         }
-
         let hasSignal = (bars.max() ?? 0) >= 0.08 && bars.count >= 2
         if !hasSignal {
-            // Synthesize a lively multi-harmonic beat wave when live FFT isn't supplying values.
             return (0..<barCount).map { i in
                 let dist = abs(CGFloat(i) - mid) / max(1, mid)
                 let wave1 = sin(phase * 3.8 + Double(i) * 0.78)
@@ -54,120 +51,208 @@ public struct UnderNotchWaveformView: View {
                 return minHeight + (maxHeight - minHeight) * envelope[i] * energy
             }
         }
-
         let maxIdx = bars.count - 1
         return (0..<barCount).map { i in
-            let dist = abs(CGFloat(i) - mid) / max(1, mid) // 0 center, 1 edges
+            let dist = abs(CGFloat(i) - mid) / max(1, mid)
             let bandPos = (1.0 - dist) * CGFloat(maxIdx)
             let low = Int(floor(bandPos))
             let high = min(maxIdx, low + 1)
             let frac = bandPos - CGFloat(low)
             let rawBand = bars[low] + (bars[high] - bars[low]) * frac
             let clamped = min(1.0, max(0.0, rawBand))
-
-            // Subtle traveling ripple along the notch seam keeps motion alive between FFT frames.
             let sway = CGFloat(0.11 * sin(phase * 2.2 * .pi + Double(i) * 0.65))
             let energy = min(1.0, max(0.16, clamped * 0.92 + 0.14 + sway))
             return minHeight + (maxHeight - minHeight) * envelope[i] * energy
         }
     }
 
-    private static func luminousAccent(_ raw: Color) -> Color {
-        let fallback = NSColor(red: 0.15, green: 0.90, blue: 1.0, alpha: 1.0)
-        guard let rgb = NSColor(raw).usingColorSpace(.sRGB) else {
-            return Color(nsColor: fallback)
+    private static func dualTonePalette(from raw: Color) -> (primary: Color, secondary: Color) {
+        let fallbackHue: CGFloat = 0.52 // Vibrant aqua fallback
+        var hue: CGFloat = fallbackHue
+        var sat: CGFloat = 0.85
+        var bri: CGFloat = 0.95
+        if let rgb = NSColor(raw).usingColorSpace(.sRGB) {
+            var h: CGFloat = 0
+            var s: CGFloat = 0
+            var b: CGFloat = 0
+            var a: CGFloat = 0
+            rgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            if s > 0.08 && b > 0.08 {
+                hue = h
+                sat = s
+                bri = b
+            }
         }
-        let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
-        if luminance < 0.35 {
-            // Blend dark/near-black artwork accents toward vibrant cyan so the edge glow always pops.
-            let mix = 0.72
-            let r = rgb.redComponent * (1 - mix) + fallback.redComponent * mix
-            let g = rgb.greenComponent * (1 - mix) + fallback.greenComponent * mix
-            let b = rgb.blueComponent * (1 - mix) + fallback.blueComponent * mix
-            return Color(red: r, green: g, blue: b)
+        let primarySat = max(0.68, sat)
+        let primaryBri = max(0.88, bri)
+        let primary = Color(hue: Double(hue), saturation: Double(primarySat), brightness: Double(primaryBri))
+        let secondaryHue = (Double(hue) + 0.11).truncatingRemainder(dividingBy: 1.0)
+        let secondary = Color(hue: secondaryHue, saturation: Double(min(1.0, primarySat * 0.95)), brightness: 1.0)
+        return (primary, secondary)
+    }
+
+    private func bandEnergies(time t: Double) -> (bass: Double, mid: Double, treble: Double) {
+        guard isPlaying, !reduceMotion else {
+            return (0.12, 0.10, 0.08)
         }
-        return raw
+        let hasSignal = (bars.max() ?? 0) >= 0.08 && bars.count >= 6
+        if hasSignal {
+            let bass = Double(min(1.0, max(0.08, (bars[0] + bars[1]) * 0.5)))
+            let mid = Double(min(1.0, max(0.08, (bars[2] + bars[3]) * 0.5)))
+            let treble = Double(min(1.0, max(0.08, (bars[4] + bars[5]) * 0.5)))
+            return (bass, mid, treble)
+        }
+        // Smooth organic fallback motion when live FFT isn't supplying values.
+        let bass = 0.48 + 0.28 * sin(t * 2.9) + 0.12 * cos(t * 5.2)
+        let mid = 0.44 + 0.26 * sin(t * 3.8 + 1.1) + 0.10 * sin(t * 6.4)
+        let treble = 0.36 + 0.22 * cos(t * 5.1 + 0.6)
+        return (min(1, max(0.15, bass)), min(1, max(0.15, mid)), min(1, max(0.15, treble)))
     }
 
     public var body: some View {
-        let activeMotion = isPlaying && !reduceMotion
-        let heights = Self.interpolatedHeights(
-            bars: bars,
-            isPlaying: activeMotion,
-            phase: activeMotion ? phase : 0,
-            maxHeight: 11.5,
-            minHeight: 2.2
-        )
-        let baseY: CGFloat = 2.5
-        let edgeColor = Self.luminousAccent(accent)
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let active = isPlaying && !reduceMotion
+        let palette = Self.dualTonePalette(from: accent)
 
-        Canvas { context, size in
-            guard size.width > 12 else { return }
-            let inset: CGFloat = 6
-            let startX = inset
-            let endX = size.width - inset
-            let span = max(1, endX - startX)
-            let mid = CGFloat(Self.barCount - 1) / 2.0
+        TimelineView(.animation(minimumInterval: lowPower ? 1.0 / 30.0 : nil, paused: !active)) { context in
+            let t = active ? context.date.timeIntervalSinceReferenceDate : 0
+            let energies = bandEnergies(time: t)
 
-            // 1. Luminous baseline hairline hugging the visible bottom edge of the notch.
-            var hairline = Path()
-            hairline.move(to: CGPoint(x: startX, y: baseY))
-            hairline.addLine(to: CGPoint(x: endX, y: baseY))
+            Canvas { context, size in
+                let w = size.width
+                guard w > 16 else { return }
+                let baseY: CGFloat = 2.5
+                let maxAmp: CGFloat = min(11.5, max(4.0, size.height - baseY - 3.5))
+                let samples = max(36, Int(w / 2.2))
 
-            let haloGradient = Gradient(stops: [
-                .init(color: edgeColor.opacity(0.0), location: 0.0),
-                .init(color: edgeColor.opacity(0.32), location: 0.20),
-                .init(color: edgeColor.opacity(0.38), location: 0.5),
-                .init(color: edgeColor.opacity(0.32), location: 0.80),
-                .init(color: edgeColor.opacity(0.0), location: 1.0)
-            ])
-            let midGradient = Gradient(stops: [
-                .init(color: edgeColor.opacity(0.0), location: 0.0),
-                .init(color: edgeColor.opacity(0.68), location: 0.20),
-                .init(color: edgeColor.opacity(0.76), location: 0.5),
-                .init(color: edgeColor.opacity(0.68), location: 0.80),
-                .init(color: edgeColor.opacity(0.0), location: 1.0)
-            ])
-            let coreGradient = Gradient(stops: [
-                .init(color: Color.white.opacity(0.0), location: 0.0),
-                .init(color: Color.white.opacity(0.88), location: 0.25),
-                .init(color: Color.white.opacity(1.0), location: 0.5),
-                .init(color: Color.white.opacity(0.88), location: 0.75),
-                .init(color: Color.white.opacity(0.0), location: 1.0)
-            ])
+                var primaryPath = Path()
+                var secondaryPath = Path()
+                var fillPath = Path()
+                fillPath.move(to: CGPoint(x: 0, y: baseY))
 
-            let lineStart = CGPoint(x: startX, y: baseY)
-            let lineEnd = CGPoint(x: endX, y: baseY)
-            context.stroke(hairline, with: .linearGradient(haloGradient, startPoint: lineStart, endPoint: lineEnd),
-                           style: StrokeStyle(lineWidth: 6.0, lineCap: .round))
-            context.stroke(hairline, with: .linearGradient(midGradient, startPoint: lineStart, endPoint: lineEnd),
-                           style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
-            context.stroke(hairline, with: .linearGradient(coreGradient, startPoint: lineStart, endPoint: lineEnd),
-                           style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                for step in 0...samples {
+                    let u = Double(step) / Double(samples)
+                    let x = CGFloat(u) * w
+                    // Window pins both ends seamlessly to (0, baseY) and (w, baseY).
+                    let window = pow(sin(u * .pi), 1.6)
 
-            // 2. Symmetric beat-reactive light bars radiating straight downward from the notch edge.
-            let step = span / CGFloat(Self.barCount - 1)
-            for i in 0..<Self.barCount {
-                let x = startX + CGFloat(i) * step
-                let drop = heights[i]
-                let norm = abs(CGFloat(i) - mid) / max(1, mid)
-                let fade = Double(max(0.28, 1.0 - norm * 0.68))
+                    // Primary 3-band harmonic crest dipping cleanly downward from the notch seam.
+                    let w1 = 0.55 * (0.5 + 0.5 * sin(u * 3.2 * .pi - t * 4.2)) * energies.bass
+                    let w2 = 0.30 * (0.5 + 0.5 * sin(u * 6.1 * .pi + t * 5.6)) * energies.mid
+                    let w3 = 0.15 * (0.5 + 0.5 * cos(u * 9.8 * .pi - t * 7.2)) * energies.treble
+                    let crest = max(0.08, min(1.0, (w1 + w2 + w3) * 1.18 + 0.12))
+                    let py = baseY + maxAmp * CGFloat(window * crest)
 
-                var segment = Path()
-                segment.move(to: CGPoint(x: x, y: baseY))
-                segment.addLine(to: CGPoint(x: x, y: min(size.height - 1.0, baseY + drop)))
+                    // Counter-flowing secondary harmonic shimmer.
+                    let s1 = 0.55 * (0.5 + 0.5 * sin(u * 4.1 * .pi + t * 3.9)) * energies.mid
+                    let s2 = 0.45 * (0.5 + 0.5 * cos(u * 7.6 * .pi - t * 6.0)) * energies.treble
+                    let sCrest = max(0.06, min(0.90, (s1 + s2) * 1.05 + 0.08))
+                    let sy = baseY + maxAmp * 0.78 * CGFloat(window * sCrest)
 
-                context.stroke(segment, with: .color(edgeColor.opacity(0.34 * fade)),
-                               style: StrokeStyle(lineWidth: 6.5, lineCap: .round))
-                context.stroke(segment, with: .color(edgeColor.opacity(0.72 * fade)),
-                               style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-                context.stroke(segment, with: .color(Color.white.opacity(1.0 * fade)),
-                               style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                    let pt1 = CGPoint(x: x, y: py)
+                    let pt2 = CGPoint(x: x, y: sy)
+                    if step == 0 {
+                        primaryPath.move(to: pt1)
+                        secondaryPath.move(to: pt2)
+                    } else {
+                        primaryPath.addLine(to: pt1)
+                        secondaryPath.addLine(to: pt2)
+                    }
+                    fillPath.addLine(to: pt1)
+                }
+
+                fillPath.addLine(to: CGPoint(x: w, y: baseY))
+                fillPath.closeSubpath()
+
+                let startPt = CGPoint(x: 0, y: baseY)
+                let endPt = CGPoint(x: w, y: baseY)
+
+                let edgeGradient = Gradient(stops: [
+                    .init(color: palette.primary.opacity(0.0), location: 0.0),
+                    .init(color: palette.primary.opacity(0.72), location: 0.22),
+                    .init(color: palette.secondary.opacity(0.72), location: 0.78),
+                    .init(color: palette.secondary.opacity(0.0), location: 1.0)
+                ])
+                let coreGradient = Gradient(stops: [
+                    .init(color: Color.white.opacity(0.0), location: 0.0),
+                    .init(color: Color.white.opacity(0.95), location: 0.24),
+                    .init(color: Color.white.opacity(0.98), location: 0.50),
+                    .init(color: Color.white.opacity(0.95), location: 0.76),
+                    .init(color: Color.white.opacity(0.0), location: 1.0)
+                ])
+
+                // 1. Soft luminous liquid fill ribbon between seam and primary crest.
+                context.fill(
+                    fillPath,
+                    with: .linearGradient(
+                        Gradient(stops: [
+                            .init(color: palette.primary.opacity(0.24), location: 0.0),
+                            .init(color: palette.secondary.opacity(0.10), location: 0.55),
+                            .init(color: palette.secondary.opacity(0.0), location: 1.0)
+                        ]),
+                        startPoint: CGPoint(x: w * 0.5, y: baseY),
+                        endPoint: CGPoint(x: w * 0.5, y: baseY + maxAmp)
+                    )
+                )
+
+                // 2. Counter-flowing secondary harmonic wave.
+                let secondaryGrad = Gradient(stops: [
+                    .init(color: palette.secondary.opacity(0.0), location: 0.0),
+                    .init(color: palette.secondary.opacity(0.28), location: 0.25),
+                    .init(color: palette.primary.opacity(0.28), location: 0.75),
+                    .init(color: palette.primary.opacity(0.0), location: 1.0)
+                ])
+                context.stroke(
+                    secondaryPath,
+                    with: .linearGradient(secondaryGrad, startPoint: startPt, endPoint: endPt),
+                    style: StrokeStyle(lineWidth: 3.6, lineCap: .round, lineJoin: .round)
+                )
+                context.stroke(
+                    secondaryPath,
+                    with: .linearGradient(
+                        Gradient(stops: [
+                            .init(color: palette.secondary.opacity(0.0), location: 0.0),
+                            .init(color: palette.secondary.opacity(0.68), location: 0.25),
+                            .init(color: Color.white.opacity(0.72), location: 0.50),
+                            .init(color: palette.primary.opacity(0.68), location: 0.75),
+                            .init(color: palette.primary.opacity(0.0), location: 1.0)
+                        ]),
+                        startPoint: startPt,
+                        endPoint: endPt
+                    ),
+                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                )
+
+                // 3. Primary silk wave crest (3 concentric luminous strokes).
+                context.stroke(
+                    primaryPath,
+                    with: .linearGradient(
+                        Gradient(stops: [
+                            .init(color: palette.primary.opacity(0.0), location: 0.0),
+                            .init(color: palette.primary.opacity(0.30), location: 0.22),
+                            .init(color: palette.secondary.opacity(0.30), location: 0.78),
+                            .init(color: palette.secondary.opacity(0.0), location: 1.0)
+                        ]),
+                        startPoint: startPt,
+                        endPoint: endPt
+                    ),
+                    style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round)
+                )
+                context.stroke(
+                    primaryPath,
+                    with: .linearGradient(edgeGradient, startPoint: startPt, endPoint: endPt),
+                    style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)
+                )
+                context.stroke(
+                    primaryPath,
+                    with: .linearGradient(coreGradient, startPoint: startPt, endPoint: endPt),
+                    style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .accessibilityLabel("Now Playing Edge Light")
+        .accessibilityLabel("Now Playing Silk Wave")
         .accessibilityHint("Click to open Dynamic Pill")
     }
 }
@@ -218,7 +303,7 @@ public final class UnderNotchWaveformController {
             return
         }
 
-        let width = max(108, capsuleRect.width - 12).rounded()
+        let width = max(120, capsuleRect.width - 6).rounded()
         let height = UnderNotchWaveformView.preferredHeight
         let rawX = (capsuleRect.midX - width / 2).rounded()
         let x: CGFloat
@@ -229,8 +314,8 @@ public final class UnderNotchWaveformController {
         } else {
             x = rawX
         }
-        // Align glowing baseline right at capsuleRect.minY + 1.5 so downward bars radiate into visible space.
-        let y = (capsuleRect.minY - 12).rounded()
+        // Luminous seam hugs the outer bottom edge of the black notch tightly.
+        let y = (capsuleRect.minY - 14).rounded()
         let frame = CGRect(x: x, y: y, width: width, height: height)
 
         state.bars = bars
@@ -266,7 +351,6 @@ public final class UnderNotchWaveformController {
         newPanel.isMovable = false
         newPanel.hidesOnDeactivate = false
         newPanel.isReleasedWhenClosed = false
-        // Always draw above NotchCapsulePanel so the edge light is never occluded by the black notch.
         newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         newPanel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 

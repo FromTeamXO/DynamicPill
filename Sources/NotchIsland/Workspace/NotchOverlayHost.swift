@@ -385,6 +385,39 @@ final class NotchOverlayHost: ActivityHost {
             }
             .store(in: &cancellables)
 
+        model.lyrics.$isPanelOpen
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.stateMachine.isExpanded,
+                      let panel = self.expandedPanel,
+                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
+                self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
+            }
+            .store(in: &cancellables)
+
+        model.$selectedTab
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.stateMachine.isExpanded,
+                      let panel = self.expandedPanel,
+                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
+                self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
+            }
+            .store(in: &cancellables)
+
+        model.$showBattery
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.stateMachine.isExpanded,
+                      let panel = self.expandedPanel,
+                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
+                self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
+            }
+            .store(in: &cancellables)
+
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncVisualizerTimer() }
@@ -632,24 +665,38 @@ final class NotchOverlayHost: ActivityHost {
         return panel
     }
 
-    private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo) {
+    private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo, animated: Bool = false) {
         let panelWidth = CGFloat(model.workspace.panelWidth)
         let preferredHeight = CGFloat(model.workspace.panelHeight)
+        let lyricsOpen = model.selectedTab == .music && model.lyricsEnabled && model.lyrics.isPanelOpen
+        let lyricsExtra: CGFloat = lyricsOpen ? 200 : 0
         let maxHeight = max(260, targetDisplay.visibleFrame.height - 80)
         let hosting = panel.contentView as? NSHostingView<AnyView>
         hosting?.layoutSubtreeIfNeeded()
-        let fittedHeight = hosting?.fittingSize.height ?? preferredHeight
-        let targetHeight = min(max(max(fittedHeight, preferredHeight), 220), maxHeight)
+        let fittedHeight = hosting?.fittingSize.height ?? 0
+        let targetHeight = min(max(max(fittedHeight, preferredHeight + lyricsExtra), 190), maxHeight)
         let panelSize = CGSize(width: panelWidth, height: targetHeight)
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
-        let origin = DisplayResolver.expandedPanelOrigin(
-            for: targetDisplay,
-            anchorRect: capsuleRect,
-            panelSize: panelSize
-        )
-        panel.setFrame(CGRect(origin: origin, size: panelSize), display: true)
+        let topY = capsuleRect.minY - 6
+        let rawX = capsuleRect.midX - panelSize.width / 2
+        let minX = targetDisplay.visibleFrame.minX + 8
+        let maxX = max(minX, targetDisplay.visibleFrame.maxX - panelSize.width - 8)
+        let x = min(max(rawX, minX), maxX).rounded()
+        let y = max(targetDisplay.visibleFrame.minY + 8, topY - targetHeight).rounded()
+        let targetFrame = CGRect(x: x, y: y, width: panelSize.width.rounded(), height: panelSize.height.rounded())
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animated && !reduceMotion && panel.isVisible {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.24
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(targetFrame, display: true)
+            }
+        } else {
+            panel.setFrame(targetFrame, display: true)
+        }
     }
 
     private func ensureExpandedPanel() -> NotchExpandedPanel {
