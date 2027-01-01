@@ -60,19 +60,35 @@ final class SettingsWindow {
             }
         }
 
-        var badgeColors: [Color] {
+        var primaryAccent: Color {
             switch self {
-            case .welcome: return [Color(red: 0.14, green: 0.78, blue: 0.90), Color(red: 0.34, green: 0.42, blue: 0.95)]
-            case .actions: return [Color(red: 0.18, green: 0.56, blue: 0.98), Color(red: 0.08, green: 0.36, blue: 0.85)]
-            case .general: return [Color(red: 0.50, green: 0.54, blue: 0.60), Color(red: 0.30, green: 0.33, blue: 0.38)]
-            case .notch: return [Color(red: 0.10, green: 0.76, blue: 0.72), Color(red: 0.05, green: 0.52, blue: 0.62)]
-            case .modules: return [Color(red: 0.98, green: 0.60, blue: 0.16), Color(red: 0.92, green: 0.38, blue: 0.10)]
-            case .utilities: return [Color(red: 0.92, green: 0.32, blue: 0.66), Color(red: 0.58, green: 0.28, blue: 0.92)]
-            case .controls: return [Color(red: 0.42, green: 0.44, blue: 0.96), Color(red: 0.28, green: 0.26, blue: 0.80)]
-            case .powerAudio: return [Color(red: 0.22, green: 0.80, blue: 0.44), Color(red: 0.08, green: 0.60, blue: 0.34)]
-            case .about: return [Color(red: 0.34, green: 0.54, blue: 0.76), Color(red: 0.22, green: 0.34, blue: 0.50)]
+            case .welcome: return CyberPalette.auroraCyan
+            case .actions: return CyberPalette.neonSky
+            case .general: return Color(red: 0.62, green: 0.68, blue: 0.78)
+            case .notch: return CyberPalette.auroraCyan
+            case .modules: return CyberPalette.neonAmber
+            case .utilities: return CyberPalette.auroraPink
+            case .controls: return CyberPalette.auroraViolet
+            case .powerAudio: return CyberPalette.neonMint
+            case .about: return CyberPalette.neonSky
             }
         }
+
+        var secondaryAccent: Color {
+            switch self {
+            case .welcome: return CyberPalette.auroraViolet
+            case .actions: return CyberPalette.auroraViolet
+            case .general: return Color(red: 0.36, green: 0.42, blue: 0.56)
+            case .notch: return CyberPalette.auroraViolet
+            case .modules: return CyberPalette.neonCoral
+            case .utilities: return CyberPalette.auroraViolet
+            case .controls: return CyberPalette.auroraPink
+            case .powerAudio: return CyberPalette.auroraCyan
+            case .about: return Color(red: 0.32, green: 0.44, blue: 0.66)
+            }
+        }
+
+        var badgeColors: [Color] { [primaryAccent, secondaryAccent] }
     }
 
     private var window: NSWindow?
@@ -89,7 +105,7 @@ final class SettingsWindow {
         }
 
         let panel = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 580),
+            contentRect: NSRect(x: 0, y: 0, width: 820, height: 620),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -99,14 +115,14 @@ final class SettingsWindow {
         panel.titleVisibility = .visible
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 640, height: 460)
-        panel.backgroundColor = NSColor(white: 0.08, alpha: 1)
+        panel.minSize = NSSize(width: 680, height: 500)
+        panel.backgroundColor = NSColor(red: 0.03, green: 0.03, blue: 0.06, alpha: 1)
 
         let root = SettingsRootView(model: model, state: state)
             .environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
         panel.contentView = host
-        panel.setContentSize(NSSize(width: 760, height: 580))
+        panel.setContentSize(NSSize(width: 820, height: 620))
         panel.center()
         window = panel
 
@@ -126,10 +142,6 @@ private struct SettingsRootView: View {
     @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var receipts: AirDropReceipts
     @ObservedObject var updater: UpdateManager
-    @ObservedObject var keepAwake: KeepAwakeController
-    @ObservedObject var audioOutputs: AudioOutputSwitcher
-    @ObservedObject var peripherals: PeripheralBatteryMonitor
-    @ObservedObject var battery: BatteryMonitor
 
     init(model: ActivityModel, state: SettingsWindowState) {
         self.model = model
@@ -137,121 +149,120 @@ private struct SettingsRootView: View {
         self.workspace = model.workspace
         self.receipts = model.receipts
         self.updater = model.updater
-        self.keepAwake = model.keepAwake
-        self.audioOutputs = model.audioOutputs
-        self.peripherals = model.peripherals
-        self.battery = model.battery
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 180)
-                .background(Color.black.opacity(0.28))
+        ZStack {
+            CyberAuroraBackdrop()
+                .ignoresSafeArea()
 
-            Divider()
-                .overlay(.white.opacity(0.08))
+            HStack(spacing: 0) {
+                sidebar
+                    .frame(width: 196)
+                    .background(Color.black.opacity(0.32))
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 12) {
-                        SettingsPaneBadge(pane: state.selectedPane, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(state.selectedPane.title)
-                                .font(.system(size: 20, weight: .bold))
-                            Text(state.selectedPane.subtitle)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.white.opacity(0.60))
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(width: 1)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        switch state.selectedPane {
+                        case .welcome:
+                            SettingsWelcomePane(
+                                model: model,
+                                workspace: workspace,
+                                receipts: receipts,
+                                media: model.media,
+                                onSelectPane: { state.selectedPane = $0 },
+                                onGetStarted: {
+                                    UserDefaults.standard.set(true, forKey: "welcomeCompleted")
+                                    state.selectedPane = .notch
+                                }
+                            )
+                        case .actions:
+                            SettingsActionsPane(model: model)
+                        case .general:
+                            SettingsGeneralPane(
+                                model: model,
+                                workspace: workspace,
+                                receipts: receipts,
+                                onOpenWelcome: { state.selectedPane = .welcome }
+                            )
+                        case .notch:
+                            SettingsNotchPane(model: model, workspace: workspace)
+                        case .modules:
+                            SettingsModulesPane(model: model, workspace: workspace)
+                        case .utilities:
+                            SettingsUtilitiesPane(model: model)
+                        case .controls:
+                            SettingsControlsPane(model: model, workspace: workspace)
+                        case .powerAudio:
+                            SettingsPowerAudioPane(model: model, workspace: workspace)
+                        case .about:
+                            SettingsAboutPane(model: model, updater: updater)
                         }
                     }
-                    .padding(.bottom, 2)
-
-                    switch state.selectedPane {
-                    case .welcome:
-                        SettingsWelcomePane(
-                            model: model,
-                            workspace: workspace,
-                            receipts: receipts,
-                            media: model.media,
-                            onSelectPane: { state.selectedPane = $0 },
-                            onGetStarted: {
-                                UserDefaults.standard.set(true, forKey: "welcomeCompleted")
-                                state.selectedPane = .notch
-                            }
-                        )
-                    case .actions:
-                        SettingsActionsPane(
-                            model: model,
-                            onSelectPane: { state.selectedPane = $0 }
-                        )
-                    case .general:
-                        SettingsGeneralPane(
-                            model: model,
-                            workspace: workspace,
-                            receipts: receipts,
-                            onOpenWelcome: { state.selectedPane = .welcome }
-                        )
-                    case .notch:
-                        SettingsNotchPane(model: model, workspace: workspace)
-                    case .modules:
-                        SettingsModulesPane(model: model, workspace: workspace)
-                    case .utilities:
-                        SettingsUtilitiesPane(
-                            model: model,
-                            m3: model.m3,
-                            meetingKit: model.meetingKit,
-                            snippets: model.snippets
-                        )
-                    case .controls:
-                        SettingsControlsPane(model: model, workspace: workspace)
-                    case .powerAudio:
-                        SettingsPowerAudioPane(
-                            model: model,
-                            workspace: workspace,
-                            keepAwake: keepAwake,
-                            audioOutputs: audioOutputs,
-                            peripherals: peripherals,
-                            battery: battery
-                        )
-                    case .about:
-                        SettingsAboutPane(model: model, updater: updater)
-                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 20)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
-                .padding(.bottom, 28)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, 28)
         }
-        .padding(.top, 28)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.08, green: 0.09, blue: 0.12),
-                    Color(red: 0.06, green: 0.07, blue: 0.09)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .frame(minWidth: 620, minHeight: 440)
+        .frame(minWidth: 680, minHeight: 500)
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(SettingsWindow.Pane.allCases) { pane in
-                SettingsSidebarRow(
-                    pane: pane,
-                    isSelected: state.selectedPane == pane,
-                    onSelect: {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                            state.selectedPane = pane
-                        }
-                    }
-                )
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [CyberPalette.auroraCyan, CyberPalette.auroraViolet],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    Image(systemName: "waveform")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 26, height: 26)
+                Text("Dynamic Pill")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(.white)
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+
+            ForEach(SettingsWindow.Pane.allCases) { pane in
+                CyberSidebarItem(
+                    title: pane.title,
+                    icon: pane.symbol,
+                    accent: pane.primaryAccent,
+                    secondary: pane.secondaryAccent,
+                    isSelected: state.selectedPane == pane
+                ) {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        state.selectedPane = pane
+                    }
+                }
+            }
+
             Spacer()
+
+            CyberStatusChip(
+                text: HardwareModelDetector.modelIdentifier(),
+                color: CyberPalette.auroraCyan,
+                icon: "cpu"
+            )
+            .padding(.horizontal, 8)
+            .padding(.bottom, 6)
         }
         .padding(12)
     }
@@ -1063,7 +1074,15 @@ private struct SettingsGeneralPane: View {
     let onOpenWelcome: () -> Void
 
     var body: some View {
-        SettingsCard("Presentation") {
+        CyberHeroBanner(
+            icon: "gearshape.fill",
+            title: "General",
+            subtitle: "Choose where Dynamic Pill lives, how it orders items, and Dock behavior.",
+            accent: CyberPalette.neonSky,
+            secondaryAccent: CyberPalette.auroraViolet
+        )
+
+        CyberGlassCard(title: "Presentation", icon: "rectangle.on.rectangle.angled", accent: CyberPalette.neonSky, interactiveTilt: true) {
             Picker("Mode", selection: Binding(
                 get: { workspace.presentationMode },
                 set: { workspace.setPresentationMode($0) }
@@ -1090,7 +1109,7 @@ private struct SettingsGeneralPane: View {
             }
         }
 
-        SettingsCard("Displays & Behavior") {
+        CyberGlassCard(title: "Displays & Behavior", icon: "display", accent: CyberPalette.auroraCyan, interactiveTilt: true) {
             let displays = DisplayResolver.connectedDisplays()
             Picker("Show on", selection: Binding(
                 get: { workspace.displaySelection },
@@ -1110,47 +1129,62 @@ private struct SettingsGeneralPane: View {
                     }
                 }
             }
-            Toggle("Hide in fullscreen apps", isOn: Binding(
-                get: { workspace.hideInFullscreen },
-                set: { workspace.setHideInFullscreen($0) }
-            ))
-            Toggle("Icons only in compact pill", isOn: Binding(
-                get: { model.compact.iconsOnly },
-                set: { model.setIconsOnly($0) }
-            ))
+            CyberToggleRow(
+                icon: "arrow.up.left.and.arrow.down.right",
+                title: "Hide in fullscreen apps",
+                subtitle: "Automatically step aside when watching fullscreen video or gaming.",
+                accent: CyberPalette.auroraCyan,
+                isOn: Binding(
+                    get: { workspace.hideInFullscreen },
+                    set: { workspace.setHideInFullscreen($0) }
+                )
+            )
+            CyberToggleRow(
+                icon: "square.grid.3x3.fill",
+                title: "Icons only in compact pill",
+                subtitle: "Keep the resting pill minimal without scrolling track titles.",
+                accent: CyberPalette.auroraViolet,
+                isOn: Binding(
+                    get: { model.compact.iconsOnly },
+                    set: { model.setIconsOnly($0) }
+                )
+            )
             Divider().overlay(.white.opacity(0.08))
-            Toggle("Show Dynamic Pill in Dock", isOn: Binding(
-                get: { workspace.showInDock },
-                set: { workspace.setShowInDock($0) }
-            ))
-            Text("Off by default so Dynamic Pill stays cleanly in the notch. Use the Power button in the notch header to Quit.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            CyberToggleRow(
+                icon: "dock.rectangle",
+                title: "Show Dynamic Pill in Dock",
+                subtitle: "Off by default so Dynamic Pill stays cleanly in the notch. Use the Power button in the notch header to Quit.",
+                accent: CyberPalette.neonSky,
+                isOn: Binding(
+                    get: { workspace.showInDock },
+                    set: { workspace.setShowInDock($0) }
+                )
+            )
         }
 
-        SettingsCard("AirDrop & Permissions") {
-            Toggle("Show incoming AirDrops", isOn: Binding(
-                get: { receipts.enabled },
-                set: { receipts.setEnabled($0) }
-            ))
+        CyberGlassCard(title: "AirDrop & Permissions", icon: "dot.radiowaves.left.and.right", accent: CyberPalette.neonMint, interactiveTilt: true) {
+            CyberToggleRow(
+                icon: "tray.and.arrow.down.fill",
+                title: "Show incoming AirDrops",
+                subtitle: "Checks transfer metadata on new files in Downloads.",
+                accent: CyberPalette.neonMint,
+                isOn: Binding(
+                    get: { receipts.enabled },
+                    set: { receipts.setEnabled($0) }
+                )
+            )
             if receipts.unavailable {
-                Button("Allow Downloads access…") {
+                CyberPillButton("Allow Downloads Access…", icon: "folder.badge.gearshape", accent: CyberPalette.neonAmber, style: .glass) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                .buttonStyle(.link)
-            } else {
-                Text("Checks transfer metadata on new files in Downloads.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             Divider().overlay(.white.opacity(0.08))
-            Button("Welcome & Permissions…") {
+            CyberPillButton("Open Welcome & Feature Guide", icon: "sparkles", accent: CyberPalette.auroraCyan, style: .primary) {
                 onOpenWelcome()
             }
         }
-        .toggleStyle(.switch)
     }
 }
 
@@ -1166,6 +1200,15 @@ private struct SettingsNotchPane: View {
             preferredID: workspace.preferredDisplayID
         ).first ?? displays.first
 
+        CyberHeroBanner(
+            icon: "sparkles",
+            title: "Notch & Liquid",
+            subtitle: "Calibrate notch geometry, wing padding, waveform glow, and splash reveal.",
+            accent: CyberPalette.auroraCyan,
+            secondaryAccent: CyberPalette.auroraViolet,
+            badge: "PHYSICS"
+        )
+
         if let activeDisplay {
             let metrics = DeviceDisplayProfile.resolveMetrics(
                 for: activeDisplay,
@@ -1178,10 +1221,8 @@ private struct SettingsNotchPane: View {
                 defaultFloatingTopInset: workspace.floatingTopInset
             )
 
-            SettingsCard("Detected Hardware") {
-                Label(metrics.summary, systemImage: "display")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.mint)
+            CyberGlassCard(title: "Detected Hardware", icon: "display", accent: CyberPalette.neonMint, badge: "LIVE", interactiveTilt: true) {
+                CyberStatusChip(text: metrics.summary, color: CyberPalette.neonMint, icon: "cpu")
                 Picker("Device profile", selection: Binding(
                     get: { workspace.deviceProfilePreset },
                     set: { workspace.setDeviceProfilePreset($0) }
@@ -1216,7 +1257,7 @@ private struct SettingsNotchPane: View {
             }
         }
 
-        SettingsCard("Capsule Size & Shape") {
+        CyberGlassCard(title: "Capsule Size & Shape", icon: "rectangle.topthird.inset.filled", accent: CyberPalette.auroraCyan, interactiveTilt: true) {
             Picker("Size preset", selection: Binding(
                 get: { workspace.notchSizePreset },
                 set: { workspace.applyNotchSizePreset($0) }
@@ -1278,15 +1319,15 @@ private struct SettingsNotchPane: View {
                     get: { workspace.hideNotchEnabled },
                     set: { workspace.setHideNotchEnabled($0) }
                 ))
+                .toggleStyle(.switch)
                 Spacer()
-                Button("Reset to Detected") {
+                CyberPillButton("Reset to Detected", icon: "arrow.counterclockwise", accent: CyberPalette.auroraCyan, style: .glass) {
                     workspace.resetNotchGeometry(for: activeDisplay?.id)
                 }
             }
         }
-        .toggleStyle(.switch)
 
-        SettingsCard("Expanded Panel Size") {
+        CyberGlassCard(title: "Expanded Panel Size", icon: "arrow.up.left.and.arrow.down.right", accent: CyberPalette.auroraViolet, interactiveTilt: true) {
             sliderRow(
                 "Panel width",
                 value: Binding(
@@ -1307,17 +1348,23 @@ private struct SettingsNotchPane: View {
             )
             HStack {
                 Spacer()
-                Button("Reset Panel Size") {
+                CyberPillButton("Reset Panel Size", icon: "arrow.counterclockwise", accent: CyberPalette.auroraViolet, style: .glass) {
                     workspace.resetPanelSize()
                 }
             }
         }
 
-        SettingsCard("Liquid-Glow Reveal") {
-            Toggle("Enable liquid-glow reveal on open", isOn: Binding(
-                get: { workspace.liquidRevealEnabled },
-                set: { workspace.setLiquidRevealEnabled($0) }
-            ))
+        CyberGlassCard(title: "Liquid-Glow Reveal", icon: "drop.fill", accent: CyberPalette.auroraPink, badge: "ZERO BLUR", interactiveTilt: true) {
+            CyberToggleRow(
+                icon: "sparkles",
+                title: "Enable liquid-glow reveal on open",
+                subtitle: "Zero-blur vector contour flow, drop, and ripple animation.",
+                accent: CyberPalette.auroraCyan,
+                isOn: Binding(
+                    get: { workspace.liquidRevealEnabled },
+                    set: { workspace.setLiquidRevealEnabled($0) }
+                )
+            )
             Picker("Glow style", selection: Binding(
                 get: { workspace.liquidGlowStyle },
                 set: { workspace.setLiquidGlowStyle($0) }
@@ -1328,24 +1375,23 @@ private struct SettingsNotchPane: View {
             }
             .pickerStyle(.segmented)
             HStack {
-                Text("Zero-blur vector glow animation when opening from rest.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Spacer()
-                Button("Preview Splash") {
+                CyberPillButton("Preview Splash", icon: "sparkles", accent: CyberPalette.auroraCyan, style: .primary) {
                     model.onPreviewLiquidReveal?()
                 }
             }
             Divider().overlay(.white.opacity(0.08))
-            Toggle("Under-Notch Beat Waveform", isOn: Binding(
-                get: { workspace.underNotchWaveformEnabled },
-                set: { workspace.setUnderNotchWaveformEnabled($0) }
-            ))
-            Text("Compact Apple-style reactive wave centered below the camera while music plays.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            CyberToggleRow(
+                icon: "waveform",
+                title: "Under-Notch Silk Wave",
+                subtitle: "Cover-colored reactive wave glowing below the camera while music plays. Zero purple dot.",
+                accent: CyberPalette.auroraPink,
+                isOn: Binding(
+                    get: { workspace.underNotchWaveformEnabled },
+                    set: { workspace.setUnderNotchWaveformEnabled($0) }
+                )
+            )
         }
-        .toggleStyle(.switch)
     }
 
     private func manualMetricStepper(
@@ -1391,581 +1437,3 @@ private struct SettingsNotchPane: View {
     }
 }
 
-private struct SettingsModulesPane: View {
-    @AppStorage("allowPlaybackAnalysis") private var analyzePlayback = false
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var workspace: WorkspacePreferences
-
-    var body: some View {
-        let inPriority = workspace.orderMode == .automaticPriority
-        let order = inPriority ? workspace.automaticPriorityOrder : workspace.fixedOrder
-
-        SettingsCard(inPriority ? "Priority Order & Modules" : "Module Order & Visibility") {
-            ForEach(Array(order.enumerated()), id: \.element) { index, id in
-                let enabled = workspace.isEnabled(id)
-                let always = workspace.alwaysShow(id)
-                HStack(spacing: 10) {
-                    Image(systemName: id.symbol)
-                        .foregroundStyle(enabled ? .mint : .secondary)
-                        .frame(width: 18)
-                    Text(id.title)
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    if id.hasExpandedTab && enabled {
-                        let detached = workspace.isDetached(id)
-                        Button(detached ? "Re-attach" : "Detach") {
-                            workspace.toggleDetached(id)
-                        }
-                        .controlSize(.small)
-                    }
-                    Button(always ? "Pinned" : "Auto") {
-                        workspace.setAlwaysShow(!always, for: id)
-                    }
-                    .controlSize(.small)
-                    .disabled(!enabled)
-                    Button {
-                        workspace.moveModule(id, offset: -1, inPriorityOrder: inPriority)
-                    } label: {
-                        Image(systemName: "chevron.up")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(index == 0)
-                    Button {
-                        workspace.moveModule(id, offset: 1, inPriorityOrder: inPriority)
-                    } label: {
-                        Image(systemName: "chevron.down")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(index == order.count - 1)
-                    Toggle(id.title, isOn: Binding(
-                        get: { enabled },
-                        set: { workspace.setEnabled($0, for: id) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                if index < order.count - 1 {
-                    Divider().overlay(.white.opacity(0.06))
-                }
-            }
-        }
-
-        SettingsCard("Music & Lyrics") {
-            Toggle("Synchronized lyrics button", isOn: Binding(
-                get: { model.lyricsEnabled },
-                set: { model.setLyricsEnabled($0) }
-            ))
-            Toggle("Audio-reactive bars on hover", isOn: $analyzePlayback)
-            Text("Away from the pill, bars animate using playback timing without audio capture.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .toggleStyle(.switch)
-    }
-}
-
-private struct SettingsControlsPane: View {
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var workspace: WorkspacePreferences
-    @AppStorage(GesturePreferences.tracksKey) private var tracks = true
-    @AppStorage(GesturePreferences.volumeKey) private var volume = true
-    @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
-    @AppStorage(GesturePreferences.reverseVolumeKey) private var reverseVolume = false
-
-    var body: some View {
-        SettingsCard("Shortcuts & Knock") {
-            HStack {
-                Text("Command palette")
-                Spacer()
-                Text(workspace.commandPaletteShortcut.displayString)
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            Picker("Double-tap modifier (Knock)", selection: Binding(
-                get: { workspace.knockModifier },
-                set: { workspace.setKnockModifier($0) }
-            )) {
-                ForEach(KnockModifier.allCases) { mod in
-                    Text(mod == .off ? "Off" : "\(mod.symbol) \(mod.title)").tag(mod)
-                }
-            }
-        }
-
-        SettingsCard("HUD & Indicators") {
-            Picker("Alternate HUD style", selection: Binding(
-                get: { workspace.altHUDStyle },
-                set: { workspace.setAltHUDStyle($0) }
-            )) {
-                ForEach(AltHUDStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            }
-            .pickerStyle(.segmented)
-            Toggle("Show Caps Lock HUD", isOn: Binding(
-                get: { workspace.capsLockHUDEnabled },
-                set: { workspace.setCapsLockHUDEnabled($0) }
-            ))
-        }
-        .toggleStyle(.switch)
-
-        SettingsCard("Two-Finger Swipes") {
-            Toggle("Enable track swipes", isOn: $tracks)
-            Toggle("Invert track swipes", isOn: $reverseTracks)
-                .disabled(!tracks)
-            Divider().overlay(.white.opacity(0.06))
-            Toggle("Enable volume swipes", isOn: $volume)
-            Toggle("Invert volume swipes", isOn: $reverseVolume)
-                .disabled(!volume)
-        }
-        .toggleStyle(.switch)
-
-        SettingsCard("Connect Media Player") {
-            Menu("Connect player…") {
-                ForEach(model.media.connectablePlayers, id: \.self) { id in
-                    Button(model.media.playerName(id)) {
-                        model.media.connect(id)
-                    }
-                }
-            }
-            Text("Browser controls use the selected tab and require JavaScript from Apple Events.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
-private struct SettingsPowerAudioPane: View {
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var workspace: WorkspacePreferences
-    @ObservedObject var keepAwake: KeepAwakeController
-    @ObservedObject var audioOutputs: AudioOutputSwitcher
-    @ObservedObject var peripherals: PeripheralBatteryMonitor
-    @ObservedObject var battery: BatteryMonitor
-
-    var body: some View {
-        SettingsCard("Power & Keep Awake") {
-            Toggle("Keep display awake", isOn: Binding(
-                get: { keepAwake.isActive },
-                set: { keepAwake.setEnabled($0) }
-            ))
-            Toggle("Always show battery % when idle", isOn: Binding(
-                get: { model.alwaysShowBattery },
-                set: { model.setIdleBattery($0) }
-            ))
-            HStack(spacing: 12) {
-                Text("Full charge alert threshold")
-                    .frame(width: 170, alignment: .leading)
-                Slider(
-                    value: Binding(
-                        get: { Double(workspace.fullChargeThreshold) },
-                        set: { workspace.setFullChargeThreshold(Int($0.rounded())) }
-                    ),
-                    in: Double(WorkspacePreferences.fullChargeThresholdRange.lowerBound)...Double(WorkspacePreferences.fullChargeThresholdRange.upperBound),
-                    step: 1
-                )
-                Text("\(workspace.fullChargeThreshold)%")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .frame(width: 42, alignment: .trailing)
-            }
-            Toggle("Play sound on low battery", isOn: Binding(
-                get: { workspace.lowBatterySoundEnabled },
-                set: { workspace.setLowBatterySoundEnabled($0) }
-            ))
-            if battery.hasBattery {
-                Button("Open macOS Battery Settings…") {
-                    battery.openBatterySettings()
-                }
-                .buttonStyle(.link)
-            }
-        }
-        .toggleStyle(.switch)
-
-        SettingsCard("Audio Output") {
-            if audioOutputs.devices.isEmpty {
-                Text("No output devices reported.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(audioOutputs.devices) { device in
-                    Button {
-                        _ = audioOutputs.select(device)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: device.symbol)
-                                .frame(width: 18)
-                                .foregroundStyle(device.isDefault ? .mint : .secondary)
-                            Text(device.name)
-                            Spacer()
-                            if device.isDefault {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.mint)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-
-        SettingsCard("Peripheral Batteries") {
-            HStack(spacing: 12) {
-                Text("Low battery alert threshold")
-                    .frame(width: 170, alignment: .leading)
-                Slider(
-                    value: Binding(
-                        get: { Double(workspace.lowPeripheralBatteryThreshold) },
-                        set: { workspace.setLowPeripheralBatteryThreshold(Int($0.rounded())) }
-                    ),
-                    in: Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.lowerBound)...Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.upperBound),
-                    step: 1
-                )
-                Text("\(workspace.lowPeripheralBatteryThreshold)%")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .frame(width: 42, alignment: .trailing)
-            }
-            if peripherals.peripherals.isEmpty {
-                Text("No Apple wireless peripherals detected.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Divider().overlay(.white.opacity(0.06))
-                ForEach(peripherals.peripherals) { device in
-                    HStack {
-                        Image(systemName: device.kind.symbol)
-                            .frame(width: 18)
-                        Text(device.name)
-                        Spacer()
-                        Text("\(device.percentage)%")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(device.percentage <= workspace.lowPeripheralBatteryThreshold ? .orange : .secondary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct SettingsUtilitiesPane: View {
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var m3: WorkspaceM3Settings
-    @ObservedObject var meetingKit: MeetingSurvivalController
-    @ObservedObject var snippets: SnippetsAndLauncherStore
-
-    @State private var newTitle = ""
-    @State private var newTrigger = ""
-    @State private var newBody = ""
-
-    var body: some View {
-        SettingsCard("Shelf, Capture & Alerts") {
-            Toggle("Clipboard History + Vision OCR (memory only)", isOn: Binding(
-                get: { m3.clipboardHistoryEnabled },
-                set: { m3.setClipboardHistoryEnabled($0) }
-            ))
-            Toggle("Screenshot Auto-Stage", isOn: Binding(
-                get: { m3.screenshotAutoStageEnabled },
-                set: { m3.setScreenshotAutoStageEnabled($0) }
-            ))
-            Toggle("Download Finished Alerts", isOn: Binding(
-                get: { m3.downloadAlertsEnabled },
-                set: { m3.setDownloadAlertsEnabled($0) }
-            ))
-            Toggle("USB / DMG Mount Alerts", isOn: Binding(
-                get: { m3.usbMountAlertsEnabled },
-                set: { m3.setUSBMountAlertsEnabled($0) }
-            ))
-            Toggle("Meeting Kit (Camera/Mic dot & Mute, 0 purple dot)", isOn: Binding(
-                get: { m3.meetingKitEnabled },
-                set: { m3.setMeetingKitEnabled($0) }
-            ))
-        }
-        .toggleStyle(.switch)
-
-        SettingsCard("Quick Tools") {
-            HStack(spacing: 10) {
-                Button {
-                    model.pickColor()
-                } label: {
-                    Label("Pick Color (#HEX)", systemImage: "eyedropper")
-                }
-
-                Button {
-                    _ = meetingKit.toggleMicMute()
-                } label: {
-                    Label(
-                        meetingKit.isMicMuted ? "Unmute Microphones" : "Mute All Microphones",
-                        systemImage: meetingKit.isMicMuted ? "mic.fill" : "mic.slash.fill"
-                    )
-                }
-            }
-        }
-
-        SettingsCard("Text Snippets") {
-            if snippets.snippets.isEmpty {
-                Text("No snippets saved yet.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(snippets.snippets) { snippet in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(snippet.title)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                if !snippet.trigger.isEmpty {
-                                    Text(snippet.trigger)
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                }
-                            }
-                            Text(snippet.body)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        Spacer(minLength: 8)
-                        Button("Paste") {
-                            _ = snippets.pasteSnippet(snippet)
-                        }
-                        .controlSize(.small)
-                        Button {
-                            snippets.removeSnippet(id: snippet.id)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 11))
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Delete \(snippet.title)")
-                    }
-                }
-            }
-
-            Divider().overlay(.white.opacity(0.08))
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    TextField("Title", text: $newTitle)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("Trigger (e.g. /sig)", text: $newTrigger)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 160)
-                }
-                TextField("Snippet text…", text: $newBody)
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    Spacer()
-                    Button("Add Snippet") {
-                        guard snippets.addSnippet(title: newTitle, trigger: newTrigger, body: newBody) != nil else { return }
-                        newTitle = ""
-                        newTrigger = ""
-                        newBody = ""
-                    }
-                    .controlSize(.small)
-                    .disabled(
-                        newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || newBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    )
-                }
-            }
-        }
-
-        SettingsCard("Pinned Apps") {
-            if snippets.pinnedApps.isEmpty {
-                Text("Pin favorite apps for quick launch from the Command Palette (⌃⌥K).")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(snippets.pinnedApps) { app in
-                    HStack(spacing: 10) {
-                        Image(systemName: "app.fill")
-                            .foregroundStyle(.mint)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(app.name)
-                                .font(.system(size: 12.5, weight: .medium))
-                            Text(app.bundleID.isEmpty ? app.path : app.bundleID)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        Button("Open") {
-                            snippets.openApp(app)
-                        }
-                        .controlSize(.small)
-                        Button("Remove") {
-                            snippets.removeApp(id: app.id)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-            }
-            HStack {
-                Spacer()
-                Button("Add App…") {
-                    let panel = NSOpenPanel()
-                    panel.allowsMultipleSelection = false
-                    panel.canChooseDirectories = false
-                    panel.canChooseFiles = true
-                    panel.allowedContentTypes = [.applicationBundle]
-                    panel.directoryURL = URL(fileURLWithPath: "/Applications")
-                    if panel.runModal() == .OK, let url = panel.url {
-                        _ = snippets.addApp(url: url)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct SettingsActionsPane: View {
-    @ObservedObject var model: ActivityModel
-    let onSelectPane: (SettingsWindow.Pane) -> Void
-    @State private var query = ""
-
-    private var actions: [WorkspaceAction] {
-        let callbacks = WorkspaceActionRegistry.HostCallbacks(
-            openPanel: { model.onOpenCommandPalette?() },
-            openTab: { tab in
-                model.selectTab(tab)
-            },
-            openSettings: { onSelectPane(.general) },
-            openBattery: { onSelectPane(.powerAudio) }
-        )
-        let all = WorkspaceActionRegistry.actions(for: model, host: callbacks)
-        return WorkspaceActionRegistry.filter(actions: all, query: query)
-    }
-
-    var body: some View {
-        SettingsCard {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Search actions, tools, snippets, pinned apps…", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            Text("Every Dynamic Pill action is clickable here — shortcut \(model.workspace.commandPaletteShortcut.displayString) is purely optional.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-
-        SettingsCard("Available Actions (\(actions.count))") {
-            if actions.isEmpty {
-                Text("No matching actions.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(actions) { action in
-                    SettingsActionRow(action: action)
-                }
-            }
-        }
-    }
-}
-
-private struct SettingsActionRow: View {
-    let action: WorkspaceAction
-    @State private var isHovering = false
-
-    var body: some View {
-        Button {
-            action.handler()
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: action.systemImage)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(action.isEnabled ? Color.mint : Color.secondary)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(action.title)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(action.isEnabled ? Color.primary : Color.secondary)
-                        .lineLimit(1)
-                    if let detail = action.isEnabled ? action.subtitle : (action.disabledReason ?? action.subtitle) {
-                        Text(detail)
-                            .font(.system(size: 11))
-                            .foregroundStyle(action.isEnabled ? Color.secondary : Color.orange.opacity(0.85))
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let module = action.moduleID {
-                    Text(module.title)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.white.opacity(0.06), in: Capsule())
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovering && action.isEnabled ? Color.white.opacity(0.08) : Color.clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!action.isEnabled)
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.12)) {
-                isHovering = hovering
-            }
-        }
-    }
-}
-
-private struct SettingsAboutPane: View {
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var updater: UpdateManager
-
-    var body: some View {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"
-        SettingsCard("Dynamic Pill") {
-            HStack {
-                Text("Version")
-                Spacer()
-                Text(version)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            Toggle("Check for updates automatically", isOn: Binding(
-                get: { updater.autoCheckUpdates },
-                set: { updater.setAutoCheckUpdates($0) }
-            ))
-            HStack {
-                Button("Check for Updates…") {
-                    updater.checkForUpdates(userInitiated: true)
-                }
-                Spacer()
-                Button("Refresh Music") {
-                    model.media.retryMusic()
-                }
-                Button("Quit Dynamic Pill") {
-                    NSApp.terminate(nil)
-                }
-            }
-        }
-        .toggleStyle(.switch)
-    }
-}
