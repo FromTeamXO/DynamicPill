@@ -62,11 +62,10 @@ final class NotchOverlayHost: ActivityHost {
     private var hoverCollapseTask: Task<Void, Never>?
     private var isStarted = false
     private var isFullscreenHidden = false
-    private var eventPanel: NSPanel?
-    private var eventDismissTask: Task<Void, Never>?
+    private var pendingEventTask: Task<Void, Never>?
     private var lastEvent: BriefStatus?
+    private var lastNotifiedTrackTitle: String?
     private var previousActivity: PillState?
-    private let eventReveal = IslandEventReveal()
 
     init(model: ActivityModel, levels: MusicLevels, powerLifecycle: SystemPowerLifecycle) {
         self.model = model
@@ -87,6 +86,7 @@ final class NotchOverlayHost: ActivityHost {
         isStarted = false
         dismissEventPopup()
         lastEvent = nil
+        lastNotifiedTrackTitle = nil
         previousActivity = nil
         pendingRevealTask?.cancel()
         pendingRevealTask = nil
@@ -664,9 +664,9 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     private func syncBluetoothAlert() {
-        // Connection events share the attached reveal with other activities.
+        // Legacy floating Bluetooth alert is superseded by the unified notch dropdown.
+        // Do not hide `notificationDropdown` here because `model.objectWillChange` fires frequently.
         bluetoothAlert.hide()
-        notificationDropdown.hide()
     }
 
     private func updateFullscreenVisibility() {
@@ -688,15 +688,49 @@ final class NotchOverlayHost: ActivityHost {
     private func handleEventPopup(_ state: PillState) {
         let previous = previousActivity
         previousActivity = state
+
+        // Track-change alerts are opt-in so songs don't spam notifications after every track.
+        // Always update `lastNotifiedTrackTitle` when music plays so pause/resume or Bluetooth
+        // banners temporarily clearing `state.title` never cause duplicate alerts for the same track.
+        let isNewTrack: Bool
+        if !state.title.isEmpty {
+            if previous == nil {
+                lastNotifiedTrackTitle = state.title
+                isNewTrack = false
+            } else if state.title != lastNotifiedTrackTitle {
+                lastNotifiedTrackTitle = state.title
+                isNewTrack = model.workspace.trackChangeAlertsEnabled
+            } else {
+                isNewTrack = false
+            }
+        } else {
+            isNewTrack = false
+        }
+
+        // If a track-change notification is currently visible and artwork loaded asynchronously, swap it in.
+        if !state.title.isEmpty,
+           let art = state.art ?? model.media.state.artwork ?? model.media.state.sourceAppIcon {
+            notificationDropdown.updateArtworkIfMatching(
+                id: "track|\(state.title)",
+                artwork: art,
+                accent: state.accent
+            )
+        }
+
         let event: BriefStatus?
+        let isTrackEvent: Bool
         if let notice = state.notice {
             event = notice
+            isTrackEvent = false
         } else if let banner = state.batteryBanner {
             event = BriefStatus(symbol: banner.isConnected ? "bolt.fill" : "battery.50",
-                                text: "\(banner.percentage)%", color: banner.isConnected ? .green : .orange)
+                                text: banner.isConnected ? "Charging" : "On Battery",
+                                color: banner.isConnected ? .green : .orange)
+            isTrackEvent = false
         } else if let headphones = state.headphone {
             let battery = headphones.battery.map { " · \($0)%" } ?? ""
             event = BriefStatus(symbol: headphones.symbol, text: headphones.name + battery, color: .cyan)
+            isTrackEvent = false
         } else if let previous, state.transfer, state.transfer != previous.transfer || state.transferStatus != previous.transferStatus {
             let label: String
             switch state.transferStatus {
@@ -705,16 +739,22 @@ final class NotchOverlayHost: ActivityHost {
             case .failed: label = "File transfer failed"
             }
             event = BriefStatus(symbol: "tray.and.arrow.down", text: label, color: .cyan)
-        } else if let previous, !state.title.isEmpty, state.title != previous.title {
+            isTrackEvent = false
+        } else if isNewTrack {
             event = BriefStatus(symbol: "music.note", text: state.title, color: state.accent)
+            isTrackEvent = true
         } else if let previous, state.timer != nil, previous.timer == nil {
             event = BriefStatus(symbol: "timer", text: state.timer ?? "", color: .orange)
+            isTrackEvent = false
         } else {
             event = nil
+            isTrackEvent = false
         }
+
         guard event != lastEvent else { return }
         lastEvent = event
         guard let event else { return }
+
         let module: WorkspaceModuleID = state.notice?.symbol == "bolt.fill" ? .power : state.notice != nil ? .systemHUD
             : state.batteryBanner != nil ? .power
             : event.symbol == "tray.and.arrow.down" ? .fileTray
@@ -725,15 +765,113 @@ final class NotchOverlayHost: ActivityHost {
         guard isStarted, !isFullscreenHidden, !powerLifecycle.isSuspended,
               !model.isDragActive, !model.isCommandEntryActive, !stateMachine.isExpanded,
               let display = resolveTargetDisplay(for: expandedDisplayID) else { return }
-        eventDismissTask?.cancel()
+
+        pendingEventTask?.cancel()
+        pendingEventTask = nil
         let anchor = capsulePanels[display.id]?.frame
             ?? anchorRect(for: display, metrics: resolvedMetrics(for: display))
         let metrics = resolvedMetrics(for: display)
         let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-
         guard let screen = DisplayResolver.screen(for: display.id) else { return }
 
-        if model.workspace.liquidRevealEnabled && !reducedMotion,
+        let isLevelNotice = state.notice != nil && (event.symbol.hasPrefix("speaker.") || event.symbol == "sun.max.fill")
+        let levelProgress: Double? = isLevelNotice ? {
+            if event.text == "Muted" { return 0 }
+            let numeric = Double(event.text.replacingOccurrences(of: "%", with: ""))
+            return numeric.map { min(1.0, max(0.0, $0 / 100.0)) }
+        }() : nil
+
+        let batteryPercent: Int? = {
+            if let banner = state.batteryBanner { return banner.percentage }
+            if let headphones = state.headphone { return headphones.battery }
+            return nil
+        }()
+
+        let badgeText: String? = {
+            if isLevelNotice { return event.text }
+            if batteryPercent != nil { return nil }
+            if state.headphone != nil { return "BT" }
+            return nil
+        }()
+
+        let titleText: String = {
+            if isLevelNotice {
+                return event.symbol == "sun.max.fill" ? "Brightness" : "Volume"
+            }
+            if let headphones = state.headphone { return headphones.name }
+            return event.text.isEmpty ? "Notification" : event.text
+        }()
+
+        let subtitleText: String? = {
+            if isTrackEvent {
+                let artist = model.media.state.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                let source = model.media.state.sourceAppName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !artist.isEmpty { return artist }
+                return source.isEmpty ? "Now Playing" : source
+            }
+            if let headphones = state.headphone {
+                var parts: [String] = ["Connected"]
+                if let details = headphones.details {
+                    if let left = details.left { parts.append("L \(left)%") }
+                    if let right = details.right { parts.append("R \(right)%") }
+                    if let enclosure = details.enclosure { parts.append("Case \(enclosure)%") }
+                }
+                return parts.joined(separator: " · ")
+            }
+            return nil
+        }()
+
+        let artwork: NSImage? = isTrackEvent
+            ? (state.art ?? model.media.state.artwork ?? model.media.state.sourceAppIcon)
+            : nil
+
+        let payloadID = isTrackEvent
+            ? "track|\(state.title)"
+            : "\(event.symbol)|\(titleText)|\(subtitleText ?? "")|\(batteryPercent.map(String.init) ?? badgeText ?? "")"
+
+        let payload = NotificationDropdownPayload(
+            id: payloadID,
+            iconName: event.symbol,
+            iconColor: event.color,
+            artwork: artwork,
+            title: titleText,
+            subtitle: subtitleText,
+            badgeText: badgeText,
+            badgeColor: event.color,
+            batteryPercent: batteryPercent,
+            progress: levelProgress
+        )
+
+        let openTab: ActivityTab? = event.symbol == "tray.and.arrow.down" ? .fileTray
+            : event.symbol == "timer" ? .clock
+            : (isTrackEvent || state.headphone != nil) ? .music : nil
+
+        let waveVisible = model.workspace.isEnabled(.music)
+            && model.workspace.underNotchWaveformEnabled
+            && model.media.state.isPlaying
+            && model.media.state.hasMedia
+        let verticalGap: CGFloat = waveVisible ? 19 : 10
+        let duration: TimeInterval = isTrackEvent ? 3.2 : (state.headphone != nil ? 3.0 : (isLevelNotice ? 1.8 : 2.6))
+
+        let showDropdown: @MainActor () -> Void = { [weak self] in
+            guard let self, self.isStarted, !self.isFullscreenHidden,
+                  !self.powerLifecycle.isSuspended, !self.stateMachine.isExpanded else { return }
+            self.notificationDropdown.show(
+                payload: payload,
+                on: screen,
+                capsuleRect: anchor,
+                verticalGap: verticalGap,
+                autoHideAfter: duration,
+                onTap: { [weak self] in
+                    self?.notificationDropdown.hide()
+                    self?.showPanel(tab: openTab, reason: .click)
+                }
+            )
+        }
+
+        if !notificationDropdown.isVisible,
+           !isLevelNotice,
+           model.workspace.liquidRevealEnabled && !reducedMotion,
            let theme = LiquidGlowTheme.forStyle(model.workspace.liquidGlowStyle) {
             liquidSplash.play(
                 on: screen,
@@ -742,49 +880,21 @@ final class NotchOverlayHost: ActivityHost {
                 theme: theme,
                 reducedMotion: false
             )
+            pendingEventTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled, let self else { return }
+                self.pendingEventTask = nil
+                showDropdown()
+            }
+        } else {
+            showDropdown()
         }
-
-        let badgeText: String? = {
-            if let banner = state.batteryBanner {
-                return "\(banner.percentage)%"
-            }
-            if let headphones = state.headphone, let battery = headphones.battery {
-                return "\(battery)%"
-            }
-            return nil
-        }()
-        let titleText: String = {
-            if let headphones = state.headphone {
-                return headphones.name
-            }
-            return event.text.isEmpty ? "Notification" : event.text
-        }()
-        let payload = NotificationDropdownPayload(
-            id: "\(event.symbol)|\(titleText)|\(badgeText ?? "")",
-            iconName: event.symbol,
-            iconColor: event.color,
-            title: titleText,
-            badgeText: badgeText,
-            badgeColor: event.color
-        )
-        let openTab: ActivityTab? = event.symbol == "tray.and.arrow.down" ? .fileTray : nil
-        notificationDropdown.show(
-            payload: payload,
-            on: screen,
-            capsuleRect: anchor,
-            autoHideAfter: 2.6,
-            onTap: { [weak self] in
-                self?.notificationDropdown.hide()
-                self?.showPanel(tab: openTab, reason: .click)
-            }
-        )
     }
 
     private func dismissEventPopup() {
-        eventDismissTask?.cancel()
-        eventDismissTask = nil
-        eventReveal.isOpen = false
-        eventPanel?.orderOut(nil)
+        pendingEventTask?.cancel()
+        pendingEventTask = nil
+        notificationDropdown.hide()
     }
 
     private func makeCapsulePanel(for display: DisplayInfo, metrics: ResolvedNotchMetrics) -> NotchCapsulePanel {
@@ -994,96 +1104,6 @@ final class NotchOverlayHost: ActivityHost {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
-        }
-    }
-}
-
-@MainActor
-private final class IslandEventReveal: ObservableObject {
-    @Published var event = BriefStatus(symbol: "bell.fill", text: "", color: .white)
-    @Published var artwork: NSImage?
-    @Published var isOpen = false
-    @Published var headerHeight: CGFloat = 32
-    @Published var restingWidth: CGFloat = 185
-    @Published var hasNotch = true
-
-    var animation: Animation {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.88)
-    }
-}
-
-private struct IslandEventView: View {
-    @ObservedObject var state: IslandEventReveal
-    let open: () -> Void
-
-    private var isLevel: Bool {
-        state.event.symbol.hasPrefix("speaker.") || state.event.symbol == "sun.max.fill"
-    }
-
-    private var fraction: Double {
-        if state.event.text == "Muted" { return 0 }
-        return min(1, max(0, (Double(state.event.text.replacingOccurrences(of: "%", with: "")) ?? 0) / 100))
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                // The camera cutout is reserved space. Content always starts below it.
-                Color.clear.frame(height: state.headerHeight)
-                VStack(spacing: 10) {
-                    HStack(spacing: 12) {
-                        if let artwork = state.artwork {
-                            Image(nsImage: artwork).resizable().scaledToFill()
-                                .frame(width: 42, height: 42)
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                        } else {
-                            Image(systemName: state.event.symbol)
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(state.event.color)
-                                .frame(width: 30)
-                        }
-                        if isLevel {
-                            Text(state.event.symbol == "sun.max.fill" ? "Brightness" : "Volume")
-                                .foregroundStyle(.white.opacity(0.65))
-                            Spacer(minLength: 8)
-                        }
-                        Text(state.event.text.isEmpty ? "Updated" : state.event.text)
-                            .foregroundStyle(.white)
-                            .monospacedDigit()
-                            .lineLimit(2)
-                        if !isLevel { Spacer(minLength: 0) }
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    if isLevel {
-                        GeometryReader { bar in
-                            Capsule().fill(.white.opacity(0.16))
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(state.event.color)
-                                        .frame(width: bar.size.width * fraction)
-                                }
-                        }
-                        .frame(height: 4)
-                        .animation(state.animation, value: fraction)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .frame(height: isLevel ? 64 : 80)
-                .opacity(state.isOpen ? 1 : 0)
-            }
-            .frame(width: state.isOpen ? geometry.size.width : state.restingWidth,
-                   height: state.headerHeight + (state.isOpen ? (isLevel ? 64 : 80) : 0), alignment: .top)
-            .background(.black)
-            .clipShape(UnevenRoundedRectangle(
-                topLeadingRadius: state.hasNotch ? 0 : 18,
-                bottomLeadingRadius: 24, bottomTrailingRadius: 24,
-                topTrailingRadius: state.hasNotch ? 0 : 18))
-            .frame(maxWidth: .infinity, alignment: .top)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: open)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("Open activity controls")
-            .animation(state.animation, value: isLevel)
         }
     }
 }

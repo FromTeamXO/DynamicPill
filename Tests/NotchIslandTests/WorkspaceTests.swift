@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import CoreGraphics
@@ -203,5 +204,32 @@ struct WorkspaceTests {
         // Open Clock tab uses shared callback
         actions.first(where: { $0.id == "nav.openClock" })?.handler()
         #expect(openedTab == .clock)
+    }
+
+    @Test("Track-change notifications default off and persist; dropdown payload supports artwork")
+    func trackChangeAlertsAndDropdownPayload() {
+        let suiteName = "dp.trackalerts.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = WorkspacePreferences(defaults: defaults)
+        #expect(prefs.trackChangeAlertsEnabled == false)
+        prefs.setTrackChangeAlertsEnabled(true)
+        #expect(prefs.trackChangeAlertsEnabled == true)
+
+        let reloaded = WorkspacePreferences(defaults: defaults)
+        #expect(reloaded.trackChangeAlertsEnabled == true)
+
+        let compact = NotificationDropdownPayload(id: "c", iconName: "bell.fill", title: "Hi")
+        #expect(compact.preferredCardHeight == 52)
+
+        let level = NotificationDropdownPayload(id: "v", iconName: "speaker.wave.2.fill", title: "Volume", progress: 0.5)
+        #expect(level.preferredCardHeight == 60)
+
+        let art = NSImage(size: NSSize(width: 40, height: 40))
+        let noArt = NotificationDropdownPayload(id: "t", iconName: "music.note", title: "Song", subtitle: "Artist")
+        let withArt = NotificationDropdownPayload(id: "t", iconName: "music.note", artwork: art, title: "Song", subtitle: "Artist")
+        #expect(withArt.preferredCardHeight == 62)
+        #expect(withArt != noArt)
     }
 }

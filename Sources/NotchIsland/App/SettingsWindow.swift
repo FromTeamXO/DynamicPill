@@ -1405,6 +1405,17 @@ private struct SettingsNotchPane: View {
                     set: { workspace.setUnderNotchWaveformEnabled($0) }
                 )
             )
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+            CyberToggleRow(
+                icon: "music.note",
+                title: "Track-Change Notifications",
+                subtitle: "Drop a compact album-art notification card below the notch whenever a new song starts.",
+                accent: CyberPalette.auroraCyan,
+                isOn: Binding(
+                    get: { workspace.trackChangeAlertsEnabled },
+                    set: { workspace.setTrackChangeAlertsEnabled($0) }
+                )
+            )
         }
     }
 

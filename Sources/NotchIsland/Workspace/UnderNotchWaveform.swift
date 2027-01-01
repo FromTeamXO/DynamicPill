@@ -121,7 +121,7 @@ public struct UnderNotchWaveformView: View {
             Canvas { context, size in
                 let w = size.width
                 guard w > 16 else { return }
-                let baseY: CGFloat = 2.5
+                let baseY: CGFloat = 2.8
                 let maxAmp: CGFloat = min(11.5, max(4.0, size.height - baseY - 3.5))
                 let samples = max(36, Int(w / 2.2))
 
@@ -314,8 +314,8 @@ public final class UnderNotchWaveformController {
         } else {
             x = rawX
         }
-        // Luminous seam hugs the outer bottom edge of the black notch tightly.
-        let y = (capsuleRect.minY - 14).rounded()
+        // Sit just below the notch bottom edge so core & mid glow strokes clear the bezel cleanly.
+        let y = (capsuleRect.minY - 17).rounded()
         let frame = CGRect(x: x, y: y, width: width, height: height)
 
         state.bars = bars
