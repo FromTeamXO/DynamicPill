@@ -162,4 +162,31 @@ struct MediaThemeTests {
             #expect(detected?.id == entry.expectedID, "Expected \(entry.expectedID) for host \(entry.host), got \(detected?.id ?? "nil")")
         }
     }
+
+    @Test("PlayerCommand.friendlyErrorMessage reports JS-from-Apple-Events guidance")
+    func friendlyErrorMessages() {
+        let chromeMsg = PlayerCommand.friendlyErrorMessage(code: 12, id: "com.google.Chrome")
+        #expect(chromeMsg.contains("Allow JavaScript from Apple Events"))
+
+        let safariMsg = PlayerCommand.friendlyErrorMessage(code: 8, id: "com.apple.Safari")
+        #expect(safariMsg.contains("Allow JavaScript from Apple Events"))
+    }
+
+    @Test("WorkspacePreferences persists notchViewStyle")
+    @MainActor
+    func notchViewStylePersistence() {
+        let suiteName = "com.dev.NotchIsland.tests.viewstyle.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = WorkspacePreferences(defaults: defaults)
+        #expect(prefs.notchViewStyle == .extended)
+
+        prefs.setNotchViewStyle(.compact)
+        #expect(prefs.notchViewStyle == .compact)
+
+        let reloaded = WorkspacePreferences(defaults: defaults)
+        #expect(reloaded.notchViewStyle == .compact)
+    }
 }

@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import ApplicationServices
+import Foundation
 
 enum PlayerCommand {
     // Use the same fixed-script runner as Music. macOS attributes the
@@ -117,16 +118,67 @@ enum PlayerCommand {
         """
     }
 
-    static func failure(_ source: String, id: String) -> String? {
-        let code = run(source)
-        if code == 0 { return nil }
-        if code == -1743 { return "Allow Dynamic Pill in Privacy & Security → Automation." }
+    enum MediaKey: Int32, Sendable {
+        case playPause = 16
+        case next = 17
+        case previous = 18
+    }
+
+    /// Posts a standard macOS HID system media key event (no private frameworks).
+    static func postMediaKey(_ key: MediaKey) {
+        let down = NSEvent.otherEvent(
+            with: .systemDefined,
+            location: .zero,
+            modifierFlags: NSEvent.ModifierFlags(rawValue: 0xA00),
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            subtype: 8,
+            data1: Int((key.rawValue << 16) | 0x0A00),
+            data2: -1
+        )
+        let up = NSEvent.otherEvent(
+            with: .systemDefined,
+            location: .zero,
+            modifierFlags: NSEvent.ModifierFlags(rawValue: 0xB00),
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            subtype: 8,
+            data1: Int((key.rawValue << 16) | 0x0B00),
+            data2: -1
+        )
+        down?.cgEvent?.post(tap: .cghidEventTap)
+        up?.cgEvent?.post(tap: .cghidEventTap)
+    }
+
+    static func friendlyErrorMessage(code: OSStatus, id: String) -> String {
+        if code == -1743 {
+            return "Allow Dynamic Pill in Privacy & Security → Automation."
+        }
         if code == 8 && id == "com.apple.Safari" {
             return "Safari blocked playback. Check Settings → Developer → Allow JavaScript from Apple Events."
         }
-        if code != -600 { return "Player command failed (\(code)). Check app automation permissions." }
-        if webPlayers.contains(id) { return "Select one media tab. Previous and next require available YouTube playlist controls." }
+        if code == 12 && webPlayers.contains(id) && id != "com.apple.Safari" {
+            return "Enable View → Developer → Allow JavaScript from Apple Events in the browser."
+        }
+        if code != -600 {
+            return "Player command failed (\(code)). Check app automation permissions."
+        }
+        if webPlayers.contains(id) {
+            return "Select one media tab. Previous and next require available YouTube playlist controls."
+        }
         return "Open the player and check its playback queue."
+    }
+
+    static func failureCode(_ source: String, id: String) -> (code: OSStatus, message: String?) {
+        let code = run(source)
+        if code == 0 { return (0, nil) }
+        return (code, friendlyErrorMessage(code: code, id: id))
+    }
+
+    static func failure(_ source: String, id: String) -> String? {
+        failureCode(source, id: id).message
     }
 }
 

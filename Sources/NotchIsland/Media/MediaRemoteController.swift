@@ -415,8 +415,23 @@ final class MediaRemoteController: ObservableObject {
     func applyTiming(_ timing: PlayerCommand.Timing, id: String, name: String) {
         let session = deck.sessions[id]
         if !timing.playing {
+            let isBrowserApp = PlayerCommand.isBrowser(id)
+            let isRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+            if !isBrowserApp && isRunning {
+                // Keep dedicated music app cards visible while paused in the background.
+                if var paused = session?.state {
+                    paused.isPlaying = false
+                    paused.playbackRate = 0
+                    paused.elapsedTime = timing.position
+                    if timing.duration > 0 { paused.duration = timing.duration }
+                    deck.update(paused, outputOnly: session?.outputOnly ?? false)
+                    publish()
+                }
+                return
+            }
             if session?.outputOnly == true && deck.held != id {
                 deck.remove(id)
+                activeHosts.removeValue(forKey: id)
                 publish()
             }
             return
@@ -451,7 +466,12 @@ final class MediaRemoteController: ObservableObject {
         }
         for id in Array(deck.sessions.keys) where id != PlaybackDeck.anonymous {
             let exited = NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-            if (exited && (id != remoteBundleID || PlayerCommand.isBrowser(id))) || (pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
+            let isBrowserApp = PlayerCommand.isBrowser(id)
+            if exited {
+                deck.remove(id)
+                independent.remove(id)
+                activeHosts.removeValue(forKey: id)
+            } else if isBrowserApp && pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id) {
                 deck.remove(id)
                 independent.remove(id)
                 activeHosts.removeValue(forKey: id)
@@ -954,13 +974,29 @@ final class MediaRemoteController: ObservableObject {
         pendingPlayer = id
         toggleHint = nil
         Task {
-            let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
+            let result = await Task.detached { PlayerCommand.failureCode(script, id: id) }.value
             pendingPlayer = nil
             sendingToggle = false
             lastProbe[id] = nil
             guard state.sourceBundleID == id else { return }
-            toggleHint = failure
-            if failure == nil { refreshNowPlaying() }
+            if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8) {
+                switch action {
+                case .next:
+                    PlayerCommand.postMediaKey(.next)
+                    toggleHint = nil
+                    refreshNowPlaying()
+                    return
+                case .previous:
+                    PlayerCommand.postMediaKey(.previous)
+                    toggleHint = nil
+                    refreshNowPlaying()
+                    return
+                case .seek, .jump:
+                    break
+                }
+            }
+            toggleHint = result.message
+            if result.message == nil { refreshNowPlaying() }
         }
         return true
     }
@@ -978,11 +1014,25 @@ final class MediaRemoteController: ObservableObject {
             toggleHint = nil
             pendingPlayer = id
             Task {
-                let failure = await Task.detached { PlayerCommand.failure(script, id: id) }.value
+                let result = await Task.detached { PlayerCommand.failureCode(script, id: id) }.value
                 sendingToggle = false
                 pendingPlayer = nil
-                guard failure == nil, let session = deck.sessions[id] else {
-                    if state.sourceBundleID == id { toggleHint = failure }
+                if PlayerCommand.isBrowser(id) && (result.code == 12 || result.code == 8) {
+                    PlayerCommand.postMediaKey(.playPause)
+                    if state.sourceBundleID == id {
+                        toggleHint = nil
+                    }
+                    if let session = deck.sessions[id] {
+                        var player = session.reading(at: Date())
+                        player.isPlaying = !pause
+                        player.playbackRate = pause ? 0 : 1
+                        deck.update(player, outputOnly: session.outputOnly)
+                        publish()
+                    }
+                    return
+                }
+                guard result.message == nil, let session = deck.sessions[id] else {
+                    if state.sourceBundleID == id { toggleHint = result.message }
                     return
                 }
                 if id == PlaybackDeck.spotify { deferSpotifyRefresh() }

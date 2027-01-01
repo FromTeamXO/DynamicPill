@@ -430,6 +430,17 @@ final class NotchOverlayHost: ActivityHost {
             }
             .store(in: &cancellables)
 
+        model.workspace.$notchViewStyle
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.stateMachine.isExpanded,
+                      let panel = self.expandedPanel,
+                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
+                self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
+            }
+            .store(in: &cancellables)
+
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncVisualizerTimer() }
@@ -678,12 +689,15 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo, animated: Bool = false) {
-        let panelWidth = CGFloat(model.workspace.panelWidth)
+        let isCompact = model.workspace.notchViewStyle == .compact
+        let panelWidth: CGFloat = isCompact ? 352 : CGFloat(model.workspace.panelWidth)
         let preferredHeight = CGFloat(model.workspace.panelHeight)
-        let lyricsOpen = model.selectedTab == .music
+        let lyricsOpen = !isCompact
+            && model.selectedTab == .music
             && model.lyricsEnabled
             && model.lyrics.isPanelOpen
             && model.media.currentPlatformTheme == nil
+        let platformExtra: CGFloat = (!isCompact && model.selectedTab == .music && model.media.currentPlatformTheme != nil) ? 44 : 0
         let lyricsExtra: CGFloat
         if lyricsOpen {
             if case .loaded(let track) = model.lyrics.phase, !track.isEmpty, !track.instrumental {
@@ -698,7 +712,12 @@ final class NotchOverlayHost: ActivityHost {
         let hosting = panel.contentView as? NSHostingView<AnyView>
         hosting?.layoutSubtreeIfNeeded()
         let fittedHeight = hosting?.fittingSize.height ?? 0
-        let targetHeight = min(max(max(fittedHeight, preferredHeight + lyricsExtra), 190), maxHeight)
+        let targetHeight: CGFloat
+        if isCompact {
+            targetHeight = min(max(fittedHeight, 56), 140)
+        } else {
+            targetHeight = min(max(max(fittedHeight, preferredHeight + lyricsExtra + platformExtra), 190), maxHeight)
+        }
         let panelSize = CGSize(width: panelWidth, height: targetHeight)
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
@@ -849,6 +868,22 @@ private struct ResizableExpandedPanelView: View {
     }
 
     var body: some View {
+        if workspace.notchViewStyle == .compact {
+            CompactPillBarView(
+                model: model,
+                levels: levels,
+                onExpandExtended: {
+                    workspace.setNotchViewStyle(.extended)
+                },
+                onOpenTab: { tab in
+                    model.selectTab(tab)
+                    workspace.setNotchViewStyle(.extended)
+                }
+            )
+            .opacity(revealState.isRevealed ? 1 : 0)
+            .scaleEffect(x: revealState.isRevealed ? 1 : 0.91, y: revealState.isRevealed ? 1 : 0.85, anchor: .top)
+            .offset(y: revealState.isRevealed ? 0 : -8)
+        } else {
         let width = CGFloat(workspace.panelWidth)
         let minHeight = CGFloat(workspace.panelHeight)
         ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray, onCloseHost: onCloseHost)
@@ -885,6 +920,7 @@ private struct ResizableExpandedPanelView: View {
                     .help("Drag to resize panel")
                     .accessibilityLabel("Resize panel")
             }
+        }
     }
 }
 

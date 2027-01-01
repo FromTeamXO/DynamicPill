@@ -1170,29 +1170,39 @@ private struct PlayerSection: View {
                         Text("Speed")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.55))
+                            .fixedSize()
                         Spacer(minLength: 4)
                         ForEach(MediaPlatformTheme.supportedSpeeds, id: \.self) { rate in
                             let selected = abs(mediaController.playbackSpeed - rate) < 0.01
-                            let label = rate == 1.0 ? "1×" : (rate == 2.0 ? "2×" : String(format: "%.2g×", rate))
+                            let label: String = {
+                                if rate == 0.5 { return "0.5×" }
+                                if rate == 1.0 { return "1×" }
+                                if rate == 1.25 { return "1.25×" }
+                                if rate == 1.5 { return "1.5×" }
+                                if rate == 2.0 { return "2×" }
+                                return String(format: "%.2g×", rate)
+                            }()
                             Button {
                                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
                                 mediaController.setPlaybackSpeed(rate)
                             } label: {
                                 Text(label)
-                                    .font(.system(size: 9.5, weight: selected ? .bold : .medium, design: .monospaced))
-                                    .foregroundStyle(selected ? .white : .white.opacity(0.68))
+                                    .font(.system(size: 10.5, weight: selected ? .bold : .medium, design: .rounded))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundStyle(selected ? .white : .white.opacity(0.72))
                                     .padding(.horizontal, 6.5)
                                     .padding(.vertical, 3)
                                     .background(
                                         Capsule(style: .continuous)
-                                            .fill(selected ? platform.primaryColor.opacity(0.85) : Color.white.opacity(0.08))
+                                            .fill(selected ? platform.primaryColor.opacity(0.88) : Color.white.opacity(0.08))
                                     )
                             }
                             .buttonStyle(PressStyle())
                             .focusEffectDisabled()
                         }
                     }
-                    .padding(.top, 2)
+                    .padding(.top, 1)
                 }
                 ZStack {
                     // Keep the 5 transport buttons dead-centered inside the card.
@@ -1867,6 +1877,193 @@ private struct FileSection: View {
     }
 
 }
+struct CompactPillBarView: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var levels: MusicLevels
+    let onExpandExtended: () -> Void
+    let onOpenTab: (ActivityTab) -> Void
+
+    @State private var showPinnedApps = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                    onOpenTab(.music)
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.0, green: 0.94, blue: 1.0),
+                                        Color(red: 0.55, green: 0.36, blue: 0.96)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        Image(systemName: model.media.state.isPlaying ? "waveform" : "music.note")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 30, height: 30)
+                    .shadow(color: Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.35), radius: 5)
+                }
+                .buttonStyle(PressStyle())
+                .help("Open Music")
+
+                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18)
+
+                Button {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+                    model.media.toggleFavorite()
+                } label: {
+                    Image(systemName: model.media.isCurrentTrackFavorited ? "heart.fill" : "heart")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.pink)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(PressStyle())
+                .help("Favorite current track")
+
+                Button {
+                    onOpenTab(.fileTray)
+                } label: {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.cyan)
+                        .frame(width: 26, height: 26)
+                        .overlay(alignment: .topTrailing) {
+                            if !model.tray.items.isEmpty {
+                                Circle().fill(.cyan).frame(width: 6, height: 6).offset(x: 1, y: 1)
+                            }
+                        }
+                }
+                .buttonStyle(PressStyle())
+                .help("Open File Tray")
+
+                Button {
+                    onOpenTab(.music)
+                } label: {
+                    Image(systemName: model.compact.headphone?.symbol ?? "airpodspro")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.mint)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(PressStyle())
+                .help(model.compact.headphone.map { "\($0.name) connected" } ?? "Bluetooth Audio")
+
+                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18)
+
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78)) {
+                        showPinnedApps.toggle()
+                    }
+                } label: {
+                    Image(systemName: "square.grid.2x2.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(showPinnedApps ? Color.cyan : Color.orange)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(PressStyle())
+                .help("Pinned Apps Hub")
+
+                Button {
+                    model.pickColor()
+                } label: {
+                    Image(systemName: "eyedropper")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.65, green: 0.45, blue: 1.0))
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(PressStyle())
+                .help("Pick Color (#HEX)")
+
+                Spacer(minLength: 2)
+
+                Button(action: onExpandExtended) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .frame(width: 24, height: 24)
+                        .background(Color.white.opacity(0.10), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .help("Switch to Extended View")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 48)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color(red: 0.06, green: 0.07, blue: 0.11).opacity(0.96))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.0, green: 0.94, blue: 1.0),
+                                Color(red: 0.55, green: 0.36, blue: 0.96),
+                                Color(red: 1.0, green: 0.18, blue: 0.58)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        lineWidth: 1.15
+                    )
+            )
+
+            if showPinnedApps {
+                Group {
+                    if model.snippets.pinnedApps.isEmpty {
+                        Text("Add pinned apps in Settings → Utilities")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(model.snippets.pinnedApps) { app in
+                                    Button {
+                                        model.snippets.openApp(app)
+                                    } label: {
+                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fit)
+                                            .frame(width: 28, height: 28)
+                                    }
+                                    .buttonStyle(PressStyle())
+                                    .help("Open \(app.name)")
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(red: 0.07, green: 0.08, blue: 0.12).opacity(0.94))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(.white.opacity(0.14), lineWidth: 0.7)
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(width: 352)
+        .environment(\.colorScheme, .dark)
+        .focusEffectDisabled()
+    }
+}
+
 private struct PinnedAppIconButton: View {
     let app: PinnedApp
     let action: () -> Void
