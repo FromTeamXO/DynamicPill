@@ -1,0 +1,511 @@
+import AppKit
+import Combine
+import os
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+protocol ActivityHost: AnyObject {
+    func start()
+    func stop()
+    func showPanel(tab: ActivityTab?)
+    func hidePanel()
+    func togglePanel()
+    func primaryAnchorScreen() -> NSScreen?
+}
+
+private final class NotchCapsulePanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class NotchExpandedPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class NotchOverlayHost: ActivityHost {
+    private let model: ActivityModel
+    private let levels: MusicLevels
+    private let powerLifecycle: SystemPowerLifecycle
+    private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
+    private var expandedPanel: NotchExpandedPanel?
+    private var expandedDisplayID: UInt32?
+    private var cancellables = Set<AnyCancellable>()
+    private var outsideClickMonitor: Any?
+    private var keyMonitor: Any?
+    private var isStarted = false
+    private var isFullscreenHidden = false
+
+    init(model: ActivityModel, levels: MusicLevels, powerLifecycle: SystemPowerLifecycle) {
+        self.model = model
+        self.levels = levels
+        self.powerLifecycle = powerLifecycle
+    }
+
+    func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        bindObservers()
+        rebuildCapsules()
+    }
+
+    func stop() {
+        guard isStarted else { return }
+        isStarted = false
+        hidePanel()
+        for panel in capsulePanels.values {
+            panel.orderOut(nil)
+        }
+        capsulePanels.removeAll()
+        cancellables.removeAll()
+    }
+
+    func primaryAnchorScreen() -> NSScreen? {
+        let displays = DisplayResolver.connectedDisplays()
+        let resolved = DisplayResolver.resolve(
+            displays: displays,
+            selection: model.workspace.displaySelection,
+            preferredID: model.workspace.preferredDisplayID
+        )
+        if let first = resolved.first, let screen = DisplayResolver.screen(for: first.id) {
+            return screen
+        }
+        return NSScreen.main ?? NSScreen.screens.first
+    }
+
+    func showPanel(tab: ActivityTab?) {
+        if let tab {
+            model.selectTab(tab)
+        }
+        let targetDisplay = resolveTargetDisplay(for: expandedDisplayID)
+        guard let targetDisplay else { return }
+        expandedDisplayID = targetDisplay.id
+
+        let panel = ensureExpandedPanel()
+        let panelWidth: CGFloat = 392
+        let hosting = panel.contentView as? NSHostingView<AnyView>
+        hosting?.layoutSubtreeIfNeeded()
+        let measuredHeight = max(220, min(680, hosting?.fittingSize.height ?? 340))
+        let panelSize = CGSize(width: panelWidth, height: measuredHeight)
+        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
+            ?? DisplayResolver.anchorRect(for: targetDisplay, capsuleSize: capsuleSize(for: targetDisplay))
+        let origin = DisplayResolver.expandedPanelOrigin(
+            for: targetDisplay,
+            anchorRect: capsuleRect,
+            panelSize: panelSize
+        )
+        panel.setFrame(CGRect(origin: origin, size: panelSize), display: true)
+        panel.makeKeyAndOrderFront(nil)
+        model.media.panelVisible = true
+        installPanelMonitors()
+    }
+
+    func hidePanel() {
+        expandedPanel?.orderOut(nil)
+        model.media.panelVisible = false
+        model.collapseSubpanels()
+        removePanelMonitors()
+    }
+
+    func togglePanel() {
+        if expandedPanel?.isVisible == true {
+            hidePanel()
+        } else {
+            showPanel(tab: nil)
+        }
+    }
+
+    func handlePowerSuspended(_ suspended: Bool) {
+        guard isStarted else { return }
+        if suspended {
+            hidePanel()
+            for panel in capsulePanels.values { panel.orderOut(nil) }
+        } else {
+            rebuildCapsules()
+        }
+    }
+
+    private func bindObservers() {
+        let nc = NotificationCenter.default
+        nc.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.rebuildCapsules() }
+            .store(in: &cancellables)
+
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateFullscreenVisibility() }
+            .store(in: &cancellables)
+
+        model.workspace.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.rebuildCapsules()
+                self?.updateFullscreenVisibility()
+            }
+            .store(in: &cancellables)
+
+        model.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.repositionCapsules()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func resolveTargetDisplay(for preferredID: UInt32?) -> DisplayInfo? {
+        let displays = DisplayResolver.connectedDisplays()
+        if let preferredID, let exact = displays.first(where: { $0.id == preferredID }) {
+            return exact
+        }
+        return DisplayResolver.resolve(
+            displays: displays,
+            selection: model.workspace.displaySelection,
+            preferredID: model.workspace.preferredDisplayID
+        ).first
+    }
+
+    private func capsuleSize(for display: DisplayInfo) -> CGSize {
+        let active = WorkspaceActionRegistry.activeModules(for: model)
+        let visible = model.workspace.visibleCompactModules(active: active, maxCount: 4)
+        let baseWidth: CGFloat = display.hasNotch ? max(210, (display.notchWidth ?? 180) + 56) : 168
+        let extraWidth: CGFloat = CGFloat(max(0, visible.count - 1)) * 28
+        let width = min(baseWidth + extraWidth, 340)
+        let height: CGFloat = display.hasNotch ? max(32, display.safeAreaTop) : 34
+        return CGSize(width: width, height: height)
+    }
+
+    private func rebuildCapsules() {
+        guard isStarted else { return }
+        let displays = DisplayResolver.connectedDisplays()
+        let targets = DisplayResolver.resolve(
+            displays: displays,
+            selection: model.workspace.displaySelection,
+            preferredID: model.workspace.preferredDisplayID
+        )
+        let targetIDs = Set(targets.map(\.id))
+
+        for (id, panel) in capsulePanels where !targetIDs.contains(id) {
+            panel.orderOut(nil)
+            capsulePanels.removeValue(forKey: id)
+        }
+
+        for display in targets {
+            let panel = capsulePanels[display.id] ?? makeCapsulePanel(for: display)
+            capsulePanels[display.id] = panel
+            let rect = DisplayResolver.anchorRect(for: display, capsuleSize: capsuleSize(for: display))
+            panel.setFrame(rect, display: true)
+            if !isFullscreenHidden && !powerLifecycle.isSuspended {
+                panel.orderFrontRegardless()
+            }
+        }
+        updateFullscreenVisibility()
+    }
+
+    private func repositionCapsules() {
+        guard isStarted else { return }
+        let displays = DisplayResolver.connectedDisplays()
+        for (id, panel) in capsulePanels {
+            guard let display = displays.first(where: { $0.id == id }) else { continue }
+            let rect = DisplayResolver.anchorRect(for: display, capsuleSize: capsuleSize(for: display))
+            if panel.frame != rect {
+                panel.setFrame(rect, display: true)
+            }
+        }
+    }
+
+    private func updateFullscreenVisibility() {
+        guard isStarted else { return }
+        let shouldHide = model.workspace.hideInFullscreen && FullscreenDetector.isMenuBarHiddenForFullscreen()
+        isFullscreenHidden = shouldHide
+        model.isFullscreenHidden = shouldHide
+        for panel in capsulePanels.values {
+            if shouldHide || powerLifecycle.isSuspended {
+                panel.orderOut(nil)
+            } else {
+                panel.orderFrontRegardless()
+            }
+        }
+    }
+
+    private func makeCapsulePanel(for display: DisplayInfo) -> NotchCapsulePanel {
+        let panel = NotchCapsulePanel(
+            contentRect: DisplayResolver.anchorRect(for: display, capsuleSize: capsuleSize(for: display)),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = !display.hasNotch
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+
+        let view = NotchCapsuleView(
+            model: model,
+            levels: levels,
+            hasNotch: display.hasNotch,
+            onToggle: { [weak self] in
+                guard let self else { return }
+                self.expandedDisplayID = display.id
+                self.togglePanel()
+            },
+            onDropURLs: { [weak self] urls in
+                guard let self else { return }
+                _ = self.model.tray.addFiles(urls: urls)
+                self.expandedDisplayID = display.id
+                self.showPanel(tab: .fileTray)
+            }
+        )
+        panel.contentView = NSHostingView(rootView: view)
+        return panel
+    }
+
+    private func ensureExpandedPanel() -> NotchExpandedPanel {
+        if let expandedPanel { return expandedPanel }
+        let panel = NotchExpandedPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 392, height: 340),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
+
+        let root = ActivityPanel(
+            model: model,
+            levels: levels,
+            pinTray: { [weak self] in self?.keepPanelPinned(true) }
+        )
+        panel.contentView = NSHostingView(rootView: AnyView(root))
+        self.expandedPanel = panel
+        return panel
+    }
+
+    private func keepPanelPinned(_ pinned: Bool) {
+        guard let panel = expandedPanel else { return }
+        if pinned {
+            panel.level = .floating
+            panel.collectionBehavior = [.moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
+        } else {
+            panel.level = .popUpMenu
+            panel.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
+        }
+    }
+
+    private func installPanelMonitors() {
+        removePanelMonitors()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let panel = self.expandedPanel, panel.isVisible else { return }
+                let mouse = NSEvent.mouseLocation
+                if panel.frame.contains(mouse) { return }
+                if self.capsulePanels.values.contains(where: { $0.frame.contains(mouse) }) { return }
+                self.hidePanel()
+            }
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.expandedPanel?.isVisible == true else { return event }
+            if event.keyCode == 53 { // Escape
+                self.hidePanel()
+                return nil
+            }
+            if event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "v" {
+                if self.model.selectedTab == .fileTray {
+                    self.model.tray.pasteFromClipboard()
+                    return nil
+                }
+            }
+            return event
+        }
+    }
+
+    private func removePanelMonitors() {
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+            self.outsideClickMonitor = nil
+        }
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+}
+
+private struct NotchCapsuleView: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var levels: MusicLevels
+    let hasNotch: Bool
+    let onToggle: () -> Void
+    let onDropURLs: ([URL]) -> Void
+
+    @State private var isDropTargeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let active = WorkspaceActionRegistry.activeModules(for: model)
+        let visible = model.workspace.visibleCompactModules(active: active, maxCount: 4)
+        let overflowCount = max(0, model.workspace.visibleCompactModules(active: active).count - visible.count)
+
+        HStack(spacing: 8) {
+            if let notice = model.compact.notice,
+               model.workspace.shouldShowTransientAlert(
+                   for: .systemHUD,
+                   isFullscreenHidden: model.isFullscreenHidden,
+                   isDragActive: model.isDragActive,
+                   isCommandEntryActive: model.isCommandEntryActive
+               ) {
+                Image(systemName: notice.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(notice.color)
+                if !notice.text.isEmpty {
+                    Text(notice.text)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+            } else if visible.isEmpty {
+                Circle()
+                    .fill(.white.opacity(0.42))
+                    .frame(width: 6, height: 6)
+                Text("Dynamic Pill")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
+            } else {
+                ForEach(visible, id: \.self) { id in
+                    indicator(for: id, isActive: active.contains(id))
+                }
+                if overflowCount > 0 {
+                    Text("+\(overflowCount)")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            Group {
+                if hasNotch {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 14,
+                        bottomTrailingRadius: 14,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                    .fill(.black)
+                } else {
+                    Capsule(style: .continuous)
+                        .fill(.black.opacity(0.92))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(.white.opacity(isDropTargeted ? 0.65 : 0.16), lineWidth: isDropTargeted ? 1.5 : 0.7)
+                        )
+                }
+            }
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { onToggle() }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            model.isDragActive = true
+            guard !providers.isEmpty else {
+                model.isDragActive = false
+                return false
+            }
+            let group = DispatchGroup()
+            let collected = OSAllocatedUnfairLock(initialState: [URL?](repeating: nil, count: providers.count))
+            for (index, provider) in providers.enumerated() {
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
+                    collected.withLock { $0[index] = url }
+                }
+            }
+            group.notify(queue: .main) {
+                let urls = collected.withLock { $0.compactMap { $0 } }
+                MainActor.assumeIsolated {
+                    model.isDragActive = false
+                    if !urls.isEmpty {
+                        onDropURLs(urls)
+                    }
+                }
+            }
+            return true
+        }
+        .onChange(of: isDropTargeted) { _, targeted in
+            model.isDragActive = targeted
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(visible.isEmpty ? "Dynamic Pill" : visible.map(\.title).joined(separator: ", "))
+        .accessibilityHint("Click to open the Dynamic Pill workspace")
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: visible)
+    }
+
+    @ViewBuilder
+    private func indicator(for id: WorkspaceModuleID, isActive: Bool) -> some View {
+        switch id {
+        case .music:
+            HStack(spacing: 4) {
+                Image(systemName: isActive ? "waveform" : "music.note")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isActive ? model.media.state.accentColor : .white.opacity(0.65))
+                if model.workspace.compactLayout == .singleMain, isActive, !model.media.state.title.isEmpty {
+                    Text(model.media.state.title)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                }
+            }
+        case .clock:
+            HStack(spacing: 3) {
+                Image(systemName: "timer")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isActive ? .orange : .white.opacity(0.65))
+                if let text = model.clock.current?.text {
+                    Text(text)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                }
+            }
+        case .fileTray:
+            HStack(spacing: 3) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isActive ? .cyan : .white.opacity(0.65))
+                if !model.tray.items.isEmpty {
+                    Text("\(model.tray.items.count)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+            }
+        case .power:
+            HStack(spacing: 3) {
+                Image(systemName: model.battery.onExternalPower ? "battery.100.bolt" : "battery.75")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(model.battery.percentage <= 20 ? .red : .green)
+                if model.battery.hasBattery {
+                    Text("\(model.battery.percentage)%")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+            }
+        case .lyrics:
+            Image(systemName: "quote.bubble.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(isActive ? .mint : .white.opacity(0.65))
+        case .systemHUD:
+            Image(systemName: "speaker.wave.2.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+        }
+    }
+}

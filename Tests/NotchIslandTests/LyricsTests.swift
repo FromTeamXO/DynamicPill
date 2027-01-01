@@ -1260,7 +1260,7 @@ private final class LyricsStub: URLProtocol, @unchecked Sendable {
     let terms = LRCLIBClient.searchTerms(title: "Song (Live) [feat. Guest]", artist: "Artist & Guest")
     #expect(terms.0 == "Song (Live)")
     #expect(terms.1 == "Artist")
-    #expect(ActivityTab.allCases == [.music, .fileTray])
+    #expect(ActivityTab.allCases == [.music, .fileTray, .clock])
 }
 
 @MainActor

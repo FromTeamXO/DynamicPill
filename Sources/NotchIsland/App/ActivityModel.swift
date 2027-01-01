@@ -5,6 +5,7 @@ import SwiftUI
 enum ActivityTab: String, CaseIterable, Identifiable {
     case music
     case fileTray
+    case clock
 
     var id: String { rawValue }
 
@@ -12,6 +13,7 @@ enum ActivityTab: String, CaseIterable, Identifiable {
         switch self {
         case .music: return "Music"
         case .fileTray: return "File Tray"
+        case .clock: return "Clock"
         }
     }
 
@@ -19,6 +21,24 @@ enum ActivityTab: String, CaseIterable, Identifiable {
         switch self {
         case .music: return "music.note"
         case .fileTray: return "tray.and.arrow.down"
+        case .clock: return "timer"
+        }
+    }
+
+    var moduleID: WorkspaceModuleID {
+        switch self {
+        case .music: return .music
+        case .fileTray: return .fileTray
+        case .clock: return .clock
+        }
+    }
+
+    init?(moduleID: WorkspaceModuleID) {
+        switch moduleID {
+        case .music: self = .music
+        case .fileTray: self = .fileTray
+        case .clock: self = .clock
+        default: return nil
         }
     }
 }
@@ -32,12 +52,17 @@ final class ActivityModel: ObservableObject {
     let tray: DropTrayManager
     let battery = BatteryMonitor()
     let clock = ClockActivity()
+    let clockControls = ClockControls()
     let hud = SystemHUDMonitor()
     let updater: UpdateManager
+    let workspace: WorkspacePreferences
     @Published private(set) var compact = PillState()
     @Published var selectedTab: ActivityTab = .music
     @Published var showSettings = false
     @Published var showBattery = false
+    @Published var isFullscreenHidden = false
+    @Published var isDragActive = false
+    @Published var isCommandEntryActive = false
     private var cancellables = Set<AnyCancellable>()
     let buds = GalaxyBuds()
     private var headphoneMonitor: HeadphoneMonitor?
@@ -62,30 +87,45 @@ final class ActivityModel: ObservableObject {
         self.lyrics = LyricsController(media: media)
         self.receipts = AirDropReceipts(defaults: defaults)
         self.updater = UpdateManager(defaults: defaults, startAutoCheck: defaults != nil)
-        alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? false
+        self.workspace = WorkspacePreferences(defaults: defaults)
+        alwaysShowBattery = defaults?.bool(forKey: "alwaysShowBattery") ?? workspace.alwaysShow(.power)
         if let defaults, defaults.object(forKey: "lyricsEnabled") != nil {
             lyricsEnabled = defaults.bool(forKey: "lyricsEnabled")
         } else {
-            lyricsEnabled = true
+            lyricsEnabled = workspace.isEnabled(.lyrics)
         }
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
 
         for updates in [clock.objectWillChange, media.objectWillChange,
                         airDrop.objectWillChange, receipts.objectWillChange, battery.objectWillChange,
-                        updater.objectWillChange] {
+                        updater.objectWillChange, workspace.objectWillChange, clockControls.objectWillChange] {
             updates.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
         }
         battery.$peekEvent.compactMap { $0 }.sink { [weak self] event in
+            guard let self else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .power,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
             switch event.kind {
             case .charging, .full:
-                self?.showBatteryBanner(.init(kind: .connected, percentage: event.percentage), seconds: 2.4)
+                self.showBatteryBanner(.init(kind: .connected, percentage: event.percentage), seconds: 2.4)
             case .unplugged:
-                self?.showBatteryBanner(.init(kind: .disconnected, percentage: event.percentage), seconds: 1.9)
+                self.showBatteryBanner(.init(kind: .disconnected, percentage: event.percentage), seconds: 1.9)
             case .low:
-                self?.show(BriefStatus(symbol: "bolt.fill", text: "", color: .red), seconds: 3)
+                self.show(BriefStatus(symbol: "bolt.fill", text: "", color: .red), seconds: 3)
             }
         }.store(in: &cancellables)
         hud.$activeHUD.compactMap { $0 }.sink { [weak self] hud in
+            guard let self else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .systemHUD,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
             let status: BriefStatus
             switch hud {
             case let .volume(value, muted):
@@ -94,7 +134,7 @@ final class ActivityModel: ObservableObject {
             case .brightness(let value):
                 status = BriefStatus(symbol: "sun.max.fill", text: "\(Int((value * 100).rounded()))%", color: .yellow)
             }
-            self?.show(status, seconds: 1.6)
+            self.show(status, seconds: 1.6)
         }.store(in: &cancellables)
         if defaults != nil {
             buds.received = { [weak self] name, value in
@@ -145,12 +185,14 @@ final class ActivityModel: ObservableObject {
     func setIdleBattery(_ enabled: Bool) {
         alwaysShowBattery = enabled
         defaults?.set(enabled, forKey: "alwaysShowBattery")
+        workspace.setAlwaysShow(enabled, for: .power)
         refresh()
     }
 
     func setLyricsEnabled(_ enabled: Bool) {
         lyricsEnabled = enabled
         defaults?.set(enabled, forKey: "lyricsEnabled")
+        workspace.setEnabled(enabled, for: .lyrics)
         if !enabled {
             closeLyrics()
         }

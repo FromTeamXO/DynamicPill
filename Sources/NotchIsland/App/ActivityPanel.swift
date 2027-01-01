@@ -269,6 +269,13 @@ struct ActivityPanel: View {
                             .background { tabCardBackground }
                             .id("tab-fileTray")
                             .transition(tabTransition)
+
+                    case .clock:
+                        ClockSection(clock: model.clock, controls: model.clockControls)
+                            .padding(14)
+                            .background { tabCardBackground }
+                            .id("tab-clock")
+                            .transition(tabTransition)
                     }
                 }
                 .clipped()
@@ -333,8 +340,13 @@ struct ActivityPanel: View {
             .overlay(cardShape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6))
     }
 
+    private var availableTabs: [ActivityTab] {
+        let configured = model.workspace.orderedEnabledTabModules().compactMap { ActivityTab(moduleID: $0) }
+        return configured.isEmpty ? [.music] : configured
+    }
+
     private var tabBar: some View {
-        let tabs = ActivityTab.allCases
+        let tabs = availableTabs
         let count = CGFloat(tabs.count)
         let selectedIndex = CGFloat(tabs.firstIndex(of: model.selectedTab) ?? 0)
 
@@ -441,6 +453,8 @@ struct ActivityPanel: View {
             return media.state.isPlaying && media.state.hasMedia ? media.state.accentColor : nil
         case .fileTray:
             return (!tray.items.isEmpty || airDrop.status != nil) ? .cyan : nil
+        case .clock:
+            return model.clock.current != nil ? .orange : nil
         }
     }
 
@@ -487,6 +501,8 @@ private struct ActivitySettings: View {
                 Text("Checks transfer metadata on new files in Downloads.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
+            Divider()
+            WorkspaceSettingsSection(workspace: model.workspace, model: model)
             Divider()
             GestureSettings()
             Divider()
@@ -1503,6 +1519,212 @@ private struct SharePickerButton: NSViewRepresentable {
         @MainActor @objc func openPicker(_ sender: NSButton) {
             let picker = NSSharingServicePicker(items: [url])
             picker.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        }
+    }
+}
+
+private struct ClockSection: View {
+    @ObservedObject var clock: ClockActivity
+    @ObservedObject var controls: ClockControls
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: clock.current?.stopwatch == true ? "stopwatch.fill" : "timer")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(clock.current?.text ?? "No active timer")
+                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                    Text(statusSubtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let current = clock.current, !current.stopwatch {
+                    Button(current.paused ? "Resume" : "Pause") {
+                        controls.perform(current.paused ? .resume : .pause, clock: clock)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+                    .disabled(controls.busy)
+
+                    Button("Reset") {
+                        controls.perform(.reset, clock: clock)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(controls.busy)
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach([5, 15, 25], id: \.self) { mins in
+                    Button("\(mins)m") {
+                        controls.perform(.start(mins), clock: clock)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(controls.busy)
+                    .accessibilityLabel("Start \(mins)-minute timer")
+                }
+                Spacer()
+                Button("Open Clock") {
+                    controls.openClockApp()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11))
+            }
+
+            if let message = controls.message, !message.isEmpty {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange.opacity(0.9))
+            }
+            if controls.needsAccessibility {
+                Button("Allow Accessibility for Clock controls…") {
+                    controls.openAccessibilitySettings()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11))
+            }
+        }
+    }
+
+    private var statusSubtitle: String {
+        guard let current = clock.current else { return "Start a quick timer using Apple Clock" }
+        if current.stopwatch { return "Stopwatch running" }
+        return current.paused ? "Paused" : "Running"
+    }
+}
+
+private struct WorkspaceSettingsSection: View {
+    @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var model: ActivityModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Workspace")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Picker("Presentation", selection: Binding(
+                get: { workspace.presentationMode },
+                set: { workspace.setPresentationMode($0) }
+            )) {
+                ForEach(PresentationMode.allCases) { mode in
+                    Text(mode.shortTitle).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Picker("Compact layout", selection: Binding(
+                get: { workspace.compactLayout },
+                set: { workspace.setCompactLayout($0) }
+            )) {
+                ForEach(CompactLayoutMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+
+            Picker("Ordering", selection: Binding(
+                get: { workspace.orderMode },
+                set: { workspace.setOrderMode($0) }
+            )) {
+                ForEach(ActivityOrderMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+
+            Picker("Displays", selection: Binding(
+                get: { workspace.displaySelection },
+                set: { mode in
+                    workspace.setDisplaySelection(mode)
+                    if mode == .specific && workspace.preferredDisplayID == nil {
+                        workspace.setPreferredDisplayID(DisplayResolver.connectedDisplays().first?.id)
+                    }
+                }
+            )) {
+                ForEach(DisplaySelectionMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+
+            if workspace.displaySelection == .specific {
+                let displays = DisplayResolver.connectedDisplays()
+                if !displays.isEmpty {
+                    Picker("Target screen", selection: Binding(
+                        get: { workspace.preferredDisplayID ?? displays[0].id },
+                        set: { workspace.setPreferredDisplayID($0) }
+                    )) {
+                        ForEach(displays) { display in
+                            Text(display.hasNotch ? "\(display.name) (Notch)" : display.name).tag(display.id)
+                        }
+                    }
+                }
+            }
+
+            Toggle("Hide capsule in fullscreen apps", isOn: Binding(
+                get: { workspace.hideInFullscreen },
+                set: { workspace.setHideInFullscreen($0) }
+            ))
+
+            HStack {
+                Text("Command palette")
+                Spacer()
+                Text(workspace.commandPaletteShortcut.displayString)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                let isPriority = workspace.orderMode == .automaticPriority
+                let list = isPriority ? workspace.automaticPriorityOrder : workspace.fixedOrder
+                Text(isPriority ? "Modules (Priority Order)" : "Modules (Fixed Order)")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                ForEach(Array(list.enumerated()), id: \.element) { index, id in
+                    HStack(spacing: 6) {
+                        Toggle(isOn: Binding(
+                            get: { workspace.isEnabled(id) },
+                            set: { enabled in
+                                workspace.setEnabled(enabled, for: id)
+                                if id == .lyrics { model.setLyricsEnabled(enabled) }
+                            }
+                        )) {
+                            Label(id.title, systemImage: id.symbol)
+                                .font(.system(size: 11))
+                        }
+                        Spacer()
+                        Button(workspace.alwaysShow(id) ? "Pinned" : "Auto") {
+                            workspace.setAlwaysShow(!workspace.alwaysShow(id), for: id)
+                            if id == .power { model.setIdleBattery(workspace.alwaysShow(.power)) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Toggle Always show when inactive")
+
+                        Button {
+                            workspace.moveModule(id, offset: -1, inPriorityOrder: isPriority)
+                        } label: { Image(systemName: "chevron.up").font(.system(size: 9)) }
+                        .buttonStyle(.plain)
+                        .disabled(index == 0)
+                        .accessibilityLabel("Move \(id.title) up")
+
+                        Button {
+                            workspace.moveModule(id, offset: 1, inPriorityOrder: isPriority)
+                        } label: { Image(systemName: "chevron.down").font(.system(size: 9)) }
+                        .buttonStyle(.plain)
+                        .disabled(index == list.count - 1)
+                        .accessibilityLabel("Move \(id.title) down")
+                    }
+                }
+            }
         }
     }
 }

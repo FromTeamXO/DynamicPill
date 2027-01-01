@@ -1,0 +1,447 @@
+import AppKit
+import Foundation
+
+public struct WorkspaceModuleDescriptor: Identifiable, Equatable, Sendable {
+    public let id: WorkspaceModuleID
+    public let title: String
+    public let symbol: String
+    public let isEnabled: Bool
+    public let isActive: Bool
+    public let isAvailable: Bool
+    public let unavailableReason: String?
+    public let compactSummary: String?
+
+    public init(
+        id: WorkspaceModuleID,
+        title: String,
+        symbol: String,
+        isEnabled: Bool,
+        isActive: Bool,
+        isAvailable: Bool = true,
+        unavailableReason: String? = nil,
+        compactSummary: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.isEnabled = isEnabled
+        self.isActive = isActive
+        self.isAvailable = isAvailable
+        self.unavailableReason = unavailableReason
+        self.compactSummary = compactSummary
+    }
+}
+
+@MainActor
+public struct WorkspaceAction: Identifiable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let moduleID: WorkspaceModuleID?
+    public let keywords: [String]
+    public let systemImage: String
+    public let isEnabled: Bool
+    public let disabledReason: String?
+    public let handler: @MainActor () -> Void
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        moduleID: WorkspaceModuleID? = nil,
+        keywords: [String] = [],
+        systemImage: String,
+        isEnabled: Bool = true,
+        disabledReason: String? = nil,
+        handler: @escaping @MainActor () -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.moduleID = moduleID
+        self.keywords = keywords
+        self.systemImage = systemImage
+        self.isEnabled = isEnabled
+        self.disabledReason = disabledReason
+        self.handler = handler
+    }
+
+    public func matches(query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return true }
+        let terms = trimmed.split(separator: " ").map(String.init)
+        let haystack = ([title, subtitle ?? "", moduleID?.title ?? ""] + keywords)
+            .joined(separator: " ")
+            .lowercased()
+        return terms.allSatisfy { haystack.contains($0) }
+    }
+}
+
+@MainActor
+enum WorkspaceActionRegistry {
+    struct HostCallbacks {
+        var openPanel: () -> Void
+        var openTab: (ActivityTab) -> Void
+        var openSettings: () -> Void
+        var openBattery: () -> Void
+
+        init(
+            openPanel: @escaping () -> Void = {},
+            openTab: @escaping (ActivityTab) -> Void = { _ in },
+            openSettings: @escaping () -> Void = {},
+            openBattery: @escaping () -> Void = {}
+        ) {
+            self.openPanel = openPanel
+            self.openTab = openTab
+            self.openSettings = openSettings
+            self.openBattery = openBattery
+        }
+    }
+
+    static func activeModules(for model: ActivityModel) -> Set<WorkspaceModuleID> {
+        var active = Set<WorkspaceModuleID>()
+        if model.media.state.isPlaying && model.media.state.hasMedia {
+            active.insert(.music)
+        }
+        if model.lyrics.isPanelOpen {
+            active.insert(.lyrics)
+        }
+        if model.airDrop.status != nil || model.receipts.latest != nil || !model.tray.items.isEmpty {
+            active.insert(.fileTray)
+        }
+        if model.battery.hasBattery && (model.battery.onExternalPower || model.battery.percentage <= 20) {
+            active.insert(.power)
+        }
+        if model.clock.current != nil {
+            active.insert(.clock)
+        }
+        if model.hud.activeHUD != nil {
+            active.insert(.systemHUD)
+        }
+        return active
+    }
+
+    static func descriptors(for model: ActivityModel) -> [WorkspaceModuleDescriptor] {
+        let active = activeModules(for: model)
+        return model.workspace.fixedOrder.map { id in
+            let isEnabled = model.workspace.isEnabled(id)
+            let isActive = active.contains(id)
+            let summary: String?
+            var available = true
+            var unavailableReason: String?
+
+            switch id {
+            case .music:
+                summary = model.media.state.hasMedia ? model.media.state.title : nil
+            case .lyrics:
+                summary = model.lyrics.isPanelOpen ? "Open" : nil
+                if !model.lyricsEnabled {
+                    available = false
+                    unavailableReason = "Lyrics disabled in settings"
+                }
+            case .fileTray:
+                let count = model.tray.items.count
+                summary = count > 0 ? "\(count) item\(count == 1 ? "" : "s")" : nil
+            case .power:
+                summary = model.battery.hasBattery ? "\(model.battery.percentage)%" : nil
+                if !model.battery.hasBattery {
+                    available = false
+                    unavailableReason = "No battery detected"
+                }
+            case .clock:
+                summary = model.clock.current?.text
+            case .systemHUD:
+                summary = nil
+            }
+
+            return WorkspaceModuleDescriptor(
+                id: id,
+                title: id.title,
+                symbol: id.symbol,
+                isEnabled: isEnabled,
+                isActive: isActive,
+                isAvailable: available,
+                unavailableReason: unavailableReason,
+                compactSummary: summary
+            )
+        }
+    }
+
+    static func actions(
+        for model: ActivityModel,
+        host: HostCallbacks
+    ) -> [WorkspaceAction] {
+        var list: [WorkspaceAction] = []
+
+        // Navigation & Settings
+        list.append(WorkspaceAction(
+            id: "nav.openMusic",
+            title: "Open Music",
+            subtitle: "Show media controls in the workspace",
+            moduleID: .music,
+            keywords: ["tab", "player", "now playing"],
+            systemImage: "music.note",
+            isEnabled: model.workspace.isEnabled(.music),
+            disabledReason: "Music module is disabled",
+            handler: { host.openTab(.music) }
+        ))
+        list.append(WorkspaceAction(
+            id: "nav.openFileShelf",
+            title: "Open File Shelf",
+            subtitle: "View dropped files and AirDrop",
+            moduleID: .fileTray,
+            keywords: ["tab", "tray", "drop", "files"],
+            systemImage: "tray.and.arrow.down",
+            isEnabled: model.workspace.isEnabled(.fileTray),
+            disabledReason: "File Shelf module is disabled",
+            handler: { host.openTab(.fileTray) }
+        ))
+        list.append(WorkspaceAction(
+            id: "nav.openClock",
+            title: "Open Clock & Timer",
+            subtitle: "View and control Apple Clock timers",
+            moduleID: .clock,
+            keywords: ["tab", "timer", "stopwatch", "pomodoro"],
+            systemImage: "timer",
+            isEnabled: model.workspace.isEnabled(.clock),
+            disabledReason: "Clock module is disabled",
+            handler: { host.openTab(.clock) }
+        ))
+        list.append(WorkspaceAction(
+            id: "nav.openBattery",
+            title: "Open Battery & Power",
+            subtitle: "Inspect battery status and energy mode",
+            moduleID: .power,
+            keywords: ["power", "charging", "energy"],
+            systemImage: "battery.100",
+            isEnabled: model.battery.hasBattery,
+            disabledReason: "No battery detected",
+            handler: { host.openBattery() }
+        ))
+        list.append(WorkspaceAction(
+            id: "nav.openSettings",
+            title: "Open Settings",
+            subtitle: "Configure presentation mode, modules, and shortcuts",
+            keywords: ["preferences", "config", "customize"],
+            systemImage: "gearshape",
+            handler: { host.openSettings() }
+        ))
+
+        // Presentation & Layout
+        let targetMode: PresentationMode = model.workspace.presentationMode == .notch ? .menuBar : .notch
+        list.append(WorkspaceAction(
+            id: "mode.toggle",
+            title: "Switch to \(targetMode.title)",
+            subtitle: "Current: \(model.workspace.presentationMode.title)",
+            keywords: ["display", "presentation", "notch", "capsule", "menu bar", "mode"],
+            systemImage: targetMode == .notch ? "rectangle.topthird.inset.filled" : "menubar.rectangle",
+            handler: { model.workspace.setPresentationMode(targetMode) }
+        ))
+
+        let targetLayout: CompactLayoutMode = model.workspace.compactLayout == .multipleIndicators ? .singleMain : .multipleIndicators
+        list.append(WorkspaceAction(
+            id: "layout.toggle",
+            title: "Compact Layout: \(targetLayout.title)",
+            subtitle: "Current: \(model.workspace.compactLayout.title)",
+            keywords: ["compact", "indicators", "single", "multiple", "layout"],
+            systemImage: "square.grid.2x2",
+            handler: { model.workspace.setCompactLayout(targetLayout) }
+        ))
+
+        let targetOrder: ActivityOrderMode = model.workspace.orderMode == .fixed ? .automaticPriority : .fixed
+        list.append(WorkspaceAction(
+            id: "order.toggle",
+            title: "Ordering: \(targetOrder.title)",
+            subtitle: "Current: \(model.workspace.orderMode.title)",
+            keywords: ["order", "priority", "fixed", "sort"],
+            systemImage: "arrow.up.arrow.down",
+            handler: { model.workspace.setOrderMode(targetOrder) }
+        ))
+
+        list.append(WorkspaceAction(
+            id: "fullscreen.toggle",
+            title: model.workspace.hideInFullscreen ? "Keep Visible in Fullscreen" : "Hide in Fullscreen",
+            subtitle: "Controls whether the capsule hides in fullscreen apps",
+            keywords: ["fullscreen", "hide", "show", "space"],
+            systemImage: model.workspace.hideInFullscreen ? "eye" : "eye.slash",
+            handler: { model.workspace.setHideInFullscreen(!model.workspace.hideInFullscreen) }
+        ))
+
+        // Selected-player playback controls (affect ONLY the selected player)
+        let hasMedia = model.media.state.hasMedia
+        let selectedName = model.media.playerName(model.media.state.sourceBundleID)
+        let noMediaReason = hasMedia ? nil : "No active media player selected"
+        list.append(WorkspaceAction(
+            id: "media.playPause",
+            title: model.media.state.isPlaying ? "Pause \(selectedName)" : "Play \(selectedName)",
+            subtitle: hasMedia ? model.media.state.title : "Selected player playback",
+            moduleID: .music,
+            keywords: ["music", "play", "pause", "toggle", "playback"],
+            systemImage: model.media.state.isPlaying ? "pause.fill" : "play.fill",
+            isEnabled: hasMedia,
+            disabledReason: noMediaReason,
+            handler: { model.media.togglePlayPause() }
+        ))
+        list.append(WorkspaceAction(
+            id: "media.next",
+            title: "Next Track",
+            subtitle: hasMedia ? "On \(selectedName)" : nil,
+            moduleID: .music,
+            keywords: ["music", "skip", "forward", "next"],
+            systemImage: "forward.fill",
+            isEnabled: hasMedia,
+            disabledReason: noMediaReason,
+            handler: { model.media.nextTrack() }
+        ))
+        list.append(WorkspaceAction(
+            id: "media.previous",
+            title: "Previous Track",
+            subtitle: hasMedia ? "On \(selectedName)" : nil,
+            moduleID: .music,
+            keywords: ["music", "back", "previous"],
+            systemImage: "backward.fill",
+            isEnabled: hasMedia,
+            disabledReason: noMediaReason,
+            handler: { model.media.previousTrack() }
+        ))
+        list.append(WorkspaceAction(
+            id: "lyrics.toggle",
+            title: model.lyrics.isPanelOpen ? "Hide Lyrics" : "Show Lyrics",
+            subtitle: model.lyricsEnabled ? "Synchronized lyrics for \(selectedName)" : "Disabled in settings",
+            moduleID: .lyrics,
+            keywords: ["lyrics", "karaoke", "text"],
+            systemImage: "quote.bubble",
+            isEnabled: model.lyricsEnabled,
+            disabledReason: "Lyrics are disabled in settings",
+            handler: {
+                host.openTab(.music)
+                model.toggleLyrics()
+            }
+        ))
+
+        // File Shelf actions (exact existing semantics — no invented AirDrop cancel/retry)
+        let latestItem = model.tray.items.first
+        let hasItems = latestItem != nil
+        list.append(WorkspaceAction(
+            id: "shelf.paste",
+            title: "Paste to File Shelf",
+            subtitle: "Add clipboard files, images, or text to the shelf",
+            moduleID: .fileTray,
+            keywords: ["tray", "clipboard", "paste", "add"],
+            systemImage: "doc.on.clipboard",
+            handler: {
+                model.tray.pasteFromClipboard()
+                host.openTab(.fileTray)
+            }
+        ))
+        list.append(WorkspaceAction(
+            id: "shelf.openLatest",
+            title: "Open Latest Shelf Item",
+            subtitle: latestItem?.fileName,
+            moduleID: .fileTray,
+            keywords: ["tray", "open", "file"],
+            systemImage: "arrow.up.forward.app",
+            isEnabled: hasItems,
+            disabledReason: "File shelf is empty",
+            handler: {
+                guard let item = model.tray.items.first else { return }
+                model.tray.open(item)
+            }
+        ))
+        list.append(WorkspaceAction(
+            id: "shelf.shareLatest",
+            title: "Share Latest Item via AirDrop",
+            subtitle: latestItem?.fileName,
+            moduleID: .fileTray,
+            keywords: ["tray", "airdrop", "share", "send"],
+            systemImage: "paperplane",
+            isEnabled: hasItems,
+            disabledReason: "File shelf is empty",
+            handler: {
+                guard let item = model.tray.items.first else { return }
+                model.airDrop.present([item.url])
+            }
+        ))
+        list.append(WorkspaceAction(
+            id: "shelf.removeLatest",
+            title: "Remove Latest Shelf Item",
+            subtitle: latestItem?.fileName,
+            moduleID: .fileTray,
+            keywords: ["tray", "delete", "remove"],
+            systemImage: "trash",
+            isEnabled: hasItems,
+            disabledReason: "File shelf is empty",
+            handler: {
+                guard let item = model.tray.items.first else { return }
+                model.tray.remove(item)
+            }
+        ))
+
+        // Clock controls (reusing ClockControls)
+        let currentTimer = model.clock.current
+        list.append(WorkspaceAction(
+            id: "clock.start5",
+            title: "Start 5-Minute Timer",
+            subtitle: "Uses the Clock Minutes Shortcut",
+            moduleID: .clock,
+            keywords: ["timer", "clock", "5m"],
+            systemImage: "timer",
+            handler: { model.clockControls.perform(.start(5), clock: model.clock) }
+        ))
+        list.append(WorkspaceAction(
+            id: "clock.start25",
+            title: "Start 25-Minute Focus Timer",
+            subtitle: "Uses the Clock Minutes Shortcut",
+            moduleID: .clock,
+            keywords: ["timer", "clock", "pomodoro", "focus", "25m"],
+            systemImage: "timer",
+            handler: { model.clockControls.perform(.start(25), clock: model.clock) }
+        ))
+        if let currentTimer, !currentTimer.stopwatch {
+            let pauseOrResume: ClockCommand = currentTimer.paused ? .resume : .pause
+            list.append(WorkspaceAction(
+                id: "clock.pauseResume",
+                title: currentTimer.paused ? "Resume Timer" : "Pause Timer",
+                subtitle: currentTimer.text,
+                moduleID: .clock,
+                keywords: ["timer", "clock", "pause", "resume"],
+                systemImage: currentTimer.paused ? "play.fill" : "pause.fill",
+                handler: { model.clockControls.perform(pauseOrResume, clock: model.clock) }
+            ))
+            list.append(WorkspaceAction(
+                id: "clock.reset",
+                title: "Reset Timer",
+                subtitle: currentTimer.text,
+                moduleID: .clock,
+                keywords: ["timer", "clock", "reset", "cancel", "stop"],
+                systemImage: "arrow.counterclockwise",
+                handler: { model.clockControls.perform(.reset, clock: model.clock) }
+            ))
+        }
+
+        // System / App
+        list.append(WorkspaceAction(
+            id: "power.toggleAlwaysShow",
+            title: model.alwaysShowBattery ? "Hide Idle Battery %" : "Always Show Battery %",
+            subtitle: "Keep battery indicator visible when idle",
+            moduleID: .power,
+            keywords: ["battery", "idle", "always"],
+            systemImage: "battery.100",
+            handler: { model.setIdleBattery(!model.alwaysShowBattery) }
+        ))
+        list.append(WorkspaceAction(
+            id: "app.checkUpdates",
+            title: "Check for Updates",
+            subtitle: "Query GitHub Releases for a newer version",
+            keywords: ["update", "version", "release"],
+            systemImage: "arrow.down.circle",
+            handler: { model.updater.checkForUpdates(userInitiated: true) }
+        ))
+
+        return list
+    }
+
+    static func filter(actions: [WorkspaceAction], query: String) -> [WorkspaceAction] {
+        actions.filter { $0.matches(query: query) }
+    }
+}
