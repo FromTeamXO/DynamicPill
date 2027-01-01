@@ -379,17 +379,9 @@ final class NotchOverlayHost: ActivityHost {
             .autoconnect()
             .sink { [weak self] _ in
                 guard let self else { return }
-                let underNotchWaveVisible = !self.stateMachine.isExpanded
-                    && self.model.workspace.underNotchWaveformEnabled
-                    && self.model.workspace.isEnabled(.music)
-                    && self.model.media.state.isPlaying
-                    && self.model.media.state.hasMedia
-                    && !self.isFullscreenHidden
-                    && !self.powerLifecycle.isSuspended
-                    && self.model.compact.headphone == nil
                 self.levels.tick(
                     self.model.media.state,
-                    hovering: underNotchWaveVisible,
+                    hovering: false,
                     tempo: self.model.media.musicActive ? self.model.media.tempo : 0
                 )
                 self.syncUnderNotchWaveform()
