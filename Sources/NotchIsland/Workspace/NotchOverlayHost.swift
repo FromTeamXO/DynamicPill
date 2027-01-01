@@ -392,11 +392,12 @@ final class NotchOverlayHost: ActivityHost {
     private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo) {
         let panelWidth = CGFloat(model.workspace.panelWidth)
         let preferredHeight = CGFloat(model.workspace.panelHeight)
+        let maxHeight = max(260, targetDisplay.visibleFrame.height - 80)
         let hosting = panel.contentView as? NSHostingView<AnyView>
         hosting?.layoutSubtreeIfNeeded()
         let fittedHeight = hosting?.fittingSize.height ?? preferredHeight
-        let measuredHeight = max(preferredHeight, min(CGFloat(WorkspacePreferences.panelHeightRange.upperBound), fittedHeight))
-        let panelSize = CGSize(width: panelWidth, height: measuredHeight)
+        let targetHeight = min(max(max(fittedHeight, preferredHeight), 220), maxHeight)
+        let panelSize = CGSize(width: panelWidth, height: targetHeight)
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
@@ -516,9 +517,13 @@ private struct ResizableExpandedPanelView: View {
     var body: some View {
         let width = CGFloat(workspace.panelWidth)
         let minHeight = CGFloat(workspace.panelHeight)
-        ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray)
-            .frame(minHeight: minHeight, alignment: .top)
-            .overlay(alignment: .bottomTrailing) {
+        ScrollView(.vertical, showsIndicators: false) {
+            ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray)
+        }
+        .frame(width: width)
+        .frame(minHeight: minHeight, alignment: .top)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(.clear)
                     .frame(width: 22, height: 22)
@@ -619,13 +624,14 @@ private struct NotchCapsuleView: View {
                         .lineLimit(1)
                 }
             } else if visible.isEmpty {
-                Circle()
-                    .fill(.white.opacity(0.42))
-                    .frame(width: 6, height: 6)
-                Text("Dynamic Pill")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(.white.opacity(isDropTargeted ? 0.95 : 0.36))
+                        .frame(width: 5, height: 5)
+                    Image(systemName: "tray.and.arrow.down")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(isDropTargeted ? 0.95 : 0.42))
+                }
             } else {
                 ForEach(visible, id: \.self) { id in
                     indicator(for: id, isActive: active.contains(id))

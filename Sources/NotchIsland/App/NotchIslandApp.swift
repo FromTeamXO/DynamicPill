@@ -245,10 +245,10 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
             openTab: { [weak self] tab in
                 self?.activeHost()?.showPanel(tab: tab)
             },
-            openSettings: { [weak self] in
+            openSettings: {
                 model.showBattery = false
-                model.showSettings = true
-                self?.activeHost()?.showPanel(tab: nil)
+                model.showSettings = false
+                SettingsWindow.shared.show(model)
             },
             openBattery: { [weak self] in
                 guard model.battery.hasBattery else { return }

@@ -1,0 +1,836 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class SettingsWindow {
+    static let shared = SettingsWindow()
+
+    enum Pane: String, CaseIterable, Identifiable {
+        case general
+        case notch
+        case modules
+        case controls
+        case powerAudio
+        case about
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .general: return "General"
+            case .notch: return "Notch & Liquid"
+            case .modules: return "Modules"
+            case .controls: return "Controls"
+            case .powerAudio: return "Power & Audio"
+            case .about: return "About"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: return "gearshape"
+            case .notch: return "rectangle.topthird.inset.filled"
+            case .modules: return "square.grid.2x2"
+            case .controls: return "keyboard"
+            case .powerAudio: return "battery.100.bolt"
+            case .about: return "info.circle"
+            }
+        }
+    }
+
+    private var window: NSWindow?
+    private let state = SettingsWindowState()
+
+    private init() {}
+
+    func show(_ model: ActivityModel, initialPane: Pane = .general) {
+        state.selectedPane = initialPane
+        if let window {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let panel = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 540),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Dynamic Pill Settings"
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .visible
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.isReleasedWhenClosed = false
+        panel.minSize = NSSize(width: 620, height: 440)
+        panel.backgroundColor = NSColor(white: 0.08, alpha: 1)
+
+        let root = SettingsRootView(model: model, state: state)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: root)
+        panel.contentView = host
+        panel.setContentSize(NSSize(width: 720, height: 540))
+        panel.center()
+        window = panel
+
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+}
+
+@MainActor
+private final class SettingsWindowState: ObservableObject {
+    @Published var selectedPane: SettingsWindow.Pane = .general
+}
+
+private struct SettingsRootView: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var state: SettingsWindowState
+    @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var receipts: AirDropReceipts
+    @ObservedObject var updater: UpdateManager
+    @ObservedObject var keepAwake: KeepAwakeController
+    @ObservedObject var audioOutputs: AudioOutputSwitcher
+    @ObservedObject var peripherals: PeripheralBatteryMonitor
+    @ObservedObject var battery: BatteryMonitor
+
+    init(model: ActivityModel, state: SettingsWindowState) {
+        self.model = model
+        self.state = state
+        self.workspace = model.workspace
+        self.receipts = model.receipts
+        self.updater = model.updater
+        self.keepAwake = model.keepAwake
+        self.audioOutputs = model.audioOutputs
+        self.peripherals = model.peripherals
+        self.battery = model.battery
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 180)
+                .background(Color.black.opacity(0.28))
+
+            Divider()
+                .overlay(.white.opacity(0.08))
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(state.selectedPane.title)
+                        .font(.system(size: 20, weight: .bold))
+                        .padding(.bottom, 2)
+
+                    switch state.selectedPane {
+                    case .general:
+                        SettingsGeneralPane(model: model, workspace: workspace, receipts: receipts)
+                    case .notch:
+                        SettingsNotchPane(model: model, workspace: workspace)
+                    case .modules:
+                        SettingsModulesPane(model: model, workspace: workspace)
+                    case .controls:
+                        SettingsControlsPane(model: model, workspace: workspace)
+                    case .powerAudio:
+                        SettingsPowerAudioPane(
+                            model: model,
+                            workspace: workspace,
+                            keepAwake: keepAwake,
+                            audioOutputs: audioOutputs,
+                            peripherals: peripherals,
+                            battery: battery
+                        )
+                    case .about:
+                        SettingsAboutPane(model: model, updater: updater)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 22)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.top, 28)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.08, green: 0.09, blue: 0.12),
+                    Color(red: 0.06, green: 0.07, blue: 0.09)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .frame(minWidth: 620, minHeight: 440)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(SettingsWindow.Pane.allCases) { pane in
+                let selected = state.selectedPane == pane
+                Button {
+                    state.selectedPane = pane
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: pane.symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(selected ? .mint : .white.opacity(0.68))
+                            .frame(width: 20)
+                        Text(pane.title)
+                            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? .white : .white.opacity(0.78))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(selected ? Color.white.opacity(0.12) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(12)
+    }
+}
+
+private struct SettingsCard<Content: View>: View {
+    let title: String?
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            if let title {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(0.08), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct SettingsGeneralPane: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var receipts: AirDropReceipts
+
+    var body: some View {
+        SettingsCard("Presentation") {
+            Picker("Mode", selection: Binding(
+                get: { workspace.presentationMode },
+                set: { workspace.setPresentationMode($0) }
+            )) {
+                ForEach(PresentationMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            Picker("Compact layout", selection: Binding(
+                get: { workspace.compactLayout },
+                set: { workspace.setCompactLayout($0) }
+            )) {
+                ForEach(CompactLayoutMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            Picker("Activity ordering", selection: Binding(
+                get: { workspace.orderMode },
+                set: { workspace.setOrderMode($0) }
+            )) {
+                ForEach(ActivityOrderMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+        }
+
+        SettingsCard("Displays & Behavior") {
+            let displays = DisplayResolver.connectedDisplays()
+            Picker("Show on", selection: Binding(
+                get: { workspace.displaySelection },
+                set: { workspace.setDisplaySelection($0) }
+            )) {
+                ForEach(DisplaySelectionMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            if workspace.displaySelection == .specific && !displays.isEmpty {
+                Picker("Target display", selection: Binding(
+                    get: { workspace.preferredDisplayID ?? displays[0].id },
+                    set: { workspace.setPreferredDisplayID($0) }
+                )) {
+                    ForEach(displays) { display in
+                        Text(display.name).tag(display.id)
+                    }
+                }
+            }
+            Toggle("Hide in fullscreen apps", isOn: Binding(
+                get: { workspace.hideInFullscreen },
+                set: { workspace.setHideInFullscreen($0) }
+            ))
+            Toggle("Icons only in compact pill", isOn: Binding(
+                get: { model.compact.iconsOnly },
+                set: { model.setIconsOnly($0) }
+            ))
+        }
+
+        SettingsCard("AirDrop & Permissions") {
+            Toggle("Show incoming AirDrops", isOn: Binding(
+                get: { receipts.enabled },
+                set: { receipts.setEnabled($0) }
+            ))
+            if receipts.unavailable {
+                Button("Allow Downloads access…") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.link)
+            } else {
+                Text("Checks transfer metadata on new files in Downloads.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Divider().overlay(.white.opacity(0.08))
+            Button("Welcome & Permissions…") {
+                WelcomeWindow.shared.show(model)
+            }
+        }
+        .toggleStyle(.switch)
+    }
+}
+
+private struct SettingsNotchPane: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
+
+    var body: some View {
+        let displays = DisplayResolver.connectedDisplays()
+        let activeDisplay = DisplayResolver.resolve(
+            displays: displays,
+            selection: workspace.displaySelection,
+            preferredID: workspace.preferredDisplayID
+        ).first ?? displays.first
+
+        if let activeDisplay {
+            let metrics = DeviceDisplayProfile.resolveMetrics(
+                for: activeDisplay,
+                mode: workspace.deviceProfilePreset,
+                override: workspace.override(for: activeDisplay.id),
+                defaultWingPadding: workspace.notchWingPadding,
+                defaultMaxWidth: workspace.notchMaxWidth,
+                defaultCapsuleHeight: workspace.capsuleHeight,
+                defaultCornerRadius: workspace.capsuleCornerRadius,
+                defaultFloatingTopInset: workspace.floatingTopInset
+            )
+
+            SettingsCard("Detected Hardware") {
+                Label(metrics.summary, systemImage: "display")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.mint)
+                Picker("Device profile", selection: Binding(
+                    get: { workspace.deviceProfilePreset },
+                    set: { workspace.setDeviceProfilePreset($0) }
+                )) {
+                    ForEach(DeviceProfilePreset.allCases) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                let currentOverride = workspace.override(for: activeDisplay.id)
+                HStack(spacing: 18) {
+                    manualMetricStepper(
+                        label: "Notch width",
+                        isAuto: currentOverride?.notchWidth == nil,
+                        value: Int((currentOverride?.notchWidth ?? Double(metrics.notchWidth)).rounded()),
+                        range: 120...420
+                    ) { newVal in
+                        var next = currentOverride ?? CustomDisplayMetrics()
+                        next.notchWidth = Double(newVal)
+                        workspace.setDisplayOverride(next, for: activeDisplay.id)
+                    }
+                    manualMetricStepper(
+                        label: "Notch height",
+                        isAuto: currentOverride?.notchHeight == nil,
+                        value: Int((currentOverride?.notchHeight ?? Double(metrics.notchHeight)).rounded()),
+                        range: 28...64
+                    ) { newVal in
+                        var next = currentOverride ?? CustomDisplayMetrics()
+                        next.notchHeight = Double(newVal)
+                        workspace.setDisplayOverride(next, for: activeDisplay.id)
+                    }
+                }
+            }
+        }
+
+        SettingsCard("Capsule Size & Shape") {
+            Picker("Size preset", selection: Binding(
+                get: { workspace.notchSizePreset },
+                set: { workspace.applyNotchSizePreset($0) }
+            )) {
+                ForEach(NotchSizePreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+            .pickerStyle(.segmented)
+            .help("Compact keeps wing padding at 0 pt so dense menu bars like Blender stay unobstructed.")
+
+            sliderRow(
+                "Wing padding",
+                value: Binding(
+                    get: { workspace.notchWingPadding },
+                    set: { workspace.setNotchWingPadding($0) }
+                ),
+                range: WorkspacePreferences.wingPaddingRange,
+                unit: "pt"
+            )
+            sliderRow(
+                "Max width",
+                value: Binding(
+                    get: { workspace.notchMaxWidth },
+                    set: { workspace.setNotchMaxWidth($0) }
+                ),
+                range: WorkspacePreferences.maxWidthRange,
+                unit: "pt"
+            )
+            sliderRow(
+                "Capsule height",
+                value: Binding(
+                    get: { workspace.capsuleHeight },
+                    set: { workspace.setCapsuleHeight($0) }
+                ),
+                range: WorkspacePreferences.capsuleHeightRange,
+                unit: "pt"
+            )
+            sliderRow(
+                "Corner radius",
+                value: Binding(
+                    get: { workspace.capsuleCornerRadius },
+                    set: { workspace.setCapsuleCornerRadius($0) }
+                ),
+                range: WorkspacePreferences.cornerRadiusRange,
+                unit: "pt"
+            )
+            sliderRow(
+                "Floating top inset",
+                value: Binding(
+                    get: { workspace.floatingTopInset },
+                    set: { workspace.setFloatingTopInset($0) }
+                ),
+                range: WorkspacePreferences.floatingTopInsetRange,
+                unit: "pt"
+            )
+            HStack {
+                Toggle("Hide hardware notch with black bar", isOn: Binding(
+                    get: { workspace.hideNotchEnabled },
+                    set: { workspace.setHideNotchEnabled($0) }
+                ))
+                Spacer()
+                Button("Reset to Detected") {
+                    workspace.resetNotchGeometry(for: activeDisplay?.id)
+                }
+            }
+        }
+        .toggleStyle(.switch)
+
+        SettingsCard("Expanded Panel Size") {
+            sliderRow(
+                "Panel width",
+                value: Binding(
+                    get: { workspace.panelWidth },
+                    set: { workspace.setPanelWidth($0) }
+                ),
+                range: WorkspacePreferences.panelWidthRange,
+                unit: "pt"
+            )
+            sliderRow(
+                "Panel min height",
+                value: Binding(
+                    get: { workspace.panelHeight },
+                    set: { workspace.setPanelHeight($0) }
+                ),
+                range: WorkspacePreferences.panelHeightRange,
+                unit: "pt"
+            )
+            HStack {
+                Spacer()
+                Button("Reset Panel Size") {
+                    workspace.resetPanelSize()
+                }
+            }
+        }
+
+        SettingsCard("Liquid-Glow Reveal") {
+            Toggle("Enable liquid-glow reveal on open", isOn: Binding(
+                get: { workspace.liquidRevealEnabled },
+                set: { workspace.setLiquidRevealEnabled($0) }
+            ))
+            Picker("Glow style", selection: Binding(
+                get: { workspace.liquidGlowStyle },
+                set: { workspace.setLiquidGlowStyle($0) }
+            )) {
+                ForEach(LiquidGlowStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Text("Zero-blur vector glow animation when opening from rest.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Preview Splash") {
+                    model.onPreviewLiquidReveal?()
+                }
+            }
+        }
+        .toggleStyle(.switch)
+    }
+
+    private func manualMetricStepper(
+        label: String,
+        isAuto: Bool,
+        value: Int,
+        range: ClosedRange<Int>,
+        onChange: @escaping (Int) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(label).font(.system(size: 11.5, weight: .medium))
+                if isAuto {
+                    Text("(Auto)").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Stepper(
+                value: Binding(get: { value }, set: onChange),
+                in: range
+            ) {
+                Text("\(value) pt")
+                    .font(.system(size: 12, design: .monospaced))
+            }
+        }
+    }
+
+    private func sliderRow(
+        _ label: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        unit: String
+    ) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.system(size: 12.5))
+                .frame(width: 128, alignment: .leading)
+            Slider(value: value, in: range)
+            Text("\(Int(value.wrappedValue.rounded())) \(unit)")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 52, alignment: .trailing)
+        }
+    }
+}
+
+private struct SettingsModulesPane: View {
+    @AppStorage("allowPlaybackAnalysis") private var analyzePlayback = false
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
+
+    var body: some View {
+        let inPriority = workspace.orderMode == .automaticPriority
+        let order = inPriority ? workspace.automaticPriorityOrder : workspace.fixedOrder
+
+        SettingsCard(inPriority ? "Priority Order & Modules" : "Module Order & Visibility") {
+            ForEach(Array(order.enumerated()), id: \.element) { index, id in
+                let enabled = workspace.isEnabled(id)
+                let always = workspace.alwaysShow(id)
+                HStack(spacing: 10) {
+                    Image(systemName: id.symbol)
+                        .foregroundStyle(enabled ? .mint : .secondary)
+                        .frame(width: 18)
+                    Text(id.title)
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    if id.hasExpandedTab && enabled {
+                        let detached = workspace.isDetached(id)
+                        Button(detached ? "Re-attach" : "Detach") {
+                            workspace.toggleDetached(id)
+                        }
+                        .controlSize(.small)
+                    }
+                    Button(always ? "Pinned" : "Auto") {
+                        workspace.setAlwaysShow(!always, for: id)
+                    }
+                    .controlSize(.small)
+                    .disabled(!enabled)
+                    Button {
+                        workspace.moveModule(id, offset: -1, inPriorityOrder: inPriority)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(index == 0)
+                    Button {
+                        workspace.moveModule(id, offset: 1, inPriorityOrder: inPriority)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(index == order.count - 1)
+                    Toggle(id.title, isOn: Binding(
+                        get: { enabled },
+                        set: { workspace.setEnabled($0, for: id) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                if index < order.count - 1 {
+                    Divider().overlay(.white.opacity(0.06))
+                }
+            }
+        }
+
+        SettingsCard("Music & Lyrics") {
+            Toggle("Synchronized lyrics button", isOn: Binding(
+                get: { model.lyricsEnabled },
+                set: { model.setLyricsEnabled($0) }
+            ))
+            Toggle("Audio-reactive bars on hover", isOn: $analyzePlayback)
+            Text("Away from the pill, bars animate using playback timing without audio capture.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .toggleStyle(.switch)
+    }
+}
+
+private struct SettingsControlsPane: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
+    @AppStorage(GesturePreferences.tracksKey) private var tracks = true
+    @AppStorage(GesturePreferences.volumeKey) private var volume = true
+    @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
+    @AppStorage(GesturePreferences.reverseVolumeKey) private var reverseVolume = false
+
+    var body: some View {
+        SettingsCard("Shortcuts & Knock") {
+            HStack {
+                Text("Command palette")
+                Spacer()
+                Text(workspace.commandPaletteShortcut.displayString)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            Picker("Double-tap modifier (Knock)", selection: Binding(
+                get: { workspace.knockModifier },
+                set: { workspace.setKnockModifier($0) }
+            )) {
+                ForEach(KnockModifier.allCases) { mod in
+                    Text(mod == .off ? "Off" : "\(mod.symbol) \(mod.title)").tag(mod)
+                }
+            }
+        }
+
+        SettingsCard("HUD & Indicators") {
+            Picker("Alternate HUD style", selection: Binding(
+                get: { workspace.altHUDStyle },
+                set: { workspace.setAltHUDStyle($0) }
+            )) {
+                ForEach(AltHUDStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Show Caps Lock HUD", isOn: Binding(
+                get: { workspace.capsLockHUDEnabled },
+                set: { workspace.setCapsLockHUDEnabled($0) }
+            ))
+        }
+        .toggleStyle(.switch)
+
+        SettingsCard("Two-Finger Swipes") {
+            Toggle("Enable track swipes", isOn: $tracks)
+            Toggle("Invert track swipes", isOn: $reverseTracks)
+                .disabled(!tracks)
+            Divider().overlay(.white.opacity(0.06))
+            Toggle("Enable volume swipes", isOn: $volume)
+            Toggle("Invert volume swipes", isOn: $reverseVolume)
+                .disabled(!volume)
+        }
+        .toggleStyle(.switch)
+
+        SettingsCard("Connect Media Player") {
+            Menu("Connect player…") {
+                ForEach(model.media.connectablePlayers, id: \.self) { id in
+                    Button(model.media.playerName(id)) {
+                        model.media.connect(id)
+                    }
+                }
+            }
+            Text("Browser controls use the selected tab and require JavaScript from Apple Events.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct SettingsPowerAudioPane: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var keepAwake: KeepAwakeController
+    @ObservedObject var audioOutputs: AudioOutputSwitcher
+    @ObservedObject var peripherals: PeripheralBatteryMonitor
+    @ObservedObject var battery: BatteryMonitor
+
+    var body: some View {
+        SettingsCard("Power & Keep Awake") {
+            Toggle("Keep display awake", isOn: Binding(
+                get: { keepAwake.isActive },
+                set: { keepAwake.setEnabled($0) }
+            ))
+            Toggle("Always show battery % when idle", isOn: Binding(
+                get: { model.alwaysShowBattery },
+                set: { model.setIdleBattery($0) }
+            ))
+            HStack(spacing: 12) {
+                Text("Full charge alert threshold")
+                    .frame(width: 170, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { Double(workspace.fullChargeThreshold) },
+                        set: { workspace.setFullChargeThreshold(Int($0.rounded())) }
+                    ),
+                    in: Double(WorkspacePreferences.fullChargeThresholdRange.lowerBound)...Double(WorkspacePreferences.fullChargeThresholdRange.upperBound),
+                    step: 1
+                )
+                Text("\(workspace.fullChargeThreshold)%")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(width: 42, alignment: .trailing)
+            }
+            Toggle("Play sound on low battery", isOn: Binding(
+                get: { workspace.lowBatterySoundEnabled },
+                set: { workspace.setLowBatterySoundEnabled($0) }
+            ))
+            if battery.hasBattery {
+                Button("Open macOS Battery Settings…") {
+                    battery.openBatterySettings()
+                }
+                .buttonStyle(.link)
+            }
+        }
+        .toggleStyle(.switch)
+
+        SettingsCard("Audio Output") {
+            if audioOutputs.devices.isEmpty {
+                Text("No output devices reported.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(audioOutputs.devices) { device in
+                    Button {
+                        _ = audioOutputs.select(device)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: device.symbol)
+                                .frame(width: 18)
+                                .foregroundStyle(device.isDefault ? .mint : .secondary)
+                            Text(device.name)
+                            Spacer()
+                            if device.isDefault {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.mint)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+
+        SettingsCard("Peripheral Batteries") {
+            HStack(spacing: 12) {
+                Text("Low battery alert threshold")
+                    .frame(width: 170, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { Double(workspace.lowPeripheralBatteryThreshold) },
+                        set: { workspace.setLowPeripheralBatteryThreshold(Int($0.rounded())) }
+                    ),
+                    in: Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.lowerBound)...Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.upperBound),
+                    step: 1
+                )
+                Text("\(workspace.lowPeripheralBatteryThreshold)%")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(width: 42, alignment: .trailing)
+            }
+            if peripherals.peripherals.isEmpty {
+                Text("No Apple wireless peripherals detected.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Divider().overlay(.white.opacity(0.06))
+                ForEach(peripherals.peripherals) { device in
+                    HStack {
+                        Image(systemName: device.kind.symbol)
+                            .frame(width: 18)
+                        Text(device.name)
+                        Spacer()
+                        Text("\(device.percentage)%")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(device.percentage <= workspace.lowPeripheralBatteryThreshold ? .orange : .secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsAboutPane: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var updater: UpdateManager
+
+    var body: some View {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev"
+        SettingsCard("Dynamic Pill") {
+            HStack {
+                Text("Version")
+                Spacer()
+                Text(version)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            Toggle("Check for updates automatically", isOn: Binding(
+                get: { updater.autoCheckUpdates },
+                set: { updater.setAutoCheckUpdates($0) }
+            ))
+            HStack {
+                Button("Check for Updates…") {
+                    updater.checkForUpdates(userInitiated: true)
+                }
+                Spacer()
+                Button("Refresh Music") {
+                    model.media.retryMusic()
+                }
+                Button("Quit Dynamic Pill") {
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        .toggleStyle(.switch)
+    }
+}

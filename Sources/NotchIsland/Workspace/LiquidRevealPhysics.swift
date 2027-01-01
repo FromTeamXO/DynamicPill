@@ -42,13 +42,12 @@ public struct LiquidRevealFrame: Equatable, Sendable {
 }
 
 public enum LiquidRevealPhysics {
-    public static let totalDuration: TimeInterval = 0.56
-    public static let stage1End: TimeInterval = 0.24
-    public static let stage2End: TimeInterval = 0.38
+    public static let totalDuration: TimeInterval = 0.92
+    public static let stage1End: TimeInterval = 0.42
+    public static let stage2End: TimeInterval = 0.66
 
     private static let launchAnglesDegrees: [Double] = [210, 242, 298, 330]
-    private static let launchSpeedFactors: [Double] = [38, 52, 52, 38]
-    private static let dropletRadiusFactors: [Double] = [1.35, 1.65, 1.65, 1.35]
+    private static let launchSpeedFactors: [Double] = [125, 170, 170, 125]
 
     public static func scaleFactor(for height: CGFloat) -> CGFloat {
         max(0.6, height / 34.0)
@@ -71,13 +70,13 @@ public enum LiquidRevealPhysics {
     }
 
     /// Exponential tail intensity behind the traveling flow front.
-    public static func trailIntensity(deltaS: CGFloat, halfLength: CGFloat, decayK: CGFloat = 5.5) -> CGFloat {
+    public static func trailIntensity(deltaS: CGFloat, halfLength: CGFloat, decayK: CGFloat = 4.2) -> CGFloat {
         guard deltaS >= 0, halfLength > 0 else { return 0 }
         return CGFloat(exp(-Double(decayK * (deltaS / halfLength))))
     }
 
     /// Analytical step response of a damped harmonic oscillator starting from 0 and settling to 1.
-    public static func dampedOscillator(t: Double, omega0: Double = 19.5, zeta: Double = 0.78) -> Double {
+    public static func dampedOscillator(t: Double, omega0: Double = 16.0, zeta: Double = 0.78) -> Double {
         guard t > 0, omega0 > 0 else { return 0 }
         if zeta < 1.0 {
             let root = sqrt(1.0 - zeta * zeta)
@@ -155,38 +154,38 @@ public enum LiquidRevealPhysics {
         if t < stage1End {
             let t1 = t / stage1End
             flowProgress = CGFloat(1.0 - pow(1.0 - t1, 3.0))
-            flowWidth = u * CGFloat(1.4 + 1.2 * t1 * t1)
+            flowWidth = u * CGFloat(2.6 + 2.0 * t1 * t1)
             flowOpacity = 1.0
         } else if t < stage2End {
             let t2 = (t - stage1End) / (stage2End - stage1End)
             flowProgress = 1.0
-            flowWidth = u * CGFloat(2.6 * (1.0 - 0.35 * t2))
+            flowWidth = u * CGFloat(4.6 * (1.0 - 0.35 * t2))
             flowOpacity = CGFloat(1.0 - 0.45 * t2)
 
             // Pendant drop with exact volume/area conservation: a * b = R0^2.
-            let r0 = 3.2 * u
+            let r0 = 4.6 * u
             let stretch = CGFloat(1.0 + 0.45 * sin(t2 * .pi * 0.5))
             dropActive = true
             dropRadiusY = r0 * stretch
             dropRadiusX = (r0 * r0) / dropRadiusY
             dropCenterX = midX
-            dropCenterY = safeH + dropRadiusY * 0.55 + CGFloat(t2) * 16.0 * u
-            neckWidth = max(0, 2.2 * u * CGFloat(1.0 - t2))
+            dropCenterY = safeH + dropRadiusY * 0.55 + u * CGFloat(2.8 * t2 + 6.5 * t2 * t2)
+            neckWidth = max(0, 5.2 * u * CGFloat(pow(max(0.0, 1.0 - t2), 1.8)))
             dropOpacity = 1.0
         } else {
             let t3 = (t - stage2End) / (totalDuration - stage2End)
             flowProgress = 1.0
-            flowWidth = u * 1.4
-            flowOpacity = max(0, CGFloat(0.55 * (1.0 - t3 * 1.4)))
+            flowWidth = u * 2.4
+            flowOpacity = max(0, CGFloat(0.65 * (1.0 - t3 * 1.35)))
 
             rippleActive = true
-            rippleRadius = u * CGFloat(3.0 + 26.0 * sqrt(t3))
-            rippleOpacity = CGFloat(pow(max(0.0, 1.0 - t3), 1.6))
+            rippleRadius = u * CGFloat(4.0 + 34.0 * sqrt(t3))
+            rippleOpacity = CGFloat(pow(max(0.0, 1.0 - t3), 1.35))
 
-            let tau = t3
+            let tau = (totalDuration - stage2End) * t3
             let drag = (1.0 - exp(-2.4 * tau)) / 2.4
-            let gravity = 110.0 * Double(u)
-            let originY = Double(safeH) + 10.0 * Double(u)
+            let gravity = 280.0 * Double(u)
+            let originY = Double(safeH) + 12.0 * Double(u)
             let dropAlpha = CGFloat(max(0.0, 1.0 - pow(t3, 1.3)))
 
             droplets.reserveCapacity(launchAnglesDegrees.count)
@@ -197,11 +196,11 @@ public enum LiquidRevealPhysics {
                 let vy = -sin(rad) * speed
                 let dx = Double(midX) + vx * drag
                 let dy = originY + vy * drag + 0.5 * gravity * tau * tau
-                let r = CGFloat(dropletRadiusFactors[i]) * u * CGFloat(1.0 - 0.28 * t3)
+                let r = max(0.4, 2.2 * u * CGFloat(1.0 - 0.6 * t3))
                 droplets.append(LiquidDroplet(
                     x: CGFloat(dx),
                     y: CGFloat(dy),
-                    radius: max(0.4, r),
+                    radius: r,
                     opacity: dropAlpha
                 ))
             }
@@ -209,7 +208,7 @@ public enum LiquidRevealPhysics {
 
         let bloom: CGFloat = t < stage1End
             ? 0
-            : CGFloat(dampedOscillator(t: t - stage1End, omega0: 19.5, zeta: 0.78))
+            : CGFloat(dampedOscillator(t: t - stage1End, omega0: 16.0, zeta: 0.78))
 
         return LiquidRevealFrame(
             elapsed: t,

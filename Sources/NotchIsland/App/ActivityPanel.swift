@@ -146,7 +146,7 @@ struct ActivityPanel: View {
 
     private func switchTab(to tab: ActivityTab) {
         guard model.selectedTab != tab else { return }
-        let tabs = ActivityTab.allCases
+        let tabs = availableTabs
         let oldIndex = tabs.firstIndex(of: model.selectedTab) ?? 0
         let newIndex = tabs.firstIndex(of: tab) ?? 0
         tabSlideForward = newIndex >= oldIndex
@@ -156,10 +156,22 @@ struct ActivityPanel: View {
         }
     }
 
+    private func ensureValidSelectedTab() {
+        let tabs = availableTabs
+        guard !tabs.contains(model.selectedTab) else { return }
+        if media.state.isPlaying && media.state.hasMedia && tabs.contains(.music) {
+            model.selectTab(.music)
+        } else if tabs.contains(.fileTray) {
+            model.selectTab(.fileTray)
+        } else if let first = tabs.first {
+            model.selectTab(first)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(model.showSettings ? "Settings" : model.showBattery ? "Battery" : "Live Activities")
+                Text(model.showBattery ? "Battery" : "Live Activities")
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
@@ -189,24 +201,21 @@ struct ActivityPanel: View {
                     .accessibilityLabel("Battery controls")
                 }
                 Button {
-                    withAnimation(drawerAnimation) {
-                        if model.showBattery {
+                    if model.showBattery {
+                        withAnimation(drawerAnimation) {
                             model.showBattery = false
-                            return
                         }
-                        model.showSettings.toggle()
-                        if model.showSettings {
-                            model.showBattery = false
-                            model.closeLyrics()
-                        }
+                        return
                     }
+                    model.showSettings = false
+                    SettingsWindow.shared.show(model)
                 } label: {
-                    Image(systemName: (model.showSettings || model.showBattery) ? "xmark" : "ellipsis")
+                    Image(systemName: model.showBattery ? "xmark" : "ellipsis")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 24, height: 24)
                         .background(.white.opacity(0.1), in: Circle())
                         .overlay(alignment: .topTrailing) {
-                            if model.hasAvailableUpdate && !model.showSettings && !model.showBattery {
+                            if model.hasAvailableUpdate && !model.showBattery {
                                 Circle()
                                     .fill(.mint)
                                     .frame(width: 7, height: 7)
@@ -216,8 +225,8 @@ struct ActivityPanel: View {
                 }
                 .buttonStyle(PressStyle())
                 .focusEffectDisabled()
-                .help(model.showSettings || model.showBattery ? "Back to Live Activities" : "Activity settings")
-                .accessibilityLabel(model.showSettings || model.showBattery ? "Back to Live Activities" : "Activity settings")
+                .help(model.showBattery ? "Back to Live Activities" : "Open Settings")
+                .accessibilityLabel(model.showBattery ? "Back to Live Activities" : "Open Settings")
             }
             .padding(.bottom, 12)
 
@@ -225,13 +234,16 @@ struct ActivityPanel: View {
                 GalaxyBatteryRow(buds: model.buds)
                 BatteryControlSection(battery: battery)
                     .transition(.opacity)
-            } else if model.showSettings {
-                ActivitySettings(model: model, receipts: receipts, updater: updater)
-                    .transition(.opacity)
             } else {
                 if updater.shouldShowBanner {
                     UpdateBannerSection(updater: updater)
                         .padding(.bottom, 12)
+                        .transition(.opacity)
+                }
+
+                if !liveActivityChips.isEmpty {
+                    liveActivitiesStrip
+                        .padding(.bottom, 10)
                         .transition(.opacity)
                 }
 
@@ -280,8 +292,6 @@ struct ActivityPanel: View {
                     }
                 }
                 .clipped()
-
-
             }
         }
         .padding(.horizontal, 18)
@@ -289,7 +299,7 @@ struct ActivityPanel: View {
         .frame(width: panelWidth)
         .background {
             FrostedSurface(
-                tint: model.selectedTab == .music && !model.showBattery && !model.showSettings && media.state.artwork != nil ? media.state.accentColor : nil,
+                tint: model.selectedTab == .music && !model.showBattery && media.state.artwork != nil ? media.state.accentColor : nil,
                 cornerRadius: panelCornerRadius
             )
         }
@@ -300,6 +310,8 @@ struct ActivityPanel: View {
                     .strokeBorder(.cyan.opacity(0.8), lineWidth: 2).allowsHitTesting(false)
             }
         }
+        .onAppear { ensureValidSelectedTab() }
+        .onChange(of: availableTabs) { _, _ in ensureValidSelectedTab() }
         .animation(tabSlideAnimation, value: model.selectedTab)
         .animation(drawerAnimation, value: showingLyrics)
         .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: media.state.accentColor)
@@ -334,6 +346,127 @@ struct ActivityPanel: View {
         .transaction { if reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
     }
 
+    private struct LiveActivityChip: Identifiable {
+        let id: String
+        let symbol: String
+        let title: String
+        let color: Color
+        let isSelected: Bool
+        let action: () -> Void
+    }
+
+    private var liveActivityChips: [LiveActivityChip] {
+        var chips: [LiveActivityChip] = []
+
+        if media.state.isPlaying && media.state.hasMedia {
+            let label = media.state.title.isEmpty ? media.playerName(media.state.sourceBundleID) : media.state.title
+            chips.append(LiveActivityChip(
+                id: "media.\(media.state.sourceBundleID)",
+                symbol: "music.note",
+                title: label,
+                color: media.state.accentColor,
+                isSelected: model.selectedTab == .music,
+                action: { switchTab(to: .music) }
+            ))
+        }
+
+        for other in media.otherPlayers where other.isPlaying && other.hasMedia {
+            let name = media.playerName(other.sourceBundleID)
+            let label = other.title.isEmpty ? name : name
+            chips.append(LiveActivityChip(
+                id: "other.\(other.sourceBundleID)",
+                symbol: "play.circle.fill",
+                title: label,
+                color: .mint,
+                isSelected: false,
+                action: {
+                    model.media.selectPlayer(other.sourceBundleID)
+                    switchTab(to: .music)
+                }
+            ))
+        }
+
+        if let timer = model.clock.current {
+            chips.append(LiveActivityChip(
+                id: "clock.live",
+                symbol: "timer",
+                title: timer.text,
+                color: .orange,
+                isSelected: model.selectedTab == .clock,
+                action: { switchTab(to: .clock) }
+            ))
+        }
+
+        if !tray.items.isEmpty || airDrop.status != nil {
+            let title = airDrop.status != nil ? "AirDrop" : "\(tray.items.count) \(tray.items.count == 1 ? "file" : "files")"
+            chips.append(LiveActivityChip(
+                id: "tray.live",
+                symbol: "tray.and.arrow.down.fill",
+                title: title,
+                color: .cyan,
+                isSelected: model.selectedTab == .fileTray,
+                action: { switchTab(to: .fileTray) }
+            ))
+        }
+
+        if battery.hasBattery && (battery.onExternalPower || battery.percentage <= 20) {
+            let color: Color = battery.percentage <= 20 ? .red : .green
+            chips.append(LiveActivityChip(
+                id: "power.live",
+                symbol: battery.onExternalPower ? "bolt.fill" : "battery.25",
+                title: "\(battery.percentage)%",
+                color: color,
+                isSelected: model.showBattery,
+                action: {
+                    withAnimation(drawerAnimation) {
+                        model.showBattery = true
+                        model.closeLyrics()
+                        battery.refreshEnergyDetails()
+                    }
+                }
+            ))
+        }
+
+        return chips
+    }
+
+    private var liveActivitiesStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(liveActivityChips) { chip in
+                    Button(action: chip.action) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(chip.color)
+                                .frame(width: 5.5, height: 5.5)
+                            Image(systemName: chip.symbol)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(chip.color)
+                            Text(chip.title)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(chip.isSelected ? 0.98 : 0.82))
+                                .lineLimit(1)
+                                .frame(maxWidth: 112, alignment: .leading)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(chip.isSelected ? chip.color.opacity(0.20) : Color.white.opacity(0.08))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(chip.isSelected ? chip.color.opacity(0.55) : Color.white.opacity(0.14), lineWidth: 0.7)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .accessibilityLabel(chip.title)
+                }
+            }
+        }
+    }
+
     private var tabCardBackground: some View {
         let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return cardShape
@@ -342,8 +475,10 @@ struct ActivityPanel: View {
     }
 
     private var availableTabs: [ActivityTab] {
-        let configured = model.workspace.orderedEnabledTabModules().compactMap { ActivityTab(moduleID: $0) }
-        return configured.isEmpty ? [.music] : configured
+        let configured = model.workspace.orderedEnabledTabModules()
+            .compactMap { ActivityTab(moduleID: $0) }
+            .filter { $0 != .clock || model.clock.current != nil }
+        return configured.isEmpty ? [.music, .fileTray] : configured
     }
 
     private var tabBar: some View {
@@ -464,132 +599,6 @@ struct ActivityPanel: View {
     }
 }
 
-private struct ActivitySettings: View {
-    @AppStorage("allowPlaybackAnalysis") private var analyzePlayback = false
-    @ObservedObject var model: ActivityModel
-    @ObservedObject var receipts: AirDropReceipts
-    @ObservedObject var updater: UpdateManager
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Always show battery % when idle", isOn: Binding(
-                get: { model.alwaysShowBattery }, set: { model.setIdleBattery($0) }))
-            Toggle("Audio-reactive bars on hover", isOn: $analyzePlayback)
-                .help("Away from the pill, bars animate using playback timing without audio capture.")
-            Toggle("Synchronized lyrics button", isOn: Binding(
-                get: { model.lyricsEnabled }, set: { model.setLyricsEnabled($0) }))
-            Button("Welcome & Permissions…") {
-                model.showSettings = false
-                WelcomeWindow.shared.show(model)
-            }
-            Menu("Connect player…") {
-                ForEach(model.media.connectablePlayers, id: \.self) { id in
-                    Button(model.media.playerName(id)) { model.media.connect(id) }
-                }
-            }
-            Text("Browser controls use the selected tab and require JavaScript from Apple Events.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            Toggle("Icons only", isOn: Binding(get: { model.compact.iconsOnly },
-                set: { model.setIconsOnly($0) }))
-            Toggle("Show incoming AirDrops", isOn: Binding(get: { receipts.enabled },
-                set: { receipts.setEnabled($0) }))
-            if receipts.unavailable {
-                Button("Allow Downloads access…") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }.buttonStyle(.link)
-            } else {
-                Text("Checks transfer metadata on new files in Downloads.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            Divider()
-            WorkspaceSettingsSection(workspace: model.workspace, model: model)
-            Divider()
-            GestureSettings()
-            Divider()
-            Toggle("Check for updates automatically", isOn: Binding(
-                get: { updater.autoCheckUpdates },
-                set: { updater.setAutoCheckUpdates($0) }
-            ))
-            HStack(spacing: 8) {
-                Button("Check for Updates…") {
-                    updater.checkForUpdates(userInitiated: true)
-                }
-                .disabled({
-                    if case .checking = updater.phase { return true }
-                    if case .downloading = updater.phase { return true }
-                    if case .verifying = updater.phase { return true }
-                    if case .installing = updater.phase { return true }
-                    return false
-                }())
-                Spacer(minLength: 4)
-                updateStatusView
-            }
-            Divider()
-            HStack {
-                Text("Dynamic Pill " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")).foregroundStyle(.secondary)
-                Spacer()
-                Button("Refresh Music") { model.media.retryMusic() }
-                Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
-            }
-        }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .padding(12)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var updateStatusView: some View {
-        switch updater.phase {
-        case .idle:
-            EmptyView()
-        case .checking:
-            HStack(spacing: 5) {
-                ProgressView().controlSize(.small)
-                Text("Checking…").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-        case .upToDate:
-            Text("Up to date")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .available(let release):
-            Text("v\(release.version.description) available")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.mint)
-        case .downloading(_, let progress):
-            Text("Downloading \(Int((progress * 100).rounded()))%")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .verifying:
-            Text("Verifying…")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .installing:
-            Text("Installing…")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        case .readyInFinder:
-            Text("DMG ready in Finder")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.mint)
-        case .error(let message, let releaseURL):
-            HStack(spacing: 6) {
-                Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.trailing)
-                if let releaseURL {
-                    Button("GitHub") { NSWorkspace.shared.open(releaseURL) }
-                        .buttonStyle(.link)
-                        .font(.system(size: 11))
-                }
-            }
-        }
-    }
-}
-
 private struct UpdateBannerSection: View {
     @ObservedObject var updater: UpdateManager
     @State private var showNotes = false
@@ -702,43 +711,6 @@ private struct UpdateBannerSection: View {
         }
         .padding(10)
         .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
-private struct GestureSettings: View {
-    @AppStorage(GesturePreferences.tracksKey) private var tracks = true
-    @AppStorage(GesturePreferences.volumeKey) private var volume = true
-    @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
-    @AppStorage(GesturePreferences.reverseVolumeKey) private var reverseVolume = false
-
-    var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-            GridRow {
-                Text("Two-finger swipes").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Enable")
-                Text("Invert")
-            }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            row("Tracks", symbol: "arrow.left.arrow.right", enabled: $tracks, inverted: $reverseTracks,
-                hint: reverseTracks ? "Left skips forward" : "Right skips forward")
-            row("Volume", symbol: "arrow.up.arrow.down", enabled: $volume, inverted: $reverseVolume,
-                hint: reverseVolume ? "Down raises volume" : "Up raises volume")
-        }
-    }
-
-    private func row(_ name: String, symbol: String, enabled: Binding<Bool>,
-                     inverted: Binding<Bool>, hint: String) -> some View {
-        GridRow {
-            HStack(spacing: 7) {
-                Image(systemName: symbol).foregroundStyle(.mint).frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(.system(size: 12, weight: .medium))
-                    Text(enabled.wrappedValue ? hint : "Off").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Toggle("Enable " + name + " swipes", isOn: enabled).labelsHidden().gridColumnAlignment(.center)
-            Toggle("Invert " + name + " swipes", isOn: inverted).labelsHidden().gridColumnAlignment(.center)
-                .disabled(!enabled.wrappedValue)
-        }
     }
 }
 
@@ -1598,492 +1570,6 @@ private struct ClockSection: View {
         guard let current = clock.current else { return "Start a quick timer using Apple Clock" }
         if current.stopwatch { return "Stopwatch running" }
         return current.paused ? "Paused" : "Running"
-    }
-}
-
-private struct WorkspaceSettingsSection: View {
-    @ObservedObject var workspace: WorkspacePreferences
-    @ObservedObject var model: ActivityModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Workspace")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            Picker("Presentation", selection: Binding(
-                get: { workspace.presentationMode },
-                set: { workspace.setPresentationMode($0) }
-            )) {
-                ForEach(PresentationMode.allCases) { mode in
-                    Text(mode.shortTitle).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            Picker("Compact layout", selection: Binding(
-                get: { workspace.compactLayout },
-                set: { workspace.setCompactLayout($0) }
-            )) {
-                ForEach(CompactLayoutMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-
-            Picker("Ordering", selection: Binding(
-                get: { workspace.orderMode },
-                set: { workspace.setOrderMode($0) }
-            )) {
-                ForEach(ActivityOrderMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-
-            Picker("Displays", selection: Binding(
-                get: { workspace.displaySelection },
-                set: { mode in
-                    workspace.setDisplaySelection(mode)
-                    if mode == .specific && workspace.preferredDisplayID == nil {
-                        workspace.setPreferredDisplayID(DisplayResolver.connectedDisplays().first?.id)
-                    }
-                }
-            )) {
-                ForEach(DisplaySelectionMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-
-            if workspace.displaySelection == .specific {
-                let displays = DisplayResolver.connectedDisplays()
-                if !displays.isEmpty {
-                    Picker("Target screen", selection: Binding(
-                        get: { workspace.preferredDisplayID ?? displays[0].id },
-                        set: { workspace.setPreferredDisplayID($0) }
-                    )) {
-                        ForEach(displays) { display in
-                            Text(display.hasNotch ? "\(display.name) (Notch)" : display.name).tag(display.id)
-                        }
-                    }
-                }
-            }
-
-            Toggle("Hide capsule in fullscreen apps", isOn: Binding(
-                get: { workspace.hideInFullscreen },
-                set: { workspace.setHideInFullscreen($0) }
-            ))
-
-            HStack {
-                Text("Command palette")
-                Spacer()
-                Text(workspace.commandPaletteShortcut.displayString)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            }
-
-            Divider()
-            KeepAwakeToggleRow(keepAwake: model.keepAwake)
-            if !model.audioOutputs.devices.isEmpty {
-                AudioOutputPickerRow(audioOutputs: model.audioOutputs)
-            }
-            Divider()
-            Toggle("Hide notch with black top bar", isOn: Binding(
-                get: { workspace.hideNotchEnabled },
-                set: { workspace.setHideNotchEnabled($0) }
-            ))
-            Divider()
-            NotchCustomizationSection(workspace: workspace, model: model)
-            Divider()
-            Picker("Knock gesture", selection: Binding(
-                get: { workspace.knockModifier },
-                set: { workspace.setKnockModifier($0) }
-            )) {
-                ForEach(KnockModifier.allCases) { modifier in
-                    Text(modifier.title).tag(modifier)
-                }
-            }
-            Picker("Alt HUD style", selection: Binding(
-                get: { workspace.altHUDStyle },
-                set: { workspace.setAltHUDStyle($0) }
-            )) {
-                ForEach(AltHUDStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            }
-            Toggle("Caps Lock HUD", isOn: Binding(
-                get: { workspace.capsLockHUDEnabled },
-                set: { workspace.setCapsLockHUDEnabled($0) }
-            ))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text("Full charge alert")
-                    Spacer()
-                    Text("\(workspace.fullChargeThreshold)%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { Double(workspace.fullChargeThreshold) },
-                        set: { workspace.setFullChargeThreshold(Int($0.rounded())) }
-                    ),
-                    in: Double(WorkspacePreferences.fullChargeThresholdRange.lowerBound)...Double(WorkspacePreferences.fullChargeThresholdRange.upperBound),
-                    step: 1
-                )
-            }
-            Toggle("Low battery alert sound", isOn: Binding(
-                get: { workspace.lowBatterySoundEnabled },
-                set: { workspace.setLowBatterySoundEnabled($0) }
-            ))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text("Peripheral low battery alert")
-                    Spacer()
-                    Text("\(workspace.lowPeripheralBatteryThreshold)%")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { Double(workspace.lowPeripheralBatteryThreshold) },
-                        set: { workspace.setLowPeripheralBatteryThreshold(Int($0.rounded())) }
-                    ),
-                    in: Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.lowerBound)...Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.upperBound),
-                    step: 1
-                )
-                if !model.peripherals.peripherals.isEmpty {
-                    ForEach(model.peripherals.peripherals) { device in
-                        HStack(spacing: 6) {
-                            Image(systemName: device.kind.symbol)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                            Text(device.name)
-                                .font(.system(size: 10.5))
-                                .lineLimit(1)
-                            Spacer()
-                            Text("\(device.percentage)%")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(device.percentage <= workspace.lowPeripheralBatteryThreshold ? .orange : .secondary)
-                        }
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Panel size")
-                    Spacer()
-                    Text("\(Int(workspace.panelWidth.rounded())) × \(Int(workspace.panelHeight.rounded()))")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Button("Reset Size") {
-                        workspace.resetPanelSize()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-                HStack(spacing: 6) {
-                    Text("W").font(.system(size: 10)).foregroundStyle(.secondary)
-                    Slider(
-                        value: Binding(
-                            get: { workspace.panelWidth },
-                            set: { workspace.setPanelWidth($0) }
-                        ),
-                        in: WorkspacePreferences.panelWidthRange
-                    )
-                }
-                HStack(spacing: 6) {
-                    Text("H").font(.system(size: 10)).foregroundStyle(.secondary)
-                    Slider(
-                        value: Binding(
-                            get: { workspace.panelHeight },
-                            set: { workspace.setPanelHeight($0) }
-                        ),
-                        in: WorkspacePreferences.panelHeightRange
-                    )
-                }
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                let isPriority = workspace.orderMode == .automaticPriority
-                let list = isPriority ? workspace.automaticPriorityOrder : workspace.fixedOrder
-                Text(isPriority ? "Modules (Priority Order)" : "Modules (Fixed Order)")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                ForEach(Array(list.enumerated()), id: \.element) { index, id in
-                    HStack(spacing: 6) {
-                        Toggle(isOn: Binding(
-                            get: { workspace.isEnabled(id) },
-                            set: { enabled in
-                                workspace.setEnabled(enabled, for: id)
-                                if id == .lyrics { model.setLyricsEnabled(enabled) }
-                            }
-                        )) {
-                            Label(id.title, systemImage: id.symbol)
-                                .font(.system(size: 11))
-                        }
-                        Spacer()
-                        if id.hasExpandedTab {
-                            Button(workspace.isDetached(id) ? "Re-attach" : "Detach") {
-                                workspace.toggleDetached(id)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                            .disabled(!workspace.isEnabled(id))
-                            .help("Detach tab into its own menu-bar popover")
-                        }
-                        Button(workspace.alwaysShow(id) ? "Pinned" : "Auto") {
-                            workspace.setAlwaysShow(!workspace.alwaysShow(id), for: id)
-                            if id == .power { model.setIdleBattery(workspace.alwaysShow(.power)) }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .help("Toggle Always show when inactive")
-
-                        Button {
-                            workspace.moveModule(id, offset: -1, inPriorityOrder: isPriority)
-                        } label: { Image(systemName: "chevron.up").font(.system(size: 9)) }
-                        .buttonStyle(.plain)
-                        .disabled(index == 0)
-                        .accessibilityLabel("Move \(id.title) up")
-
-                        Button {
-                            workspace.moveModule(id, offset: 1, inPriorityOrder: isPriority)
-                        } label: { Image(systemName: "chevron.down").font(.system(size: 9)) }
-                        .buttonStyle(.plain)
-                        .disabled(index == list.count - 1)
-                        .accessibilityLabel("Move \(id.title) down")
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct KeepAwakeToggleRow: View {
-    @ObservedObject var keepAwake: KeepAwakeController
-
-    var body: some View {
-        Toggle("Keep Awake", isOn: Binding(
-            get: { keepAwake.isActive },
-            set: { keepAwake.setEnabled($0) }
-        ))
-        .help("Prevent display sleep while active.")
-    }
-}
-
-private struct AudioOutputPickerRow: View {
-    @ObservedObject var audioOutputs: AudioOutputSwitcher
-
-    var body: some View {
-        Picker("Audio output", selection: Binding(
-            get: { audioOutputs.defaultDeviceID ?? audioOutputs.devices.first?.id ?? 0 },
-            set: { selectedID in
-                if let device = audioOutputs.devices.first(where: { $0.id == selectedID }) {
-                    _ = audioOutputs.select(device)
-                }
-            }
-        )) {
-            ForEach(audioOutputs.devices) { device in
-                Label(device.name, systemImage: device.symbol).tag(device.id)
-            }
-        }
-    }
-}
-
-private struct NotchCustomizationSection: View {
-    @ObservedObject var workspace: WorkspacePreferences
-    @ObservedObject var model: ActivityModel
-
-    private var activeDisplay: DisplayInfo? {
-        let displays = DisplayResolver.connectedDisplays()
-        return DisplayResolver.resolve(
-            displays: displays,
-            selection: workspace.displaySelection,
-            preferredID: workspace.preferredDisplayID
-        ).first ?? displays.first
-    }
-
-    private var resolvedMetrics: ResolvedNotchMetrics? {
-        guard let display = activeDisplay else { return nil }
-        return DeviceDisplayProfile.resolveMetrics(
-            for: display,
-            mode: workspace.deviceProfilePreset,
-            override: workspace.override(for: display.id),
-            defaultWingPadding: workspace.notchWingPadding,
-            defaultMaxWidth: workspace.notchMaxWidth,
-            defaultCapsuleHeight: workspace.capsuleHeight,
-            defaultCornerRadius: workspace.capsuleCornerRadius,
-            defaultFloatingTopInset: workspace.floatingTopInset
-        )
-    }
-
-    private func updateOverride(_ displayID: UInt32, mutate: (inout CustomDisplayMetrics) -> Void) {
-        var current = workspace.override(for: displayID) ?? CustomDisplayMetrics()
-        mutate(&current)
-        workspace.setDisplayOverride(current, for: displayID)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("Device & Notch Size")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            if let metrics = resolvedMetrics {
-                Text("Detected: \(metrics.summary)")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            Picker("Device profile", selection: Binding(
-                get: { workspace.deviceProfilePreset },
-                set: { workspace.setDeviceProfilePreset($0) }
-            )) {
-                ForEach(DeviceProfilePreset.allCases) { preset in
-                    Text(preset.title).tag(preset)
-                }
-            }
-
-            if let display = activeDisplay, let metrics = resolvedMetrics {
-                let currentOverride = workspace.override(for: display.id)
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(currentOverride?.notchWidth == nil ? "Notch W (Auto)" : "Notch W")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                        Stepper(
-                            "\(Int(metrics.notchWidth.rounded())) pt",
-                            value: Binding(
-                                get: { Double(metrics.notchWidth) },
-                                set: { newValue in
-                                    updateOverride(display.id) { $0.notchWidth = min(max(newValue, 120), 420) }
-                                }
-                            ),
-                            in: 120...420,
-                            step: 2
-                        )
-                        .font(.system(size: 10.5, design: .monospaced))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(currentOverride?.notchHeight == nil ? "Notch H (Auto)" : "Notch H")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                        Stepper(
-                            "\(Int(metrics.notchHeight.rounded())) pt",
-                            value: Binding(
-                                get: { Double(metrics.notchHeight) },
-                                set: { newValue in
-                                    updateOverride(display.id) { $0.notchHeight = min(max(newValue, 28), 64) }
-                                }
-                            ),
-                            in: 28...64,
-                            step: 1
-                        )
-                        .font(.system(size: 10.5, design: .monospaced))
-                    }
-                }
-            }
-
-            Picker("Size preset", selection: Binding(
-                get: { workspace.notchSizePreset },
-                set: { workspace.applyNotchSizePreset($0) }
-            )) {
-                ForEach(NotchSizePreset.allCases) { preset in
-                    Text(preset == .compact ? "Compact" : preset.title).tag(preset)
-                }
-            }
-            .pickerStyle(.segmented)
-            .help("Compact is menu-bar safe for dense apps like Blender.")
-
-            sliderRow(
-                "Wing padding",
-                value: Binding(get: { workspace.notchWingPadding }, set: { workspace.setNotchWingPadding($0) }),
-                range: WorkspacePreferences.wingPaddingRange,
-                step: 1
-            )
-            sliderRow(
-                "Max width",
-                value: Binding(get: { workspace.notchMaxWidth }, set: { workspace.setNotchMaxWidth($0) }),
-                range: WorkspacePreferences.maxWidthRange,
-                step: 2
-            )
-            sliderRow(
-                "Height",
-                value: Binding(get: { workspace.capsuleHeight }, set: { workspace.setCapsuleHeight($0) }),
-                range: WorkspacePreferences.capsuleHeightRange,
-                step: 1
-            )
-            sliderRow(
-                "Corner radius",
-                value: Binding(get: { workspace.capsuleCornerRadius }, set: { workspace.setCapsuleCornerRadius($0) }),
-                range: WorkspacePreferences.cornerRadiusRange,
-                step: 1
-            )
-            sliderRow(
-                "Top inset",
-                value: Binding(get: { workspace.floatingTopInset }, set: { workspace.setFloatingTopInset($0) }),
-                range: WorkspacePreferences.floatingTopInsetRange,
-                step: 1
-            )
-
-            HStack {
-                Spacer()
-                Button("Reset to Detected") {
-                    workspace.resetNotchGeometry(for: activeDisplay?.id)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            }
-
-            Divider()
-
-            Text("Liquid Reveal")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            Toggle("Liquid-glow reveal", isOn: Binding(
-                get: { workspace.liquidRevealEnabled },
-                set: { workspace.setLiquidRevealEnabled($0) }
-            ))
-
-            HStack(spacing: 8) {
-                Picker("Glow style", selection: Binding(
-                    get: { workspace.liquidGlowStyle },
-                    set: { workspace.setLiquidGlowStyle($0) }
-                )) {
-                    ForEach(LiquidGlowStyle.allCases) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                Button("Preview Splash") {
-                    model.onPreviewLiquidReveal?()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            }
-        }
-    }
-
-    private func sliderRow(
-        _ title: String,
-        value: Binding<Double>,
-        range: ClosedRange<Double>,
-        step: Double
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 10.5))
-                Spacer()
-                Text("\(Int(value.wrappedValue.rounded())) pt")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            Slider(value: value, in: range, step: step)
-        }
     }
 }
 

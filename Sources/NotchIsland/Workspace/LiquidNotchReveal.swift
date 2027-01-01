@@ -24,9 +24,9 @@ public struct LiquidGlowTheme: Equatable, Sendable {
 
     public static func aqua(musicAccent: Color? = nil, audioEnergy: CGFloat = 0) -> LiquidGlowTheme {
         LiquidGlowTheme(
-            primary: Color(red: 0.22, green: 0.88, blue: 1.0),
-            secondary: musicAccent ?? Color(red: 0.14, green: 0.56, blue: 1.0),
-            core: Color(red: 0.92, green: 0.99, blue: 1.0),
+            primary: Color(red: 0.10, green: 0.92, blue: 1.0),
+            secondary: musicAccent ?? Color(red: 0.08, green: 0.50, blue: 1.0),
+            core: .white,
             musicAccent: musicAccent,
             audioEnergy: audioEnergy
         )
@@ -116,9 +116,9 @@ public struct LiquidNotchRevealView: View {
 
                     // 3 concentric vector strokes: zero blur/CIFilter/shadow overhead.
                     let layers: [(CGFloat, Double, Color)] = [
-                        (6.0 * u, 0.14 * baseAlpha * energyBoost, theme.secondary),
-                        (3.0 * u, 0.36 * baseAlpha * energyBoost, theme.primary),
-                        (1.2 * u, 0.95 * baseAlpha, theme.core)
+                        (10.0 * u, 0.28 * baseAlpha * energyBoost, theme.secondary),
+                        (5.2 * u, 0.58 * baseAlpha * energyBoost, theme.primary),
+                        (2.1 * u, 1.00 * baseAlpha, theme.core)
                     ]
                     for (strokeWidth, opacity, color) in layers {
                         let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
@@ -177,13 +177,13 @@ public struct LiquidNotchRevealView: View {
                     let alpha = Double(frame.rippleOpacity)
                     context.stroke(
                         ring,
-                        with: .color(theme.secondary.opacity(0.22 * alpha)),
-                        lineWidth: 3.0 * u
+                        with: .color(theme.secondary.opacity(0.32 * alpha)),
+                        lineWidth: 4.8 * u
                     )
                     context.stroke(
                         ring,
-                        with: .color(theme.primary.opacity(0.78 * alpha)),
-                        lineWidth: 1.2 * u
+                        with: .color(theme.primary.opacity(0.88 * alpha)),
+                        lineWidth: 2.4 * u
                     )
                 }
 
@@ -270,8 +270,8 @@ public final class LiquidSplashOverlayController {
         guard !reducedMotion else { return }
 
         let u = LiquidRevealPhysics.scaleFactor(for: capsuleRect.height)
-        let margin = 44.0 * u
-        let dropRoom = 48.0 * u
+        let margin = 58.0 * u
+        let dropRoom = 64.0 * u
         let panelFrame = CGRect(
             x: (capsuleRect.minX - margin).rounded(),
             y: (capsuleRect.minY - dropRoom).rounded(),
