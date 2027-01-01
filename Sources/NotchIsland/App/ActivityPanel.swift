@@ -422,7 +422,8 @@ struct ActivityPanel: View {
                 appName: appName,
                 title: other.title,
                 artist: other.artist,
-                album: other.album
+                album: other.album,
+                host: model.media.activeHosts[other.sourceBundleID]
             )
             let label = otherTheme?.displayName ?? appName
             chips.append(LiveActivityChip(
@@ -1066,9 +1067,31 @@ private struct PlayerSection: View {
             HStack(spacing: 12) {
                 Button { mediaController.openMusicApp() } label: {
                     HStack(spacing: 10) {
-                        PlayerCover(animator: mediaController.cover)
-                            .scaleEffect(46.0 / 55.0)
+                        if let platform = mediaController.currentPlatformTheme {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [platform.primaryColor, platform.secondaryColor],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                Image(systemName: platform.symbol)
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                            }
                             .frame(width: 46, height: 46)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
+                            )
+                        } else {
+                            PlayerCover(animator: mediaController.cover)
+                                .scaleEffect(46.0 / 55.0)
+                                .frame(width: 46, height: 46)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
                                 RollingTrackTitle(

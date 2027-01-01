@@ -53,6 +53,8 @@ final class MediaRemoteController: ObservableObject {
     @Published private(set) var trackChangeToken: Int = 0
     @Published private(set) var isCurrentTrackFavorited = false
     @Published private(set) var playbackSpeed: Double = 1.0
+    /// Privacy-strict domain hosts only (never full URLs), keyed by browser bundle ID.
+    @Published private(set) var activeHosts: [String: String] = [:]
     private static let localFavoritesKey = "media.localFavorites"
 
     var currentPlatformTheme: MediaPlatformTheme? {
@@ -62,7 +64,8 @@ final class MediaRemoteController: ObservableObject {
             appName: state.sourceAppName,
             title: state.title,
             artist: state.artist,
-            album: state.album
+            album: state.album,
+            host: activeHosts[state.sourceBundleID]
         )
     }
 
@@ -324,56 +327,86 @@ final class MediaRemoteController: ObservableObject {
     private var lastProbe: [String: Date] = [:]
 
     private func probe(_ id: String, app: NSRunningApplication) {
-        guard PlayerCommand.hasTransport(id), !readingTiming.contains(id), pendingPlayer != id,
-              Date().timeIntervalSince(lastProbe[id] ?? .distantPast) >= (panelVisible ? 1.4 : 3) else { return }
+        let isBrowserApp = PlayerCommand.isBrowser(id)
+        guard isBrowserApp || PlayerCommand.hasTransport(id),
+              !readingTiming.contains(id), pendingPlayer != id,
+              Date().timeIntervalSince(lastProbe[id] ?? .distantPast) >= (panelVisible ? 1.4 : 2.2) else { return }
         let started = Date()
         lastProbe[id] = started
         readingTiming.insert(id)
         let title = deck.sessions[id]?.state.title
         let appName = app.localizedName ?? id
-        let needsTabTitle = PlayerCommand.isBrowser(id) && (title == nil || title?.isEmpty == true || title == appName || title == id)
         Task {
-            let (timing, tabTitle) = await Task.detached(priority: .utility) { () -> (PlayerCommand.Timing?, String?) in
-                let t = PlayerCommand.timing(id)
-                let fetchedTitle = (needsTabTitle || t == nil) && PlayerCommand.isBrowser(id)
-                    ? PlayerCommand.activeTabTitle(for: id)
-                    : nil
-                return (t, fetchedTitle)
+            let (timing, tabInfo) = await Task.detached(priority: .utility) { () -> (PlayerCommand.Timing?, (host: String?, title: String?)) in
+                let t = PlayerCommand.hasTransport(id) ? PlayerCommand.timing(id) : nil
+                let info = isBrowserApp ? PlayerCommand.activeTabHostAndTitle(for: id) : (nil, nil)
+                return (t, info)
             }.value
             readingTiming.remove(id)
             guard lastProbe[id] == started, !app.isTerminated, previousOutputs.contains(id),
                   pendingPlayer != id, deck.sessions[id]?.state.title == title,
                   powerLifecycle?.isSuspended != true, scrubID != id else { return }
+
+            if isBrowserApp {
+                if let host = tabInfo.host, !host.isEmpty {
+                    activeHosts[id] = host
+                } else {
+                    activeHosts.removeValue(forKey: id)
+                }
+            }
+
+            let resolvedTheme = isBrowserApp
+                ? MediaPlatformTheme.detect(
+                    bundleID: id,
+                    appName: appName,
+                    title: tabInfo.title ?? title ?? "",
+                    artist: "",
+                    album: "",
+                    host: activeHosts[id]
+                )
+                : nil
+
             guard let timing else {
-                // Keep actively-outputting browser sessions alive using active tab title fallback
-                // even when JS from Apple Events is disabled.
-                if PlayerCommand.isBrowser(id), previousOutputs.contains(id) {
+                // Keep actively-outputting browser sessions alive using active tab host + title
+                // even for Firefox/Zen/Orion or when JS from Apple Events is disabled.
+                if isBrowserApp, previousOutputs.contains(id) {
                     let existing = deck.sessions[id]?.state
-                    let resolvedTitle = (tabTitle?.isEmpty == false ? tabTitle : nil) ?? existing?.title ?? appName
+                    let isOutputOnly = existing == nil ? true : (deck.sessions[id]?.outputOnly ?? true)
+                    let resolvedTitle = (tabInfo.title?.isEmpty == false ? tabInfo.title : nil) ?? existing?.title ?? appName
                     let icon = existing?.sourceAppIcon ?? appIcon(id)
                     var sessionState = existing ?? NowPlayingState(
                         title: resolvedTitle,
-                        artist: "Audio output",
+                        artist: resolvedTheme?.displayName ?? "Audio output",
                         sourceBundleID: id,
                         sourceAppName: appName,
                         sourceAppIcon: icon,
-                        accentColor: ArtworkColorExtractor.extractAccent(from: icon)
+                        accentColor: resolvedTheme?.primaryColor ?? ArtworkColorExtractor.extractAccent(from: icon)
                     )
-                    if let tabTitle, !tabTitle.isEmpty {
+                    if let tabTitle = tabInfo.title, !tabTitle.isEmpty {
                         sessionState.title = tabTitle
+                    }
+                    if isOutputOnly, let resolvedTheme {
+                        sessionState.artist = resolvedTheme.displayName
+                        sessionState.accentColor = resolvedTheme.primaryColor
                     }
                     sessionState.isPlaying = true
                     sessionState.playbackRate = 1
-                    deck.update(sessionState, outputOnly: existing == nil ? true : (deck.sessions[id]?.outputOnly ?? true))
+                    deck.update(sessionState, outputOnly: isOutputOnly)
                     publish()
                 }
                 return
             }
             applyTiming(timing, id: id, name: appName)
-            if let tabTitle, !tabTitle.isEmpty, var updated = deck.sessions[id]?.state,
-               updated.title.isEmpty || updated.title == appName || updated.title == id {
-                updated.title = tabTitle
-                deck.update(updated, outputOnly: deck.sessions[id]?.outputOnly ?? true)
+            if isBrowserApp, var updated = deck.sessions[id]?.state {
+                let isOutputOnly = deck.sessions[id]?.outputOnly ?? true
+                if let tabTitle = tabInfo.title, !tabTitle.isEmpty {
+                    updated.title = tabTitle
+                }
+                if isOutputOnly, let resolvedTheme {
+                    updated.artist = resolvedTheme.displayName
+                    updated.accentColor = resolvedTheme.primaryColor
+                }
+                deck.update(updated, outputOnly: isOutputOnly)
                 publish()
             }
         }
@@ -421,6 +454,7 @@ final class MediaRemoteController: ObservableObject {
             if (exited && (id != remoteBundleID || PlayerCommand.isBrowser(id))) || (pendingPlayer != id && deck.held != id && !independent.contains(id) && id != remoteBundleID && !outputIDs.contains(id)) {
                 deck.remove(id)
                 independent.remove(id)
+                activeHosts.removeValue(forKey: id)
             }
         }
         for id in sustained.sorted() {

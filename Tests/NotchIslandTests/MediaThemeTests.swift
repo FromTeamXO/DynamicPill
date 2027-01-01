@@ -118,4 +118,48 @@ struct MediaThemeTests {
         #expect(PlayerCommand.playbackRateScript(id: "com.apple.Music", rate: 1.5) == nil)
         #expect(PlayerCommand.playbackRateScript(id: "com.spotify.client", rate: 1.25) == nil)
     }
+
+    @Test("PlayerCommand.hostOnly strips path, query, fragment, and rejects invalid URLs")
+    func hostOnlyStripsPathAndQuery() {
+        #expect(PlayerCommand.hostOnly(from: "https://www.youtube.com/watch?v=abc&token=secret#t=10") == "www.youtube.com")
+        #expect(PlayerCommand.hostOnly(from: "https://x.com/user/status/123") == "x.com")
+        #expect(PlayerCommand.hostOnly(from: "") == nil)
+        #expect(PlayerCommand.hostOnly(from: "not a url") == nil)
+        #expect(PlayerCommand.hostOnly(from: "/local/path/only") == nil)
+    }
+
+    @Test("MediaPlatformTheme.detect matches all platforms by host even with empty title")
+    func detectByHostMatchesAllPlatforms() {
+        let safari = "com.apple.Safari"
+        let cases: [(host: String, expectedID: String)] = [
+            ("music.youtube.com", "youtube_music"),
+            ("www.youtube.com", "youtube"),
+            ("youtu.be", "youtube"),
+            ("x.com", "x"),
+            ("twitter.com", "x"),
+            ("www.facebook.com", "facebook"),
+            ("fb.watch", "facebook"),
+            ("www.instagram.com", "instagram"),
+            ("www.linkedin.com", "linkedin"),
+            ("www.reddit.com", "reddit"),
+            ("www.twitch.tv", "twitch"),
+            ("www.tiktok.com", "tiktok"),
+            ("www.netflix.com", "netflix"),
+            ("vimeo.com", "vimeo"),
+            ("discord.com", "discord"),
+            ("www.primevideo.com", "prime_video"),
+            ("www.hotstar.com", "hotstar"),
+        ]
+        for entry in cases {
+            let detected = MediaPlatformTheme.detect(
+                bundleID: safari,
+                appName: "Safari",
+                title: "",
+                artist: "",
+                album: "",
+                host: entry.host
+            )
+            #expect(detected?.id == entry.expectedID, "Expected \(entry.expectedID) for host \(entry.host), got \(detected?.id ?? "nil")")
+        }
+    }
 }

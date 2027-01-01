@@ -140,15 +140,38 @@ extension PlayerCommand {
         webPlayers.contains(id) || id == "org.mozilla.firefox" || id == "app.zen-browser.zen" || id == "com.kagi.kagimacOS"
     }
 
-    /// Reads ONLY the frontmost/active tab's title (never URLs, HTML, or unrelated tabs).
-    static func activeTabTitle(for id: String) -> String? {
+    /// Privacy-strict helper: extracts ONLY the lowercase domain host from a raw URL string
+    /// and discards path, query, fragment, and credentials.
+    static func hostOnly(from rawURL: String) -> String? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              let host = components.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        return host
+    }
+
+    /// Reads ONLY the frontmost/active tab's domain host (full URL discarded immediately)
+    /// and title (never HTML, queries, paths, or unrelated tabs).
+    static func activeTabHostAndTitle(for id: String) -> (host: String?, title: String?) {
+        let separator = "||DP_TAB||"
         let source: String
         if id == "com.apple.Safari" {
             source = """
             if application id "com.apple.Safari" is not running then return ""
             tell application id "com.apple.Safari"
               if (count of windows) is 0 then return ""
-              return title of current tab of front window
+              set tabURL to ""
+              set tabName to ""
+              try
+                set tabURL to (URL of current tab of front window) as text
+              end try
+              try
+                set tabName to (name of current tab of front window) as text
+              end try
+              return tabURL & "\(separator)" & tabName
             end tell
             """
         } else if webPlayers.contains(id) {
@@ -156,23 +179,40 @@ extension PlayerCommand {
             if application id "\(id)" is not running then return ""
             tell application id "\(id)"
               if (count of windows) is 0 then return ""
-              return title of active tab of front window
+              set tabURL to ""
+              set tabTitle to ""
+              try
+                set tabURL to (URL of active tab of front window) as text
+              end try
+              try
+                set tabTitle to (title of active tab of front window) as text
+              end try
+              return tabURL & "\(separator)" & tabTitle
             end tell
             """
         } else {
-            return nil
+            return (nil, nil)
         }
         guard let output = try? ProcessRunner.run(
             "/usr/bin/osascript",
             arguments: ["-e", source],
-            timeout: 2.5,
+            timeout: 2.0,
             maxOutputBytes: 64 * 1024
         ), output.exitCode == 0 else {
-            return nil
+            return (nil, nil)
         }
-        let title = String(decoding: output.stdout, as: UTF8.self)
+        let raw = String(decoding: output.stdout, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? nil : title
+        guard !raw.isEmpty else { return (nil, nil) }
+        let parts = raw.components(separatedBy: separator)
+        let host = parts.first.flatMap { hostOnly(from: $0) }
+        let titleRaw = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return (host, titleRaw.isEmpty ? nil : titleRaw)
+    }
+
+    /// Reads ONLY the frontmost/active tab's title (never URLs, HTML, or unrelated tabs).
+    static func activeTabTitle(for id: String) -> String? {
+        activeTabHostAndTitle(for: id).title
     }
 
     static func hasTransport(_ id: String) -> Bool {
