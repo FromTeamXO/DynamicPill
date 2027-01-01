@@ -396,6 +396,18 @@ final class NotchOverlayHost: ActivityHost {
             }
             .store(in: &cancellables)
 
+        model.lyrics.$phase
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.stateMachine.isExpanded,
+                      self.model.lyrics.isPanelOpen,
+                      let panel = self.expandedPanel,
+                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
+                self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
+            }
+            .store(in: &cancellables)
+
         model.$selectedTab
             .dropFirst()
             .receive(on: DispatchQueue.main)
@@ -669,7 +681,16 @@ final class NotchOverlayHost: ActivityHost {
         let panelWidth = CGFloat(model.workspace.panelWidth)
         let preferredHeight = CGFloat(model.workspace.panelHeight)
         let lyricsOpen = model.selectedTab == .music && model.lyricsEnabled && model.lyrics.isPanelOpen
-        let lyricsExtra: CGFloat = lyricsOpen ? 200 : 0
+        let lyricsExtra: CGFloat
+        if lyricsOpen {
+            if case .loaded(let track) = model.lyrics.phase, !track.isEmpty, !track.instrumental {
+                lyricsExtra = 200
+            } else {
+                lyricsExtra = 110
+            }
+        } else {
+            lyricsExtra = 0
+        }
         let maxHeight = max(260, targetDisplay.visibleFrame.height - 80)
         let hosting = panel.contentView as? NSHostingView<AnyView>
         hosting?.layoutSubtreeIfNeeded()

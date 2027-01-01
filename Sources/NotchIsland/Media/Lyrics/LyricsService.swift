@@ -604,9 +604,27 @@ struct LRCLIBClient: Sendable {
                 return result.isSynced ? result : (exact ?? result)
             }
             let simpler = Self.searchTerms(title: trimmedTitle, artist: trimmedArtist)
+            let cleanedAlbum = Self.cleanedAlbumName(trimmedAlbum)
             if simpler != (trimmedTitle, trimmedArtist),
-               let result = try await fetchSearch(title: simpler.0, artist: simpler.1, album: trimmedAlbum, duration: duration) {
+               let result = try await fetchSearch(title: simpler.0, artist: simpler.1, album: cleanedAlbum, duration: duration) {
                 return result.isSynced ? result : (exact ?? result)
+            }
+            let candidates = Self.artistCandidates(from: trimmedArtist)
+            var secondaryAttempts = 0
+            for candidate in candidates {
+                guard candidate.caseInsensitiveCompare(trimmedArtist) != .orderedSame,
+                      candidate.caseInsensitiveCompare(simpler.1) != .orderedSame else { continue }
+                secondaryAttempts += 1
+                if let result = try await fetchSearch(
+                    title: simpler.0,
+                    artist: candidate,
+                    album: cleanedAlbum,
+                    duration: duration,
+                    strictDurationMatch: true
+                ) {
+                    return result.isSynced ? result : (exact ?? result)
+                }
+                if secondaryAttempts >= 2 { break }
             }
         } catch {
             try Task.checkCancellation()
@@ -622,8 +640,49 @@ struct LRCLIBClient: Sendable {
             of: #"(?i)\s*[\[(](?:feat\.?|ft\.?|featuring)\s+[^\])]+[\])]"#,
             with: "", options: .regularExpression
         ).trimmingCharacters(in: .whitespacesAndNewlines)
-        let primary = artist.components(separatedBy: " & ").first ?? artist
+        let primary = artistCandidates(from: artist).first ?? artist.trimmingCharacters(in: .whitespacesAndNewlines)
         return (clean.isEmpty ? title : clean, primary.isEmpty ? artist : primary)
+    }
+
+    static func artistCandidates(from artist: String) -> [String] {
+        let pattern = #"(?i)(?:,\s*|\s+&\s+|;\s*|;|\s+x\s+|\s+feat\.?\s+|\s+ft\.?\s+)"#
+        let parts: [String]
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            let range = NSRange(artist.startIndex..<artist.endIndex, in: artist)
+            var tokens: [String] = []
+            var cursor = artist.startIndex
+            for match in regex.matches(in: artist, range: range) {
+                guard let matchRange = Range(match.range, in: artist) else { continue }
+                let segment = String(artist[cursor..<matchRange.lowerBound])
+                tokens.append(segment)
+                cursor = matchRange.upperBound
+            }
+            tokens.append(String(artist[cursor..<artist.endIndex]))
+            parts = tokens
+        } else {
+            parts = [artist]
+        }
+
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in parts {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            result.append(trimmed)
+            if result.count >= 4 { break }
+        }
+        return result
+    }
+
+    private static func cleanedAlbumName(_ album: String) -> String {
+        let cleaned = album.replacingOccurrences(
+            of: #"(?i)\s*[\[(](?:original motion picture soundtrack|soundtrack|deluxe(?: edition)?|expanded edition|remastered(?:\s+\d{4})?)[^\])]*[\])]"#,
+            with: "",
+            options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? album : cleaned
     }
 
     private func fetchExact(title: String, artist: String, album: String, duration: TimeInterval) async throws -> LyricsTrack? {
@@ -648,7 +707,13 @@ struct LRCLIBClient: Sendable {
         return track.isEmpty ? nil : track
     }
 
-    private func fetchSearch(title: String, artist: String, album: String, duration: TimeInterval) async throws -> LyricsTrack? {
+    private func fetchSearch(
+        title: String,
+        artist: String,
+        album: String,
+        duration: TimeInterval,
+        strictDurationMatch: Bool = false
+    ) async throws -> LyricsTrack? {
         var items = [URLQueryItem(name: "track_name", value: title)]
         if !artist.isEmpty {
             items.append(URLQueryItem(name: "artist_name", value: artist))
@@ -659,12 +724,33 @@ struct LRCLIBClient: Sendable {
         let results = try JSONDecoder().decode([LRCLIBResponse].self, from: data)
         guard !results.isEmpty else { return nil }
 
+        let targetTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
         // Score candidates: strongly prefer synced lyrics and close duration match.
-        let best = results
-            .filter { !(($0.instrumental ?? false) == false && ($0.syncedLyrics ?? "").isEmpty && ($0.plainLyrics ?? "").isEmpty) }
-            .max { lhs, rhs in
-                score(lhs, targetDuration: duration) < score(rhs, targetDuration: duration)
+        let filtered = results.filter { candidate in
+            let hasContent = (candidate.instrumental ?? false)
+                || !(candidate.syncedLyrics ?? "").isEmpty
+                || !(candidate.plainLyrics ?? "").isEmpty
+            guard hasContent else { return false }
+            if strictDurationMatch {
+                if let candidateTitle = candidate.trackName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   !candidateTitle.isEmpty,
+                   candidateTitle != targetTitle {
+                    return false
+                }
+                if duration.isFinite && duration > 0 {
+                    guard let candidateDuration = candidate.duration,
+                          abs(candidateDuration - duration) <= 12 else {
+                        return false
+                    }
+                }
             }
+            return true
+        }
+
+        let best = filtered.max { lhs, rhs in
+            score(lhs, targetDuration: duration) < score(rhs, targetDuration: duration)
+        }
 
         guard let best else { return nil }
         let track = best.toTrack(fallbackTitle: title, fallbackArtist: artist, fallbackAlbum: album, fallbackDuration: duration)
