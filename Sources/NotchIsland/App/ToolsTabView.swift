@@ -7,46 +7,46 @@ enum ToolSection: String, CaseIterable, Identifiable {
     case focus
     case notes
     case prompter
+    case remind
+    case capture
+    case snap
     case shortcuts
     case lock
     case calendar
     case mirror
-    case snap
+    case cameraGuard
+    case quiet
+    case pulse
+    case keys
+    case shell
     case ai
     case api
-    case remind
-    case shell
-    case keys
-    case cameraGuard
-    case idle
-    case pulse
-    case capture
-    case quiet
     case menubar
+    case idle
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .focus: "Focus"
-        case .notes: "Notes"
-        case .prompter: "Prompter"
+        case .focus: "Focus Studio"
+        case .notes: "Scratchpad"
+        case .prompter: "Teleprompter"
+        case .remind: "Reminders"
+        case .capture: "Screen Capture"
+        case .snap: "Window Snap"
         case .shortcuts: "Shortcuts"
-        case .lock: "Lock"
+        case .lock: "Clean Lock"
         case .calendar: "Calendar"
-        case .mirror: "Mirror"
-        case .snap: "Snap"
-        case .ai: "AI"
-        case .api: "API"
-        case .remind: "Remind"
-        case .shell: "Shell"
-        case .keys: "Keys"
-        case .cameraGuard: "Guard"
-        case .idle: "Idle"
-        case .pulse: "Pulse"
-        case .capture: "Capture"
-        case .quiet: "Quiet"
-        case .menubar: "Bar"
+        case .mirror: "Camera Mirror"
+        case .cameraGuard: "Camera Guard"
+        case .quiet: "Quiet Hours"
+        case .pulse: "System Pulse"
+        case .keys: "Keystroke HUD"
+        case .shell: "Terminal"
+        case .ai: "AI Usage"
+        case .api: "Local API"
+        case .menubar: "Menu Bar Hide"
+        case .idle: "Idle Animation"
         }
     }
 
@@ -55,266 +55,751 @@ enum ToolSection: String, CaseIterable, Identifiable {
         case .focus: "Focus"
         case .notes: "Notes"
         case .prompter: "Teleprompter"
+        case .remind: "Reminders"
+        case .capture: "Screen Capture"
+        case .snap: "Snap"
         case .shortcuts: "Shortcuts"
         case .lock: "Clean Lock"
         case .calendar: "Calendar"
         case .mirror: "Mirror"
-        case .snap: "Snap"
+        case .cameraGuard: "Camera Guard"
+        case .quiet: "Quiet Hours"
+        case .pulse: "System Pulse"
+        case .keys: "Keystrokes"
+        case .shell: "Terminal"
         case .ai: "AI Usage"
         case .api: "Dev API"
-        case .remind: "Reminders"
-        case .shell: "Terminal"
-        case .keys: "Keystrokes"
-        case .cameraGuard: "Camera Guard"
-        case .idle: "Idle Animation"
-        case .pulse: "System Pulse"
-        case .capture: "Screen Capture"
-        case .quiet: "Quiet Hours"
         case .menubar: "Menu Bar Hide"
+        case .idle: "Idle Animation"
         }
     }
 
-    static let row1: [ToolSection] = [.focus, .notes, .prompter, .shortcuts, .lock]
-    static let row2: [ToolSection] = [.calendar, .mirror, .snap, .ai, .api]
-    static let row3: [ToolSection] = [.remind, .shell, .keys, .cameraGuard, .idle]
-    static let row4: [ToolSection] = [.pulse, .capture, .quiet, .menubar]
+    var symbol: String {
+        switch self {
+        case .focus: "timer"
+        case .notes: "note.text"
+        case .prompter: "text.alignleft"
+        case .remind: "checklist"
+        case .capture: "camera.viewfinder"
+        case .snap: "macwindow.on.rectangle"
+        case .shortcuts: "bolt.horizontal.fill"
+        case .lock: "lock.shield.fill"
+        case .calendar: "calendar"
+        case .mirror: "video.fill"
+        case .cameraGuard: "eye.trianglebadge.exclamationmark"
+        case .quiet: "moon.fill"
+        case .pulse: "waveform.path.ecg"
+        case .keys: "command"
+        case .shell: "terminal.fill"
+        case .ai: "sparkles"
+        case .api: "network"
+        case .menubar: "menubar.rectangle"
+        case .idle: "circle.dotted"
+        }
+    }
+
+    var accent: Color {
+        switch self {
+        case .focus: PremiumPalette.amber
+        case .notes: PremiumPalette.champagne
+        case .prompter: PremiumPalette.slateBlue
+        case .remind: PremiumPalette.sage
+        case .capture: PremiumPalette.pearl
+        case .snap: PremiumPalette.slateBlue
+        case .shortcuts: PremiumPalette.sage
+        case .lock: PremiumPalette.rose
+        case .calendar: PremiumPalette.sage
+        case .mirror: PremiumPalette.sage
+        case .cameraGuard: PremiumPalette.amber
+        case .quiet: PremiumPalette.amber
+        case .pulse: PremiumPalette.slateBlue
+        case .keys: PremiumPalette.pearl
+        case .shell: PremiumPalette.sage
+        case .ai: PremiumPalette.champagne
+        case .api: PremiumPalette.slateBlue
+        case .menubar: PremiumPalette.pearl
+        case .idle: PremiumPalette.champagne
+        }
+    }
 }
+
+private struct ToolCategoryGroup: Identifiable {
+    let id: String
+    let title: String
+    let sections: [ToolSection]
+
+    static let all: [ToolCategoryGroup] = [
+        .init(id: "create", title: "FOCUS & CREATE", sections: [.focus, .notes, .prompter, .remind]),
+        .init(id: "flow", title: "CAPTURE & FLOW", sections: [.capture, .snap, .shortcuts, .lock]),
+        .init(id: "calls", title: "LIVE & CALLS", sections: [.calendar, .mirror, .cameraGuard, .quiet]),
+        .init(id: "pro", title: "SYSTEM & PRO", sections: [.pulse, .keys, .shell, .ai, .api, .menubar, .idle])
+    ]
+}
+
+// MARK: - Two-Level Studio Launchpad + Dedicated Tool Canvas
 
 struct ToolsTabView: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var localization: LocalizationSettings
-    @State private var selectedSection: ToolSection = .focus
+    @ObservedObject var focusTimer: FocusTimerController
+    @ObservedObject var scratchpad: ScratchpadStore
+    @ObservedObject var teleprompter: TeleprompterController
+    @ObservedObject var reminders: RemindersController
+    @ObservedObject var windowSnapper: WindowSnapper
+    @ObservedObject var windowDragSnap: WindowDragSnapMonitor
+    @ObservedObject var shortcuts: ShortcutsRunner
+    @ObservedObject var cleaningLock: KeyboardCleaningLock
+    @ObservedObject var calendar: CalendarUpcomingController
+    @ObservedObject var cameraMirror: CameraMirrorController
+    @ObservedObject var cameraGuard: CameraGuardController
+    @ObservedObject var quietHours: FocusQuietHoursController
+    @ObservedObject var systemPulse: SystemPulseController
+    @ObservedObject var keystrokeHUD: KeystrokeHUDController
+    @ObservedObject var terminal: NotchTerminalController
+    @ObservedObject var aiUsage: AIUsageTracker
+    @ObservedObject var developerAPI: LocalDeveloperAPI
+    @ObservedObject var menuBarSeparator: MenuBarSeparatorController
+    @ObservedObject var idleAnimation: IdleNotchAnimationStore
+    @ObservedObject var screenCapture: ScreenCaptureController
+
+    @State private var activeSection: ToolSection? = nil
+    @State private var searchText: String = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(model: ActivityModel) {
         self.model = model
         self.localization = model.localization
+        self.focusTimer = model.focusTimer
+        self.scratchpad = model.scratchpad
+        self.teleprompter = model.teleprompter
+        self.reminders = model.reminders
+        self.windowSnapper = model.windowSnapper
+        self.windowDragSnap = model.windowDragSnap
+        self.shortcuts = model.shortcuts
+        self.cleaningLock = model.cleaningLock
+        self.calendar = model.calendar
+        self.cameraMirror = model.cameraMirror
+        self.cameraGuard = model.cameraGuard
+        self.quietHours = model.quietHours
+        self.systemPulse = model.systemPulse
+        self.keystrokeHUD = model.keystrokeHUD
+        self.terminal = model.terminal
+        self.aiUsage = model.aiUsage
+        self.developerAPI = model.developerAPI
+        self.menuBarSeparator = model.menuBarSeparator
+        self.idleAnimation = model.idleAnimation
+        self.screenCapture = model.screenCapture
+    }
+
+    private var navSpring: Animation? {
+        reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)
+    }
+
+    private func displayName(for section: ToolSection) -> String {
+        localization.languageOverride == "system"
+            ? section.title
+            : localization.tr(section.localizationKey)
+    }
+
+    private func isLive(_ section: ToolSection) -> Bool {
+        switch section {
+        case .focus: focusTimer.isRunning
+        case .prompter: teleprompter.isVisible
+        case .lock: cleaningLock.isLocked
+        case .mirror: cameraMirror.isOpen
+        case .cameraGuard: cameraGuard.isEnabled && cameraGuard.isCameraInUse
+        case .quiet: quietHours.manualQuietMode || quietHours.shouldSuppressAlert()
+        case .keys: keystrokeHUD.isEnabled
+        case .shell: terminal.isRunning
+        case .api: developerAPI.isRunning
+        default: false
+        }
+    }
+
+    private func liveBadgeColor(for section: ToolSection) -> Color {
+        switch section {
+        case .lock: PremiumPalette.rose
+        case .mirror, .shell, .api, .cameraGuard: PremiumPalette.sage
+        case .focus, .quiet: PremiumPalette.amber
+        default: PremiumPalette.slateBlue
+        }
+    }
+
+    private func statusBadge(for section: ToolSection) -> (label: String, tint: Color) {
+        switch section {
+        case .focus:
+            return focusTimer.isRunning ? ("Running", PremiumPalette.amber) : ("Ready", PremiumPalette.inkSecondary)
+        case .notes:
+            let count = scratchpad.notes.count
+            return ("\(count) \(count == 1 ? "note" : "notes")", PremiumPalette.inkSecondary)
+        case .prompter:
+            return teleprompter.isVisible ? ("Live", PremiumPalette.slateBlue) : ("Standby", PremiumPalette.inkSecondary)
+        case .remind:
+            if !reminders.isEnabled { return ("Off", PremiumPalette.inkTertiary) }
+            if reminders.accessState == .denied { return ("Denied", PremiumPalette.rose) }
+            return (reminders.reminders.isEmpty ? "Clear" : "\(reminders.reminders.count) due", PremiumPalette.sage)
+        case .capture:
+            return screenCapture.isCapturing ? ("Capturing", PremiumPalette.amber) : ("Ready", PremiumPalette.inkSecondary)
+        case .snap:
+            let ax = AXIsProcessTrusted() && !windowSnapper.permissionDenied
+            return ax ? ("Ready", PremiumPalette.sage) : ("AX Needed", PremiumPalette.amber)
+        case .shortcuts:
+            let count = shortcuts.pinnedShortcuts.count
+            return count > 0 ? ("\(count) pinned", PremiumPalette.sage) : ("Ready", PremiumPalette.inkSecondary)
+        case .lock:
+            return cleaningLock.isLocked ? ("Locked", PremiumPalette.rose) : ("Ready", PremiumPalette.inkSecondary)
+        case .calendar:
+            if !calendar.isEnabled { return ("Off", PremiumPalette.inkTertiary) }
+            if calendar.accessState == .denied { return ("Denied", PremiumPalette.rose) }
+            return ("Live", PremiumPalette.sage)
+        case .mirror:
+            if cameraMirror.isOpen { return ("Live", PremiumPalette.sage) }
+            return cameraMirror.permissionState == .denied ? ("Denied", PremiumPalette.rose) : ("Off", PremiumPalette.inkTertiary)
+        case .cameraGuard:
+            if !cameraGuard.isEnabled { return ("Off", PremiumPalette.inkTertiary) }
+            return cameraGuard.isCameraInUse ? ("Active", PremiumPalette.sage) : ("Watching", PremiumPalette.amber)
+        case .quiet:
+            return quietHours.shouldSuppressAlert() ? ("Quiet", PremiumPalette.amber) : ("Normal", PremiumPalette.sage)
+        case .pulse:
+            return systemPulse.isMonitoring ? ("Live", PremiumPalette.slateBlue) : ("On Open", PremiumPalette.inkSecondary)
+        case .keys:
+            if keystrokeHUD.isSecureInputActive { return ("Paused", PremiumPalette.amber) }
+            return keystrokeHUD.isEnabled ? ("Live", PremiumPalette.slateBlue) : ("Off", PremiumPalette.inkTertiary)
+        case .shell:
+            return terminal.isRunning ? ("Running", PremiumPalette.sage) : ("Stopped", PremiumPalette.inkTertiary)
+        case .ai:
+            return aiUsage.isRefreshing ? ("Scanning", PremiumPalette.amber) : ("Local", PremiumPalette.champagne)
+        case .api:
+            return developerAPI.isRunning ? ("Live", PremiumPalette.sage) : ("Off", PremiumPalette.inkTertiary)
+        case .menubar:
+            return menuBarSeparator.isEnabled ? (menuBarSeparator.iconsHidden ? "Hidden" : "Visible", PremiumPalette.sage) : ("Off", PremiumPalette.inkTertiary)
+        case .idle:
+            return (idleAnimation.spec.style.rawValue.capitalized, PremiumPalette.champagne)
+        }
+    }
+
+    private func liveSubtitle(for section: ToolSection) -> String {
+        switch section {
+        case .focus:
+            if focusTimer.isRunning {
+                return focusTimer.mode == .stopwatch ? "Stopwatch live" : "\(focusTimer.mode.title) · live"
+            }
+            if focusTimer.mode == .stopwatch { return "Stopwatch" }
+            let mins = max(1, Int((focusTimer.remainingSeconds / 60.0).rounded()))
+            return "\(mins)m · Ready"
+        case .notes:
+            let count = scratchpad.notes.count
+            return count == 0 ? "Quick capture" : "\(count) \(count == 1 ? "note" : "notes")"
+        case .prompter:
+            if teleprompter.isVisible { return teleprompter.isScrolling ? "Scrolling" : "Paused" }
+            return "\(Int(teleprompter.speedWPM.rounded())) wpm"
+        case .remind:
+            if !reminders.isEnabled { return "Opt-in" }
+            if reminders.accessState == .denied { return "Access denied" }
+            let due = reminders.reminders.count
+            return due == 0 ? "All clear" : "\(due) due"
+        case .capture:
+            return screenCapture.isCapturing ? "Capturing…" : "Clipboard + shelf"
+        case .snap:
+            return windowDragSnap.isEnabled ? "Drag enabled" : "6 zones"
+        case .shortcuts:
+            let pinned = shortcuts.pinnedShortcuts.count
+            return pinned > 0 ? "\(pinned) pinned" : "Run workflows"
+        case .lock:
+            return cleaningLock.isLocked ? "Locked · \(cleaningLock.remainingSeconds)s" : "\(cleaningLock.defaultDuration)s lock"
+        case .calendar:
+            if !calendar.isEnabled { return "Opt-in" }
+            if let next = calendar.nextEvent { return next.relativeLabel(now: Date()) }
+            return calendar.accessState == .denied ? "Access denied" : "No events"
+        case .mirror:
+            return cameraMirror.isOpen ? "LED active" : "Pre-call check"
+        case .cameraGuard:
+            if !cameraGuard.isEnabled { return "Off" }
+            return cameraGuard.isCameraInUse ? "Camera active" : "Monitoring"
+        case .quiet:
+            if quietHours.manualQuietMode { return "Muted" }
+            return quietHours.schedule.isEnabled
+                ? String(format: "%02d–%02d", quietHours.schedule.startHour, quietHours.schedule.endHour)
+                : "Normal"
+        case .pulse:
+            if let latest = systemPulse.latest {
+                return "CPU \(latest.cpuPercent)% · RAM \(latest.memoryPercent)%"
+            }
+            return "CPU · RAM · Net"
+        case .keys:
+            if keystrokeHUD.isSecureInputActive { return "Secure pause" }
+            return keystrokeHUD.isEnabled ? "Active" : "Off"
+        case .shell:
+            return terminal.isRunning ? "Running" : URL(fileURLWithPath: terminal.currentShell).lastPathComponent
+        case .ai:
+            let observed = aiUsage.providers.reduce(0) { $0 + $1.totalObservedTokens }
+            return observed > 0 ? compactTokens(observed) + " tok" : "Local logs"
+        case .api:
+            return developerAPI.isRunning ? "127.0.0.1:\(developerAPI.port)" : "Off"
+        case .menubar:
+            if !menuBarSeparator.isEnabled { return "Off" }
+            return menuBarSeparator.iconsHidden ? "Icons hidden" : "Separator on"
+        case .idle:
+            return idleAnimation.spec.name
+        }
+    }
+
+    private var activeSections: [ToolSection] {
+        ToolSection.allCases.filter { isLive($0) }
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            sectionPicker
+        ZStack(alignment: .top) {
+            if let active = activeSection {
+                detailCanvas(for: active)
+                    .id("detail-\(active.rawValue)")
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .trailing).combined(with: .opacity),
+                                removal: .move(edge: .trailing).combined(with: .opacity)
+                            )
+                    )
+            } else {
+                launchpadHub
+                    .id("launchpad-hub")
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .leading).combined(with: .opacity),
+                                removal: .move(edge: .leading).combined(with: .opacity)
+                            )
+                    )
+            }
+        }
+        .clipped()
+    }
 
+    // MARK: - Studio Launchpad Hub
+
+    private var launchpadHub: some View {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // Compact recessed capsule search bar
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                TextField("Search 19 studio tools…", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(PremiumPalette.inkTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(PremiumPalette.cardRecessed)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55)
+                    )
+            )
+
+            // Active Now live strip (hidden completely when idle)
+            if !activeSections.isEmpty && query.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("ACTIVE NOW")
+                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(activeSections) { section in
+                                let dotColor = liveBadgeColor(for: section)
+                                Button {
+                                    model.haptics.perform(.alignment)
+                                    withAnimation(navSpring) { activeSection = section }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(dotColor)
+                                            .frame(width: 5.5, height: 5.5)
+                                        Text(displayName(for: section))
+                                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(PremiumPalette.inkPrimary)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4.5)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(dotColor.opacity(0.14))
+                                            .overlay(
+                                                Capsule(style: .continuous)
+                                                    .strokeBorder(dotColor.opacity(0.32), lineWidth: 0.55)
+                                            )
+                                    )
+                                    .contentShape(Capsule(style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .focusEffectDisabled()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Categorized 2-column Studio Launchpad tiles
+            let columns = [
+                GridItem(.flexible(), spacing: 7),
+                GridItem(.flexible(), spacing: 7)
+            ]
+
+            let visibleGroups = ToolCategoryGroup.all.compactMap { group -> ToolCategoryGroup? in
+                guard !query.isEmpty else { return group }
+                let filtered = group.sections.filter { section in
+                    section.title.lowercased().contains(query)
+                        || displayName(for: section).lowercased().contains(query)
+                        || liveSubtitle(for: section).lowercased().contains(query)
+                        || group.title.lowercased().contains(query)
+                }
+                return filtered.isEmpty ? nil : ToolCategoryGroup(id: group.id, title: group.title, sections: filtered)
+            }
+
+            if visibleGroups.isEmpty {
+                emptyPlaceholder(symbol: "magnifyingglass", text: "No tools match \"\(searchText)\".")
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 11) {
+                        ForEach(visibleGroups) { group in
+                            VStack(alignment: .leading, spacing: 5.5) {
+                                Text(group.title)
+                                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                                    .tracking(0.8)
+                                    .foregroundStyle(PremiumPalette.inkTertiary)
+                                    .padding(.leading, 2)
+
+                                LazyVGrid(columns: columns, spacing: 7) {
+                                    ForEach(group.sections) { section in
+                                        LaunchpadTile(
+                                            section: section,
+                                            title: displayName(for: section),
+                                            subtitle: liveSubtitle(for: section),
+                                            isLive: isLive(section),
+                                            liveColor: liveBadgeColor(for: section)
+                                        ) {
+                                            model.haptics.perform(.alignment)
+                                            withAnimation(navSpring) {
+                                                activeSection = section
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+                .frame(maxHeight: 280)
+            }
+        }
+    }
+
+    // MARK: - Dedicated Tool Detail Canvas
+
+    private func detailCanvas(for section: ToolSection) -> some View {
+        let badge = statusBadge(for: section)
+
+        return VStack(alignment: .leading, spacing: 11) {
+            // Luxury single-row navigation header
+            HStack(spacing: 8) {
+                Button {
+                    model.haptics.perform(.alignment)
+                    withAnimation(navSpring) { activeSection = nil }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text(localization.tr("Tools"))
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(PremiumPalette.cardRecessed)
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55)
+                            )
+                    )
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .accessibilityLabel("Back to Tools")
+
+                HStack(spacing: 6) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(section.accent.opacity(0.16))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(section.accent.opacity(0.30), lineWidth: 0.5)
+                            )
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(section.accent)
+                    }
+                    .frame(width: 22, height: 22)
+
+                    Text(displayName(for: section))
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+
+                Spacer(minLength: 4)
+
+                statusPill(text: badge.label, tint: badge.tint)
+            }
+
+            // Tool canvas content
             Group {
-                switch selectedSection {
+                switch section {
                 case .focus:
-                    FocusToolPane(focus: model.focusTimer)
+                    FocusToolPane(focus: focusTimer)
                 case .notes:
-                    NotesToolPane(scratchpad: model.scratchpad, tray: model.tray)
+                    NotesToolPane(scratchpad: scratchpad, tray: model.tray)
                 case .prompter:
-                    PrompterToolPane(teleprompter: model.teleprompter)
-                case .shortcuts:
-                    ShortcutsToolPane(shortcuts: model.shortcuts)
-                case .lock:
-                    CleaningLockToolPane(lock: model.cleaningLock)
-                case .calendar:
-                    CalendarToolPane(calendar: model.calendar)
-                case .mirror:
-                    MirrorToolPane(cameraMirror: model.cameraMirror)
-                case .snap:
-                    SnapToolPane(windowSnapper: model.windowSnapper, windowDragSnap: model.windowDragSnap)
-                case .ai:
-                    AIToolPane(aiUsage: model.aiUsage)
-                case .api:
-                    DevAPIToolPane(developerAPI: model.developerAPI)
+                    PrompterToolPane(teleprompter: teleprompter)
                 case .remind:
-                    RemindersToolPane(reminders: model.reminders)
-                case .shell:
-                    TerminalToolPane(terminal: model.terminal)
-                case .keys:
-                    KeystrokeHUDToolPane(keystrokeHUD: model.keystrokeHUD)
-                case .cameraGuard:
-                    CameraGuardToolPane(cameraGuard: model.cameraGuard)
-                case .idle:
-                    IdleAnimToolPane(idleAnimation: model.idleAnimation)
-                case .pulse:
-                    SystemPulseToolPane(systemPulse: model.systemPulse)
+                    RemindersToolPane(reminders: reminders)
                 case .capture:
-                    ScreenCaptureToolPane(screenCapture: model.screenCapture, tray: model.tray)
+                    ScreenCaptureToolPane(screenCapture: screenCapture, tray: model.tray)
+                case .snap:
+                    SnapToolPane(windowSnapper: windowSnapper, windowDragSnap: windowDragSnap)
+                case .shortcuts:
+                    ShortcutsToolPane(shortcuts: shortcuts)
+                case .lock:
+                    CleaningLockToolPane(lock: cleaningLock)
+                case .calendar:
+                    CalendarToolPane(calendar: calendar)
+                case .mirror:
+                    MirrorToolPane(cameraMirror: cameraMirror)
+                case .cameraGuard:
+                    CameraGuardToolPane(cameraGuard: cameraGuard)
                 case .quiet:
-                    QuietHoursToolPane(quietHours: model.quietHours)
+                    QuietHoursToolPane(quietHours: quietHours)
+                case .pulse:
+                    SystemPulseToolPane(systemPulse: systemPulse)
+                case .keys:
+                    KeystrokeHUDToolPane(keystrokeHUD: keystrokeHUD)
+                case .shell:
+                    TerminalToolPane(terminal: terminal)
+                case .ai:
+                    AIToolPane(aiUsage: aiUsage)
+                case .api:
+                    DevAPIToolPane(developerAPI: developerAPI)
                 case .menubar:
-                    MenuBarHideToolPane(menuBarSeparator: model.menuBarSeparator)
+                    MenuBarHideToolPane(menuBarSeparator: menuBarSeparator)
+                case .idle:
+                    IdleAnimToolPane(idleAnimation: idleAnimation)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+}
 
-    private var sectionPicker: some View {
-        VStack(spacing: 2) {
-            pickerRow(ToolSection.row1)
-            pickerRow(ToolSection.row2)
-            pickerRow(ToolSection.row3)
-            pickerRow(ToolSection.row4)
-        }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(PremiumPalette.cardRecessed)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55)
-                )
-        )
-    }
+private struct LaunchpadTile: View {
+    let section: ToolSection
+    let title: String
+    let subtitle: String
+    let isLive: Bool
+    let liveColor: Color
+    let action: () -> Void
 
-    private func pickerRow(_ sections: [ToolSection]) -> some View {
-        HStack(spacing: 2) {
-            ForEach(sections) { section in
-                let isSelected = selectedSection == section
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
-                        selectedSection = section
-                    }
-                } label: {
-                    let label = localization.languageOverride == "system"
-                        ? section.title
-                        : localization.tr(section.localizationKey)
-                    Text(label)
-                        .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium, design: .rounded))
-                        .foregroundStyle(isSelected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.68)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4.5)
-                        .padding(.horizontal, 2)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(PremiumPalette.cardElevated)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.55)
-                                    )
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8.5) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(section.accent.opacity(isHovered ? 0.22 : 0.14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(section.accent.opacity(isHovered ? 0.42 : 0.24), lineWidth: 0.55)
+                        )
+                    Image(systemName: section.symbol)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(section.accent)
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .frame(width: 30, height: 30)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 4) {
+                        Text(title)
+                            .font(.system(size: 10.8, weight: .semibold, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
+                        if isLive {
+                            Circle()
+                                .fill(liveColor)
+                                .frame(width: 5.5, height: 5.5)
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.system(size: 9.2, weight: .medium, design: .rounded))
+                        .foregroundStyle(isLive ? liveColor.opacity(0.92) : PremiumPalette.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 7.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                ObsidianCardSurface(
+                    tint: isLive ? liveColor : (isHovered ? section.accent : nil),
+                    elevated: isHovered || isLive,
+                    cornerRadius: 13
+                )
+            }
+            .scaleEffect(isHovered && !reduceMotion ? 1.015 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { isHovered = $0 }
     }
 }
 
-// MARK: - Focus Pomodoro & Stopwatch
+// MARK: - 1. Focus Studio
 
 private struct FocusToolPane: View {
     @ObservedObject var focus: FocusTimerController
     @State private var customMinutes: Int = 25
 
     var body: some View {
-        VStack(spacing: 9) {
-            // Mode & preset pills
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(FocusPreset.all) { preset in
-                        let isActive = focus.mode == preset.mode && focus.targetDurationSeconds == preset.minutes * 60
-                        ToolPillButton(
-                            title: "\(preset.minutes)m",
-                            subtitle: nil,
-                            tint: presetTint(preset.mode),
-                            isActive: isActive
-                        ) {
-                            customMinutes = preset.minutes
-                            focus.startPreset(preset)
-                        }
-                    }
-                    ToolPillButton(
-                        title: "Stopwatch",
-                        subtitle: nil,
-                        tint: PremiumPalette.slateBlue,
-                        isActive: focus.mode == .stopwatch
-                    ) {
-                        focus.startStopwatch()
-                    }
-                }
-            }
-
-            // Readout card with live TimelineView only while running (0% idle CPU)
-            VStack(spacing: 8) {
+        VStack(spacing: 10) {
+            // Hero circular timer dial
+            VStack(spacing: 10) {
                 if focus.isRunning {
                     TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                        readoutRow(at: context.date)
+                        timerDial(at: context.date)
                     }
                 } else {
-                    readoutRow(at: Date())
+                    timerDial(at: Date())
                 }
 
-                // Controls
-                HStack(spacing: 6) {
-                    ToolActionButton(
-                        title: focus.isRunning ? "Pause" : "Start",
-                        symbol: focus.isRunning ? "pause.fill" : "play.fill",
-                        tint: PremiumPalette.pearl,
-                        isProminent: true
-                    ) {
-                        focus.togglePlayPause()
-                    }
-
-                    ToolActionButton(
-                        title: "Reset",
-                        symbol: "arrow.counterclockwise",
-                        tint: PremiumPalette.inkSecondary
-                    ) {
+                // Primary pearl button + recessed Reset / Skip-or-Lap circles
+                HStack(spacing: 10) {
+                    IconCircleButton(symbol: "arrow.counterclockwise", tint: PremiumPalette.inkSecondary, size: 32, help: "Reset") {
                         focus.reset()
                     }
 
+                    Button {
+                        focus.togglePlayPause()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: focus.isRunning ? "pause.fill" : "play.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(focus.isRunning ? "Pause" : "Start")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(PremiumPalette.obsidianBottom)
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 8)
+                        .background(Capsule(style: .continuous).fill(PremiumPalette.pearl))
+                        .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+
                     if focus.mode == .stopwatch {
-                        ToolActionButton(
-                            title: "Lap",
-                            symbol: "flag.fill",
-                            tint: PremiumPalette.slateBlue
-                        ) {
+                        IconCircleButton(symbol: "flag.fill", tint: PremiumPalette.slateBlue, size: 32, help: "Lap") {
                             focus.recordLap()
                         }
                     } else {
-                        ToolActionButton(
-                            title: "Skip",
-                            symbol: "forward.end.fill",
-                            tint: PremiumPalette.amber
-                        ) {
+                        IconCircleButton(symbol: "forward.end.fill", tint: PremiumPalette.amber, size: 32, help: "Skip") {
                             focus.skipToNextPhase()
                         }
                     }
                 }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 10)
+            .background { ObsidianCardSurface(tint: presetTint(focus.mode), cornerRadius: 16) }
 
-                // Custom minutes stepper
-                HStack(spacing: 6) {
-                    Text("Custom")
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkTertiary)
-                    Spacer(minLength: 4)
-                    StepperButton(symbol: "minus") {
-                        customMinutes = max(FocusTimerController.customMinuteRange.lowerBound, customMinutes - 5)
-                    }
-                    Text("\(customMinutes)m")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                        .frame(minWidth: 32)
-                    StepperButton(symbol: "plus") {
-                        customMinutes = min(FocusTimerController.customMinuteRange.upperBound, customMinutes + 5)
-                    }
-                    ToolPillButton(title: "Set", tint: PremiumPalette.amber, isActive: false) {
-                        focus.startCustom(minutes: customMinutes, mode: .focus)
+            // Preset selector pills
+            HStack(spacing: 4) {
+                ForEach(FocusPreset.all) { preset in
+                    let isActive = focus.mode == preset.mode && focus.targetDurationSeconds == preset.minutes * 60
+                    ToolPillButton(title: "\(preset.minutes)m", tint: presetTint(preset.mode), isActive: isActive) {
+                        customMinutes = preset.minutes
+                        focus.startPreset(preset)
                     }
                 }
+                ToolPillButton(title: "SW", tint: PremiumPalette.slateBlue, isActive: focus.mode == .stopwatch) {
+                    focus.startStopwatch()
+                }
             }
-            .padding(10)
-            .background { ObsidianCardSurface(cornerRadius: 14) }
 
-            // Stats & 7-day chart or stopwatch laps
+            // Custom minutes row
+            HStack(spacing: 6) {
+                Text("CUSTOM DURATION")
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Spacer(minLength: 4)
+                StepperButton(symbol: "minus") {
+                    customMinutes = max(FocusTimerController.customMinuteRange.lowerBound, customMinutes - 5)
+                }
+                Text("\(customMinutes)m")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    .frame(minWidth: 32)
+                StepperButton(symbol: "plus") {
+                    customMinutes = min(FocusTimerController.customMinuteRange.upperBound, customMinutes + 5)
+                }
+                ToolPillButton(title: "Set", tint: PremiumPalette.amber, isActive: false) {
+                    focus.startCustom(minutes: customMinutes, mode: .focus)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background { ObsidianCardSurface(cornerRadius: 12) }
+
+            // Laps OR 7-day capsule chart
             if focus.mode == .stopwatch && !focus.laps.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("LAPS")
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                        .tracking(0.6)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("LAP SPLITS")
+                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                        .tracking(0.7)
                         .foregroundStyle(PremiumPalette.inkTertiary)
                     ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 3) {
+                        VStack(spacing: 4) {
                             ForEach(Array(focus.laps.enumerated().reversed()), id: \.offset) { idx, lap in
                                 HStack {
                                     Text("Lap \(idx + 1)")
@@ -326,127 +811,119 @@ private struct FocusToolPane: View {
                                         .monospacedDigit()
                                         .foregroundStyle(PremiumPalette.inkPrimary)
                                 }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.03)))
                             }
                         }
                     }
-                    .frame(maxHeight: 54)
+                    .frame(maxHeight: 68)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background { ObsidianCardSurface(cornerRadius: 12) }
+                .padding(10)
+                .background { ObsidianCardSurface(cornerRadius: 14) }
             } else {
                 sevenDayStatsCard
             }
         }
     }
 
-    private func readoutRow(at date: Date) -> some View {
+    private func timerDial(at date: Date) -> some View {
         let isCountdown = focus.mode.isCountdown
         let seconds = isCountdown
             ? focus.displayedRemainingSeconds(at: date)
             : focus.displayedStopwatchElapsed(at: date)
         let progress: Double = isCountdown && focus.targetDurationSeconds > 0
             ? min(1.0, max(0.0, 1.0 - seconds / Double(focus.targetDurationSeconds)))
-            : (focus.isRunning ? 0.5 : 0.0)
+            : (focus.isRunning ? 0.55 : 0.0)
         let tint = presetTint(focus.mode)
 
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .stroke(Color.white.opacity(0.11), lineWidth: 3)
-                if isCountdown {
-                    Circle()
-                        .trim(from: 0, to: CGFloat(progress))
-                        .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                } else {
-                    Circle()
-                        .stroke(tint.opacity(focus.isRunning ? 0.65 : 0.25), lineWidth: 2.5)
-                }
-                Image(systemName: focus.mode.symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            .frame(width: 40, height: 40)
+        return ZStack {
+            Circle()
+                .fill(PremiumPalette.obsidianBottom.opacity(0.55))
+            Circle()
+                .stroke(Color.white.opacity(0.09), lineWidth: 5)
+            Circle()
+                .trim(from: 0, to: CGFloat(progress))
+                .stroke(
+                    LinearGradient(
+                        colors: [tint.opacity(0.85), tint],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(spacing: 2) {
                 Text(focus.mode.title.uppercased())
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .tracking(0.65)
-                    .foregroundStyle(PremiumPalette.inkSecondary)
-
+                    .font(.system(size: 8.2, weight: .semibold, design: .rounded))
+                    .tracking(0.85)
+                    .foregroundStyle(tint.opacity(0.92))
                 Text(formatClock(seconds))
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(PremiumPalette.inkPrimary)
-
-                if isCountdown {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(0.10))
-                            Capsule(style: .continuous)
-                                .fill(tint)
-                                .frame(width: progress <= 0 ? 0 : max(4, geo.size.width * CGFloat(progress)))
-                        }
-                    }
-                    .frame(height: 3.5)
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(width: 112, height: 112)
     }
 
     private var sevenDayStatsCard: some View {
         let buckets = focus.sevenDayBuckets()
         let maxMinutes = max(1, buckets.map(\.minutes).max() ?? 1)
 
-        return VStack(spacing: 7) {
-            HStack(spacing: 6) {
-                statChip(symbol: "flame.fill", text: "\(focus.currentStreakDays)d streak", tint: PremiumPalette.amber)
-                statChip(symbol: "clock.fill", text: "\(focus.todayFocusMinutes)m today", tint: PremiumPalette.sage)
-                Spacer(minLength: 0)
+        return VStack(spacing: 8) {
+            HStack(spacing: 7) {
+                statTile(symbol: "flame.fill", title: "STREAK", value: "\(focus.currentStreakDays)d", tint: PremiumPalette.amber)
+                statTile(symbol: "clock.fill", title: "TODAY", value: "\(focus.todayFocusMinutes)m", tint: PremiumPalette.sage)
             }
 
             HStack(alignment: .bottom, spacing: 6) {
-                ForEach(buckets) { bucket in
-                    let heightFraction = CGFloat(bucket.minutes) / CGFloat(maxMinutes)
-                    VStack(spacing: 3) {
+                ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
+                    let isToday = index == buckets.count - 1
+                    let fraction = CGFloat(bucket.minutes) / CGFloat(maxMinutes)
+                    VStack(spacing: 3.5) {
                         Capsule(style: .continuous)
-                            .fill(bucket.minutes > 0 ? PremiumPalette.sage.opacity(0.82) : Color.white.opacity(0.10))
+                            .fill(
+                                bucket.minutes > 0
+                                    ? (isToday ? PremiumPalette.sage : PremiumPalette.sage.opacity(0.55))
+                                    : Color.white.opacity(0.08)
+                            )
                             .frame(maxWidth: .infinity)
-                            .frame(height: max(4, 24 * heightFraction))
+                            .frame(height: max(5, 30 * fraction))
                         Text(bucket.label)
-                            .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(PremiumPalette.inkTertiary)
+                            .font(.system(size: 8.5, weight: isToday ? .semibold : .medium, design: .rounded))
+                            .foregroundStyle(isToday ? PremiumPalette.inkPrimary : PremiumPalette.inkTertiary)
                             .lineLimit(1)
                     }
                 }
             }
-            .frame(height: 38, alignment: .bottom)
+            .frame(height: 44, alignment: .bottom)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background { ObsidianCardSurface(cornerRadius: 12) }
+        .padding(10)
+        .background { ObsidianCardSurface(cornerRadius: 14) }
     }
 
-    private func statChip(symbol: String, text: String, tint: Color) -> some View {
-        HStack(spacing: 3.5) {
+    private func statTile(symbol: String, title: String, value: String, tint: Color) -> some View {
+        HStack(spacing: 7) {
             Image(systemName: symbol)
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(tint)
-            Text(text)
-                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(PremiumPalette.inkPrimary)
+            VStack(alignment: .leading, spacing: 0.5) {
+                Text(title)
+                    .font(.system(size: 7.8, weight: .semibold, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Text(value)
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+            }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(
-            Capsule(style: .continuous)
-                .fill(tint.opacity(0.12))
-                .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
-        )
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.035)))
     }
 
     private func presetTint(_ mode: FocusMode) -> Color {
@@ -463,14 +940,11 @@ private struct FocusToolPane: View {
         let h = clamped / 3600
         let m = (clamped % 3600) / 60
         let s = clamped % 60
-        if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%02d:%02d", m, s)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
     }
 }
 
-// MARK: - Scratchpad Notes
+// MARK: - 2. Scratchpad
 
 private struct NotesToolPane: View {
     @ObservedObject var scratchpad: ScratchpadStore
@@ -481,38 +955,34 @@ private struct NotesToolPane: View {
     var body: some View {
         let activeNote = scratchpad.selectedNote ?? scratchpad.sortedNotes.first
 
-        VStack(spacing: 8) {
-            // Note chips + add/delete
+        VStack(spacing: 9) {
             HStack(spacing: 5) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4.5) {
                         ForEach(scratchpad.sortedNotes) { note in
                             let isSelected = activeNote?.id == note.id
                             Button {
                                 scratchpad.selectedNoteID = note.id
                             } label: {
-                                HStack(spacing: 3) {
+                                HStack(spacing: 3.5) {
                                     if note.isPinned {
                                         Image(systemName: "pin.fill")
                                             .font(.system(size: 7.5))
                                             .foregroundStyle(PremiumPalette.amber)
                                     }
                                     Text(note.title.isEmpty ? "Untitled" : note.title)
-                                        .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium, design: .rounded))
+                                        .font(.system(size: 10, weight: isSelected ? .semibold : .medium, design: .rounded))
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(isSelected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4.5)
                                 .background(
                                     Capsule(style: .continuous)
                                         .fill(isSelected ? PremiumPalette.cardElevated : PremiumPalette.cardRecessed)
                                         .overlay(
                                             Capsule(style: .continuous)
-                                                .strokeBorder(
-                                                    isSelected ? Color.white.opacity(0.20) : PremiumPalette.cardStroke,
-                                                    lineWidth: 0.5
-                                                )
+                                                .strokeBorder(isSelected ? Color.white.opacity(0.22) : PremiumPalette.cardStroke, lineWidth: 0.5)
                                         )
                                 )
                             }
@@ -521,20 +991,18 @@ private struct NotesToolPane: View {
                         }
                     }
                 }
-
-                IconSquareButton(symbol: "plus", tint: PremiumPalette.pearl, help: "New Note") {
+                IconCircleButton(symbol: "plus", tint: PremiumPalette.pearl, size: 24, help: "New Note") {
                     _ = scratchpad.createNote(title: "Note \(scratchpad.notes.count + 1)", body: "")
                 }
-
                 if let activeNote {
-                    IconSquareButton(symbol: "trash", tint: PremiumPalette.rose, help: "Delete Note") {
+                    IconCircleButton(symbol: "trash", tint: PremiumPalette.rose, size: 24, help: "Delete Note") {
                         scratchpad.deleteNote(id: activeNote.id)
                     }
                 }
             }
 
             if let note = activeNote {
-                VStack(spacing: 6) {
+                VStack(spacing: 7) {
                     TextField(
                         "Title",
                         text: Binding(
@@ -543,12 +1011,10 @@ private struct NotesToolPane: View {
                         )
                     )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(PremiumPalette.inkPrimary)
 
-                    Rectangle()
-                        .fill(PremiumPalette.cardStroke)
-                        .frame(height: 0.5)
+                    Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.55)
 
                     TextEditor(
                         text: Binding(
@@ -559,40 +1025,39 @@ private struct NotesToolPane: View {
                     .scrollContentBackground(.hidden)
                     .font(.system(size: 11.5, design: note.isMonospace ? .monospaced : .rounded))
                     .foregroundStyle(PremiumPalette.inkPrimary)
-                    .frame(height: 92)
+                    .frame(height: 118)
                 }
-                .padding(9)
-                .background { ObsidianCardSurface(cornerRadius: 12) }
+                .padding(11)
+                .background { ObsidianCardSurface(elevated: true, cornerRadius: 14) }
 
-                // Footer counts & actions
                 HStack(spacing: 5) {
                     Text("\(ScratchpadStore.wordCount(note.body))w · \(ScratchpadStore.charCount(note.body))c")
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(PremiumPalette.inkTertiary)
-                        .lineLimit(1)
 
                     Spacer(minLength: 2)
 
-                    IconSquareButton(
+                    IconCircleButton(
                         symbol: note.isPinned ? "pin.fill" : "pin",
                         tint: note.isPinned ? PremiumPalette.amber : PremiumPalette.inkSecondary,
+                        size: 24,
                         help: note.isPinned ? "Unpin Note" : "Pin Note"
                     ) {
                         scratchpad.togglePin(id: note.id)
                     }
-
-                    IconSquareButton(
+                    IconCircleButton(
                         symbol: "chevron.left.forwardslash.chevron.right",
                         tint: note.isMonospace ? PremiumPalette.slateBlue : PremiumPalette.inkSecondary,
+                        size: 24,
                         help: "Toggle Monospace"
                     ) {
                         scratchpad.toggleMonospace(id: note.id)
                     }
-
-                    IconSquareButton(
+                    IconCircleButton(
                         symbol: copiedFeedback ? "checkmark" : "doc.on.doc",
                         tint: copiedFeedback ? PremiumPalette.sage : PremiumPalette.inkSecondary,
+                        size: 24,
                         help: "Copy Note"
                     ) {
                         if scratchpad.copyToClipboard(id: note.id) {
@@ -613,24 +1078,21 @@ private struct NotesToolPane: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 3.5) {
                             Image(systemName: sentFeedback ? "checkmark" : "tray.and.arrow.down")
                                 .font(.system(size: 9, weight: .semibold))
                             Text(sentFeedback ? "Sent" : "Shelf")
                                 .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         }
-                        .foregroundStyle(sentFeedback ? PremiumPalette.sage : PremiumPalette.pearl)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
+                        .foregroundStyle(sentFeedback ? PremiumPalette.obsidianBottom : PremiumPalette.pearl)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(PremiumPalette.cardElevated)
+                                .fill(sentFeedback ? PremiumPalette.sage : PremiumPalette.cardElevated)
                                 .overlay(
                                     Capsule(style: .continuous)
-                                        .strokeBorder(
-                                            sentFeedback ? PremiumPalette.sage.opacity(0.45) : PremiumPalette.cardStroke,
-                                            lineWidth: 0.5
-                                        )
+                                        .strokeBorder(sentFeedback ? PremiumPalette.sage : PremiumPalette.cardStroke, lineWidth: 0.5)
                                 )
                         )
                     }
@@ -638,16 +1100,13 @@ private struct NotesToolPane: View {
                     .focusEffectDisabled()
                 }
             } else {
-                emptyPlaceholder(
-                    symbol: "note.text",
-                    text: "No notes yet. Tap + to capture a quick thought."
-                )
+                emptyPlaceholder(symbol: "note.text", text: "No notes yet. Tap + to capture a quick thought.")
             }
         }
     }
 }
 
-// MARK: - Teleprompter Controls
+// MARK: - 3. Teleprompter
 
 private struct PrompterToolPane: View {
     @ObservedObject var teleprompter: TeleprompterController
@@ -655,30 +1114,27 @@ private struct PrompterToolPane: View {
     var body: some View {
         let activeScript = teleprompter.selectedScript ?? teleprompter.scripts.first
 
-        VStack(spacing: 8) {
+        VStack(spacing: 9) {
             HStack(spacing: 5) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4.5) {
                         ForEach(teleprompter.scripts) { script in
                             let isSelected = activeScript?.id == script.id
                             Button {
                                 teleprompter.selectedScriptID = script.id
                             } label: {
                                 Text(script.title.isEmpty ? "Untitled" : script.title)
-                                    .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium, design: .rounded))
+                                    .font(.system(size: 10, weight: isSelected ? .semibold : .medium, design: .rounded))
                                     .foregroundStyle(isSelected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
                                     .lineLimit(1)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4.5)
                                     .background(
                                         Capsule(style: .continuous)
                                             .fill(isSelected ? PremiumPalette.cardElevated : PremiumPalette.cardRecessed)
                                             .overlay(
                                                 Capsule(style: .continuous)
-                                                    .strokeBorder(
-                                                        isSelected ? Color.white.opacity(0.20) : PremiumPalette.cardStroke,
-                                                        lineWidth: 0.5
-                                                    )
+                                                    .strokeBorder(isSelected ? Color.white.opacity(0.22) : PremiumPalette.cardStroke, lineWidth: 0.5)
                                             )
                                     )
                             }
@@ -687,20 +1143,18 @@ private struct PrompterToolPane: View {
                         }
                     }
                 }
-
-                IconSquareButton(symbol: "plus", tint: PremiumPalette.pearl, help: "New Script") {
+                IconCircleButton(symbol: "plus", tint: PremiumPalette.pearl, size: 24, help: "New Script") {
                     _ = teleprompter.addScript(title: "Script \(teleprompter.scripts.count + 1)", body: "")
                 }
-
                 if let activeScript {
-                    IconSquareButton(symbol: "trash", tint: PremiumPalette.rose, help: "Delete Script") {
+                    IconCircleButton(symbol: "trash", tint: PremiumPalette.rose, size: 24, help: "Delete Script") {
                         teleprompter.deleteScript(id: activeScript.id)
                     }
                 }
             }
 
             if let script = activeScript {
-                VStack(spacing: 6) {
+                VStack(spacing: 7) {
                     TextField(
                         "Script Title",
                         text: Binding(
@@ -709,12 +1163,10 @@ private struct PrompterToolPane: View {
                         )
                     )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(PremiumPalette.inkPrimary)
 
-                    Rectangle()
-                        .fill(PremiumPalette.cardStroke)
-                        .frame(height: 0.5)
+                    Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.55)
 
                     TextEditor(
                         text: Binding(
@@ -723,50 +1175,54 @@ private struct PrompterToolPane: View {
                         )
                     )
                     .scrollContentBackground(.hidden)
-                    .font(.system(size: 11, design: .rounded))
+                    .font(.system(size: 11.2, design: .rounded))
                     .foregroundStyle(PremiumPalette.inkPrimary)
-                    .frame(height: 70)
+                    .frame(height: 90)
                 }
-                .padding(9)
-                .background { ObsidianCardSurface(cornerRadius: 12) }
+                .padding(10)
+                .background { ObsidianCardSurface(elevated: true, cornerRadius: 14) }
             } else {
-                emptyPlaceholder(symbol: "text.alignleft", text: "No scripts yet. Tap + to add one.")
+                emptyPlaceholder(symbol: "text.alignleft", text: "No scripts yet. Tap + to create one.")
             }
 
-            // Speed / Font / Stealth row
+            // Parameter dial row
             HStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    StepperButton(symbol: "minus") { teleprompter.adjustSpeed(by: -15) }
-                    Text("\(Int(teleprompter.speedWPM.rounded())) wpm")
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                        .frame(minWidth: 46)
-                    StepperButton(symbol: "plus") { teleprompter.adjustSpeed(by: 15) }
-                }
-
-                Spacer(minLength: 2)
-
-                HStack(spacing: 4) {
-                    StepperButton(symbol: "minus") { teleprompter.fontSize -= 1 }
-                    Text("\(Int(teleprompter.fontSize.rounded()))pt")
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                        .frame(minWidth: 28)
-                    StepperButton(symbol: "plus") { teleprompter.fontSize += 1 }
-                }
-
-                IconSquareButton(
-                    symbol: teleprompter.stealthFromScreenShare ? "eye.slash.fill" : "eye",
-                    tint: teleprompter.stealthFromScreenShare ? PremiumPalette.sage : PremiumPalette.inkSecondary,
-                    help: "Hide Teleprompter from Screen Share"
-                ) {
+                parameterStepper(
+                    label: "WPM",
+                    value: "\(Int(teleprompter.speedWPM.rounded()))",
+                    onMinus: { teleprompter.adjustSpeed(by: -15) },
+                    onPlus: { teleprompter.adjustSpeed(by: 15) }
+                )
+                parameterStepper(
+                    label: "SIZE",
+                    value: "\(Int(teleprompter.fontSize.rounded()))pt",
+                    onMinus: { teleprompter.fontSize -= 1 },
+                    onPlus: { teleprompter.fontSize += 1 }
+                )
+                Button {
                     teleprompter.stealthFromScreenShare.toggle()
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: teleprompter.stealthFromScreenShare ? "eye.slash.fill" : "eye")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(teleprompter.stealthFromScreenShare ? PremiumPalette.sage : PremiumPalette.inkSecondary)
+                        Text("Stealth")
+                            .font(.system(size: 8, weight: .semibold, design: .rounded))
+                            .foregroundStyle(teleprompter.stealthFromScreenShare ? PremiumPalette.sage : PremiumPalette.inkTertiary)
+                    }
+                    .frame(width: 48, height: 38)
+                    .background {
+                        ObsidianCardSurface(
+                            tint: teleprompter.stealthFromScreenShare ? PremiumPalette.sage : nil,
+                            cornerRadius: 11
+                        )
+                    }
                 }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help("Hide Teleprompter from Screen Share")
             }
 
-            // Primary visibility & playback buttons
             HStack(spacing: 6) {
                 ToolActionButton(
                     title: teleprompter.isVisible ? "Hide Teleprompter" : "Open Teleprompter",
@@ -785,8 +1241,321 @@ private struct PrompterToolPane: View {
                     ) {
                         teleprompter.toggleScroll()
                     }
-                    IconSquareButton(symbol: "arrow.counterclockwise", tint: PremiumPalette.inkSecondary, help: "Reset Position") {
+                    IconCircleButton(symbol: "arrow.counterclockwise", tint: PremiumPalette.inkSecondary, size: 30, help: "Reset Position") {
                         teleprompter.resetPosition()
+                    }
+                }
+            }
+        }
+    }
+
+    private func parameterStepper(label: String, value: String, onMinus: @escaping () -> Void, onPlus: @escaping () -> Void) -> some View {
+        VStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                .tracking(0.6)
+                .foregroundStyle(PremiumPalette.inkTertiary)
+            HStack(spacing: 4) {
+                StepperButton(symbol: "minus", action: onMinus)
+                Text(value)
+                    .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    .frame(minWidth: 28)
+                StepperButton(symbol: "plus", action: onPlus)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
+        .padding(.horizontal, 6)
+        .background { ObsidianCardSurface(cornerRadius: 11) }
+    }
+}
+
+// MARK: - 4. Reminders
+
+private struct RemindersToolPane: View {
+    @ObservedObject var reminders: RemindersController
+    @State private var draftTitle = ""
+
+    var body: some View {
+        let now = Date()
+
+        VStack(alignment: .leading, spacing: 9) {
+            if !reminders.isEnabled {
+                onboardingCard(
+                    symbol: "checklist",
+                    tint: PremiumPalette.sage,
+                    title: "Apple Reminders",
+                    detail: "Capture tasks and review items due within 7 days right from the notch.",
+                    actionTitle: "Enable Reminders"
+                ) {
+                    reminders.setEnabled(true)
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Toggle(
+                        "Reminders Enabled",
+                        isOn: Binding(get: { reminders.isEnabled }, set: { reminders.setEnabled($0) })
+                    )
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    Spacer()
+                    IconCircleButton(symbol: "arrow.clockwise", tint: PremiumPalette.inkSecondary, size: 24, help: "Refresh Reminders") {
+                        reminders.refresh()
+                    }
+                }
+
+                if reminders.accessState == .denied {
+                    ToolActionButton(title: "Open Reminders Settings", symbol: "gearshape.fill", tint: PremiumPalette.amber) {
+                        reminders.openRemindersSettings()
+                    }
+                } else if reminders.accessState == .authorized {
+                    HStack(spacing: 6) {
+                        TextField("Quick add reminder…", text: $draftTitle)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkPrimary)
+                            .onSubmit(submitDraft)
+
+                        Button(action: submitDraft) {
+                            Text("+ Add")
+                                .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                                .foregroundStyle(PremiumPalette.obsidianBottom)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(Capsule(style: .continuous).fill(PremiumPalette.pearl))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .focusEffectDisabled()
+                    }
+                    .padding(.leading, 11)
+                    .padding(.trailing, 5)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(PremiumPalette.cardRecessed)
+                            .overlay(Capsule(style: .continuous).strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
+                    )
+
+                    if let error = reminders.lastError, !error.isEmpty {
+                        errorCaption(error)
+                    }
+
+                    if reminders.reminders.isEmpty {
+                        emptyPlaceholder(symbol: "checkmark.circle", text: "No reminders due in the next 7 days.")
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 5) {
+                                ForEach(reminders.reminders) { item in
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            Task { await reminders.toggleComplete(id: item.id) }
+                                        } label: {
+                                            Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 14, weight: .medium))
+                                                .foregroundStyle(item.isCompleted ? PremiumPalette.sage : PremiumPalette.inkSecondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .focusEffectDisabled()
+
+                                        Text(item.title)
+                                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                                            .foregroundStyle(item.isCompleted ? PremiumPalette.inkTertiary : PremiumPalette.inkPrimary)
+                                            .strikethrough(item.isCompleted)
+                                            .lineLimit(1)
+
+                                        Spacer(minLength: 4)
+
+                                        if let due = item.dueLabel(now: now) {
+                                            let dueTint: Color = due == "Overdue" ? PremiumPalette.rose : (due == "Today" ? PremiumPalette.amber : PremiumPalette.slateBlue)
+                                            statusPill(text: due, tint: dueTint)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background { ObsidianCardSurface(cornerRadius: 11) }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 150)
+                    }
+                }
+            }
+        }
+    }
+
+    private func submitDraft() {
+        let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        draftTitle = ""
+        Task { _ = await reminders.addReminder(title: trimmed) }
+    }
+}
+
+// MARK: - 5. Screen Capture
+
+private struct ScreenCaptureToolPane: View {
+    @ObservedObject var screenCapture: ScreenCaptureController
+    let tray: DropTrayManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                ForEach(ScreenCaptureMode.allCases) { mode in
+                    let label = mode == .fullScreen ? "Full" : mode.title
+                    CaptureModeCard(
+                        symbol: mode.symbol,
+                        title: label,
+                        isDisabled: screenCapture.isCapturing
+                    ) {
+                        Task { _ = await screenCapture.capture(mode: mode, tray: tray) }
+                    }
+                }
+            }
+
+            HStack(spacing: 7) {
+                if screenCapture.isCapturing {
+                    ProgressView().controlSize(.mini)
+                    Text("Capturing screenshot…")
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(PremiumPalette.amber)
+                } else if let last = screenCapture.lastCapturedURL {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(PremiumPalette.sage)
+                    Text(last.lastPathComponent)
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                } else {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                    Text("Copies PNG to clipboard and stages it in File Tray.")
+                        .font(.system(size: 9.8, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background { ObsidianCardSurface(cornerRadius: 11) }
+
+            if let error = screenCapture.lastError, !error.isEmpty {
+                errorCaption(error)
+            }
+        }
+    }
+}
+
+private struct CaptureModeCard: View {
+    let symbol: String
+    let title: String
+    let isDisabled: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(isHovered ? 0.12 : 0.06))
+                    Image(systemName: symbol)
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(PremiumPalette.pearl)
+                }
+                .frame(width: 40, height: 40)
+
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
+            .background {
+                ObsidianCardSurface(
+                    tint: isHovered ? PremiumPalette.pearl : nil,
+                    elevated: isHovered,
+                    cornerRadius: 14
+                )
+            }
+            .scaleEffect(isHovered && !reduceMotion ? 1.02 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .focusEffectDisabled()
+        .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - 6. Window Snap (Mini Display Geometry Previews)
+
+private struct SnapToolPane: View {
+    @ObservedObject var windowSnapper: WindowSnapper
+    @ObservedObject var windowDragSnap: WindowDragSnapMonitor
+    private let columns = [
+        GridItem(.flexible(), spacing: 7),
+        GridItem(.flexible(), spacing: 7),
+        GridItem(.flexible(), spacing: 7)
+    ]
+
+    var body: some View {
+        let needsPermission = windowSnapper.permissionDenied || windowDragSnap.permissionDenied || !AXIsProcessTrusted()
+
+        VStack(alignment: .leading, spacing: 9) {
+            LazyVGrid(columns: columns, spacing: 7) {
+                ForEach(WindowSnapZone.allCases) { zone in
+                    SnapZonePreviewTile(
+                        zone: zone,
+                        isSelected: windowSnapper.lastSnapZone == zone
+                    ) {
+                        _ = windowSnapper.snapFrontmostWindow(to: zone)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("Drag window to notch")
+                        .font(.system(size: 10.8, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Text("Reveal magnetic snap strip near the top edge.")
+                        .font(.system(size: 9.2, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                }
+                Spacer(minLength: 4)
+                Toggle(
+                    "Drag window to notch",
+                    isOn: Binding(get: { windowDragSnap.isEnabled }, set: { windowDragSnap.setEnabled($0) })
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background { ObsidianCardSurface(cornerRadius: 12) }
+
+            if let error = windowSnapper.lastError, !error.isEmpty {
+                errorCaption(error)
+            }
+
+            if needsPermission {
+                ToolActionButton(title: "Open Accessibility Settings", symbol: "gearshape.fill", tint: PremiumPalette.amber) {
+                    if windowDragSnap.permissionDenied {
+                        windowDragSnap.openAccessibilitySettings()
+                    } else {
+                        windowSnapper.openAccessibilitySettings()
                     }
                 }
             }
@@ -794,17 +1563,87 @@ private struct PrompterToolPane: View {
     }
 }
 
-// MARK: - Apple Shortcuts Runner
+private struct SnapZonePreviewTile: View {
+    let zone: WindowSnapZone
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                // Mini screen outline showing the target snap geometry
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let h = geo.size.height
+                    let highlight = zoneRect(in: CGSize(width: w, height: h))
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(PremiumPalette.obsidianBottom.opacity(0.65))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+                            )
+                        RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                            .fill(isSelected || isHovered ? PremiumPalette.pearl : PremiumPalette.slateBlue.opacity(0.75))
+                            .frame(width: highlight.width, height: highlight.height)
+                            .offset(x: highlight.minX, y: highlight.minY)
+                    }
+                }
+                .frame(width: 44, height: 28)
+
+                Text(zone.title)
+                    .font(.system(size: 9.2, weight: .semibold, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .padding(.horizontal, 4)
+            .background {
+                ObsidianCardSurface(
+                    tint: isSelected ? PremiumPalette.slateBlue : (isHovered ? PremiumPalette.pearl : nil),
+                    elevated: isSelected || isHovered,
+                    cornerRadius: 12
+                )
+            }
+            .scaleEffect(isHovered && !reduceMotion ? 1.02 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { isHovered = $0 }
+    }
+
+    private func zoneRect(in size: CGSize) -> CGRect {
+        let p: CGFloat = 2.5
+        let iw = max(1, size.width - p * 2)
+        let ih = max(1, size.height - p * 2)
+        switch zone {
+        case .leftHalf: return CGRect(x: p, y: p, width: iw * 0.48, height: ih)
+        case .rightHalf: return CGRect(x: p + iw * 0.52, y: p, width: iw * 0.48, height: ih)
+        case .topHalf: return CGRect(x: p, y: p, width: iw, height: ih * 0.46)
+        case .bottomHalf: return CGRect(x: p, y: p + ih * 0.54, width: iw, height: ih * 0.46)
+        case .maximize: return CGRect(x: p, y: p, width: iw, height: ih)
+        case .center70: return CGRect(x: p + iw * 0.15, y: p + ih * 0.11, width: iw * 0.70, height: ih * 0.78)
+        }
+    }
+}
+
+// MARK: - 7. Shortcuts
 
 private struct ShortcutsToolPane: View {
     @ObservedObject var shortcuts: ShortcutsRunner
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("APPLE SHORTCUTS")
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .tracking(0.65)
+                Text("WORKFLOW RUNNER")
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .tracking(0.75)
                     .foregroundStyle(PremiumPalette.inkTertiary)
                 Spacer()
                 Button {
@@ -815,14 +1654,14 @@ private struct ShortcutsToolPane: View {
                             ProgressView().controlSize(.mini)
                         } else {
                             Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 9, weight: .semibold))
                         }
                         Text("Refresh")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .font(.system(size: 9.8, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(PremiumPalette.pearl)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
                     .background(
                         Capsule(style: .continuous)
                             .fill(PremiumPalette.cardElevated)
@@ -835,169 +1674,186 @@ private struct ShortcutsToolPane: View {
             }
 
             if let error = shortcuts.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
+                errorCaption(error)
             }
 
             if !shortcuts.pinnedShortcuts.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("PINNED")
-                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                        .tracking(0.6)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("PINNED FAVORITES")
+                        .font(.system(size: 8, weight: .semibold, design: .rounded))
+                        .tracking(0.7)
                         .foregroundStyle(PremiumPalette.inkTertiary)
-                    ForEach(shortcuts.pinnedShortcuts, id: \.self) { name in
-                        shortcutRow(name: name, isPinned: true)
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        ForEach(shortcuts.pinnedShortcuts, id: \.self) { name in
+                            let isRunning = shortcuts.runningShortcut == name
+                            HStack(spacing: 5) {
+                                Button {
+                                    Task { _ = await shortcuts.run(name) }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if isRunning {
+                                            ProgressView().controlSize(.mini)
+                                        } else {
+                                            Image(systemName: "play.fill")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                                .foregroundStyle(PremiumPalette.sage)
+                                        }
+                                        Text(name)
+                                            .font(.system(size: 10.2, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(PremiumPalette.inkPrimary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(shortcuts.runningShortcut != nil)
+                                .focusEffectDisabled()
+
+                                Button { shortcuts.togglePin(name) } label: {
+                                    Image(systemName: "star.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(PremiumPalette.amber)
+                                }
+                                .buttonStyle(.plain)
+                                .focusEffectDisabled()
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 8)
+                            .background { ObsidianCardSurface(tint: PremiumPalette.sage, elevated: true, cornerRadius: 11) }
+                        }
                     }
                 }
             }
 
+            let unpinned = shortcuts.availableShortcuts.filter { !shortcuts.isPinned($0) }
             if shortcuts.availableShortcuts.isEmpty && shortcuts.pinnedShortcuts.isEmpty {
-                emptyPlaceholder(
-                    symbol: "bolt.horizontal.circle",
-                    text: "Tap Refresh to discover Apple Shortcuts."
-                )
-            } else if !shortcuts.availableShortcuts.isEmpty {
-                let unpinned = shortcuts.availableShortcuts.filter { !shortcuts.isPinned($0) }
-                if !unpinned.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("AVAILABLE")
-                            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                            .tracking(0.6)
-                            .foregroundStyle(PremiumPalette.inkTertiary)
-                        ScrollView(.vertical, showsIndicators: false) {
-                            VStack(spacing: 4) {
-                                ForEach(unpinned, id: \.self) { name in
-                                    shortcutRow(name: name, isPinned: false)
+                emptyPlaceholder(symbol: "bolt.horizontal.circle", text: "Tap Refresh to discover Apple Shortcuts.")
+            } else if !unpinned.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("AVAILABLE")
+                        .font(.system(size: 8, weight: .semibold, design: .rounded))
+                        .tracking(0.7)
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 4) {
+                            ForEach(unpinned, id: \.self) { name in
+                                HStack(spacing: 7) {
+                                    Button {
+                                        Task { _ = await shortcuts.run(name) }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            if shortcuts.runningShortcut == name {
+                                                ProgressView().controlSize(.mini)
+                                            } else {
+                                                Image(systemName: "play.fill")
+                                                    .font(.system(size: 8.5))
+                                                    .foregroundStyle(PremiumPalette.pearl)
+                                            }
+                                            Text(name)
+                                                .font(.system(size: 10.8, weight: .medium, design: .rounded))
+                                                .foregroundStyle(PremiumPalette.inkPrimary)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 2)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(shortcuts.runningShortcut != nil)
+                                    .focusEffectDisabled()
+
+                                    Button { shortcuts.togglePin(name) } label: {
+                                        Image(systemName: "star")
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(PremiumPalette.inkTertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .focusEffectDisabled()
                                 }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background { ObsidianCardSurface(cornerRadius: 10) }
                             }
                         }
-                        .frame(maxHeight: 112)
                     }
+                    .frame(maxHeight: 120)
                 }
             }
         }
-    }
-
-    private func shortcutRow(name: String, isPinned: Bool) -> some View {
-        let isRunning = shortcuts.runningShortcut == name
-        return HStack(spacing: 6) {
-            Button {
-                Task { _ = await shortcuts.run(name) }
-            } label: {
-                HStack(spacing: 6) {
-                    if isRunning {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(isPinned ? PremiumPalette.sage : PremiumPalette.pearl)
-                    }
-                    Text(name)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 2)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(shortcuts.runningShortcut != nil)
-            .focusEffectDisabled()
-
-            IconSquareButton(
-                symbol: isPinned ? "pin.slash" : "pin",
-                tint: isPinned ? PremiumPalette.amber : PremiumPalette.inkSecondary,
-                help: isPinned ? "Unpin Shortcut" : "Pin Shortcut"
-            ) {
-                shortcuts.togglePin(name)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background { ObsidianCardSurface(cornerRadius: 10) }
     }
 }
 
-// MARK: - Keyboard Cleaning Lock
+// MARK: - 8. Clean Lock
 
 private struct CleaningLockToolPane: View {
     @ObservedObject var lock: KeyboardCleaningLock
     private let presets = [30, 60, 90]
 
     var body: some View {
-        let trusted = AXIsProcessTrusted()
-        let needsPermission = lock.permissionDenied || !trusted
+        let needsPermission = lock.permissionDenied || !AXIsProcessTrusted()
 
-        VStack(spacing: 9) {
-            // Duration pills
-            HStack(spacing: 6) {
-                ForEach(presets, id: \.self) { seconds in
-                    ToolPillButton(
-                        title: "\(seconds)s",
-                        tint: PremiumPalette.amber,
-                        isActive: lock.defaultDuration == seconds
-                    ) {
-                        lock.defaultDuration = seconds
-                    }
+        VStack(spacing: 10) {
+            VStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill((lock.isLocked ? PremiumPalette.rose : PremiumPalette.amber).opacity(0.14))
+                        .overlay(
+                            Circle()
+                                .strokeBorder((lock.isLocked ? PremiumPalette.rose : PremiumPalette.amber).opacity(0.32), lineWidth: 0.7)
+                        )
+                    Image(systemName: lock.isLocked ? "lock.fill" : "lock.shield.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(lock.isLocked ? PremiumPalette.rose : PremiumPalette.pearl)
                 }
-                Spacer(minLength: 0)
-                Text("⌘⎋ unlocks")
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.inkTertiary)
-            }
+                .frame(width: 52, height: 52)
 
-            // Accessibility status card
-            HStack(spacing: 8) {
-                Image(systemName: needsPermission ? "hand.raised.fill" : "checkmark.shield.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(needsPermission ? PremiumPalette.amber : PremiumPalette.sage)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(needsPermission ? "Accessibility Required" : "Ready to Lock Keyboard")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                VStack(spacing: 2.5) {
+                    Text(lock.isLocked ? "Keyboard Locked · \(lock.remainingSeconds)s" : "Wipe Keyboard Safely")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(PremiumPalette.inkPrimary)
                     Text(
                         needsPermission
-                            ? "Grant Accessibility so normal keys can be paused safely."
-                            : "Trackpad stays active while keys are locked for \(lock.defaultDuration)s."
+                            ? "Grant Accessibility so keystrokes can be paused safely."
+                            : "Trackpad stays active while normal keys are ignored."
                     )
-                    .font(.system(size: 9.5, design: .rounded))
+                    .font(.system(size: 9.8, design: .rounded))
                     .foregroundStyle(PremiumPalette.inkSecondary)
-                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
                 }
-                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    KeycapView(label: "⌘")
+                    KeycapView(label: "⎋")
+                    Text("emergency unlock")
+                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                }
             }
-            .padding(10)
-            .background { ObsidianCardSurface(cornerRadius: 12) }
+            .frame(maxWidth: .infinity)
+            .padding(14)
+            .background { ObsidianCardSurface(tint: lock.isLocked ? PremiumPalette.rose : nil, cornerRadius: 15) }
+
+            HStack(spacing: 6) {
+                ForEach(presets, id: \.self) { seconds in
+                    ToolPillButton(title: "\(seconds)s", tint: PremiumPalette.amber, isActive: lock.defaultDuration == seconds) {
+                        lock.defaultDuration = seconds
+                    }
+                }
+            }
 
             if needsPermission {
-                ToolActionButton(
-                    title: "Open Accessibility Settings",
-                    symbol: "gearshape.fill",
-                    tint: PremiumPalette.amber
-                ) {
+                ToolActionButton(title: "Open Accessibility Settings", symbol: "gearshape.fill", tint: PremiumPalette.amber) {
                     lock.openAccessibilitySettings()
                 }
             }
 
             if lock.isLocked {
-                ToolActionButton(
-                    title: "Unlock Keyboard (\(lock.remainingSeconds)s)",
-                    symbol: "lock.open.fill",
-                    tint: PremiumPalette.rose,
-                    isProminent: true
-                ) {
+                ToolActionButton(title: "Unlock Keyboard (\(lock.remainingSeconds)s)", symbol: "lock.open.fill", tint: PremiumPalette.rose, isProminent: true) {
                     lock.unlock()
                 }
             } else {
-                ToolActionButton(
-                    title: "Start Cleaning Lock",
-                    symbol: "lock.fill",
-                    tint: PremiumPalette.pearl,
-                    isProminent: true
-                ) {
+                ToolActionButton(title: "Start Cleaning Lock", symbol: "lock.fill", tint: PremiumPalette.pearl, isProminent: true) {
                     _ = lock.start()
                 }
             }
@@ -1005,7 +1861,7 @@ private struct CleaningLockToolPane: View {
     }
 }
 
-// MARK: - Calendar Up Next & 1-Tap Meeting Join
+// MARK: - 9. Calendar Up Next
 
 private struct CalendarToolPane: View {
     @ObservedObject var calendar: CalendarUpcomingController
@@ -1013,200 +1869,142 @@ private struct CalendarToolPane: View {
     var body: some View {
         let now = Date()
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Toggle(
-                    "Calendar Up Next",
-                    isOn: Binding(
-                        get: { calendar.isEnabled },
-                        set: { calendar.setEnabled($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkPrimary)
-
-                Spacer(minLength: 4)
-
-                statusChip
-            }
-
-            if calendar.accessState == .denied {
-                ToolActionButton(
-                    title: "Open Calendar Settings",
-                    symbol: "gearshape.fill",
-                    tint: PremiumPalette.amber
-                ) {
-                    calendar.openCalendarSettings()
-                }
-            }
-
-            HStack {
-                Text("UP NEXT (24H)")
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .tracking(0.6)
-                    .foregroundStyle(PremiumPalette.inkTertiary)
-                Spacer()
-                if calendar.isEnabled && calendar.accessState == .authorized {
-                    Button {
-                        calendar.refresh()
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 9, weight: .semibold))
-                            Text("Refresh")
-                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundStyle(PremiumPalette.pearl)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(PremiumPalette.cardElevated)
-                                .overlay(Capsule(style: .continuous).strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.5))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                }
-            }
-
-            if let error = calendar.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
-            }
-
+        VStack(alignment: .leading, spacing: 9) {
             if !calendar.isEnabled {
-                emptyPlaceholder(symbol: "calendar", text: "Enable Calendar Up Next to show meetings.")
-            } else if calendar.accessState != .authorized {
-                emptyPlaceholder(symbol: "lock.shield", text: "Grant Calendar access to display upcoming events.")
-            } else if calendar.upcomingEvents.isEmpty {
-                emptyPlaceholder(symbol: "calendar.badge.checkmark", text: "No upcoming meetings in the next 24 hours.")
+                onboardingCard(
+                    symbol: "calendar",
+                    tint: PremiumPalette.sage,
+                    title: "Calendar Up Next",
+                    detail: "Preview your next meetings over 24h with 1-tap Zoom, Meet, or Teams links.",
+                    actionTitle: "Enable Calendar"
+                ) {
+                    calendar.setEnabled(true)
+                }
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 5) {
-                        ForEach(calendar.upcomingEvents) { event in
-                            HStack(spacing: 7) {
-                                VStack(alignment: .leading, spacing: 1.5) {
-                                    Text(event.title.isEmpty ? "Untitled Event" : event.title)
-                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(PremiumPalette.inkPrimary)
-                                        .lineLimit(1)
-                                    HStack(spacing: 5) {
-                                        Text(event.relativeLabel(now: now))
-                                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                                            .foregroundStyle(PremiumPalette.sage)
-                                        if let provider = event.meetingProvider {
-                                            Text("· \(provider)")
-                                                .font(.system(size: 9.5, design: .rounded))
-                                                .foregroundStyle(PremiumPalette.inkSecondary)
+                HStack(spacing: 6) {
+                    Toggle("Calendar Up Next", isOn: Binding(get: { calendar.isEnabled }, set: { calendar.setEnabled($0) }))
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Spacer()
+                    if calendar.accessState == .authorized {
+                        IconCircleButton(symbol: "arrow.clockwise", tint: PremiumPalette.inkSecondary, size: 24, help: "Refresh") {
+                            calendar.refresh()
+                        }
+                    }
+                }
+
+                if calendar.accessState == .denied {
+                    ToolActionButton(title: "Open Calendar Settings", symbol: "gearshape.fill", tint: PremiumPalette.amber) {
+                        calendar.openCalendarSettings()
+                    }
+                }
+
+                if let error = calendar.lastError, !error.isEmpty {
+                    errorCaption(error)
+                }
+
+                if calendar.accessState == .authorized {
+                    if calendar.upcomingEvents.isEmpty {
+                        emptyPlaceholder(symbol: "calendar.badge.checkmark", text: "Clear schedule for the next 24 hours.")
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 6) {
+                                ForEach(calendar.upcomingEvents) { event in
+                                    HStack(spacing: 9) {
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(event.meetingURL != nil ? PremiumPalette.sage : PremiumPalette.slateBlue)
+                                            .frame(width: 3, height: 30)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(event.title.isEmpty ? "Untitled Event" : event.title)
+                                                .font(.system(size: 11.2, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(PremiumPalette.inkPrimary)
+                                                .lineLimit(1)
+                                            HStack(spacing: 5) {
+                                                statusPill(text: event.relativeLabel(now: now), tint: PremiumPalette.sage)
+                                                if let provider = event.meetingProvider {
+                                                    Text(provider)
+                                                        .font(.system(size: 9.2, weight: .medium, design: .rounded))
+                                                        .foregroundStyle(PremiumPalette.inkSecondary)
+                                                }
+                                            }
+                                        }
+                                        Spacer(minLength: 4)
+                                        if event.meetingURL != nil {
+                                            Button {
+                                                calendar.join(event)
+                                            } label: {
+                                                Text("Join")
+                                                    .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                                                    .foregroundStyle(PremiumPalette.obsidianBottom)
+                                                    .padding(.horizontal, 11)
+                                                    .padding(.vertical, 5)
+                                                    .background(Capsule(style: .continuous).fill(PremiumPalette.pearl))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .focusEffectDisabled()
                                         }
                                     }
-                                }
-                                Spacer(minLength: 4)
-                                if event.meetingURL != nil {
-                                    Button {
-                                        calendar.join(event)
-                                    } label: {
-                                        Text("Join")
-                                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(PremiumPalette.obsidianBottom)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3.5)
-                                            .background(Capsule(style: .continuous).fill(PremiumPalette.sage))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .focusEffectDisabled()
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 7)
+                                    .background { ObsidianCardSurface(cornerRadius: 12) }
                                 }
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background { ObsidianCardSurface(cornerRadius: 10) }
                         }
+                        .frame(maxHeight: 170)
                     }
                 }
-                .frame(maxHeight: 132)
             }
         }
-    }
-
-    private var statusChip: some View {
-        let (text, tint): (String, Color) = switch calendar.accessState {
-        case .authorized: ("Allowed", PremiumPalette.sage)
-        case .denied: ("Denied", PremiumPalette.rose)
-        case .notDetermined: ("Opt-In", PremiumPalette.inkSecondary)
-        }
-        return Text(text)
-            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 2.5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(tint.opacity(0.12))
-                    .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
-            )
     }
 }
 
-// MARK: - Camera Mirror
+// MARK: - 10. Camera Mirror
 
 private struct MirrorToolPane: View {
     @ObservedObject var cameraMirror: CameraMirrorController
 
     var body: some View {
-        let (label, tint): (String, Color) = switch cameraMirror.permissionState {
-        case .authorized: ("Authorized", PremiumPalette.sage)
-        case .denied: ("Denied", PremiumPalette.rose)
-        case .notDetermined: ("Not Requested", PremiumPalette.amber)
-        }
-
-        VStack(spacing: 9) {
-            HStack(spacing: 8) {
-                Image(systemName: cameraMirror.isOpen ? "video.fill" : "video")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(cameraMirror.isOpen ? PremiumPalette.sage : PremiumPalette.pearl)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text("Pre-Call Camera Mirror")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                    Text("Closing shuts down capture immediately (LED off).")
-                        .font(.system(size: 9.5, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkSecondary)
-                        .lineLimit(2)
+        VStack(spacing: 10) {
+            VStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill((cameraMirror.isOpen ? PremiumPalette.sage : PremiumPalette.pearl).opacity(0.12))
+                        .overlay(
+                            Circle()
+                                .strokeBorder((cameraMirror.isOpen ? PremiumPalette.sage : Color.white).opacity(0.24), lineWidth: 0.7)
+                        )
+                    Circle()
+                        .fill(PremiumPalette.obsidianBottom)
+                        .frame(width: 40, height: 40)
+                    Image(systemName: cameraMirror.isOpen ? "video.fill" : "camera.aperture")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(cameraMirror.isOpen ? PremiumPalette.sage : PremiumPalette.pearl)
                 }
-                Spacer(minLength: 4)
-                Text(label)
-                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(tint.opacity(0.12))
-                            .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
-                    )
+                .frame(width: 62, height: 62)
+
+                VStack(spacing: 2) {
+                    Text(cameraMirror.isOpen ? "Mirror Active" : "Pre-Call Lens Check")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Text("Closing immediately terminates capture and turns the LED off.")
+                        .font(.system(size: 9.8, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                        .multilineTextAlignment(.center)
+                }
             }
-            .padding(10)
-            .background { ObsidianCardSurface(cornerRadius: 12) }
+            .frame(maxWidth: .infinity)
+            .padding(14)
+            .background { ObsidianCardSurface(tint: cameraMirror.isOpen ? PremiumPalette.sage : nil, cornerRadius: 15) }
 
             if let error = cameraMirror.errorMessage, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(2)
+                errorCaption(error)
             }
 
             if cameraMirror.permissionState == .denied {
-                ToolActionButton(
-                    title: "Open Camera Settings",
-                    symbol: "gearshape.fill",
-                    tint: PremiumPalette.amber
-                ) {
+                ToolActionButton(title: "Open Camera Settings", symbol: "gearshape.fill", tint: PremiumPalette.amber) {
                     cameraMirror.openCameraSettings()
                 }
             }
@@ -1223,671 +2021,65 @@ private struct MirrorToolPane: View {
     }
 }
 
-// MARK: - Window Snapping
-
-private struct SnapToolPane: View {
-    @ObservedObject var windowSnapper: WindowSnapper
-    @ObservedObject var windowDragSnap: WindowDragSnapMonitor
-    private let columns = [
-        GridItem(.flexible(), spacing: 6),
-        GridItem(.flexible(), spacing: 6),
-        GridItem(.flexible(), spacing: 6)
-    ]
-
-    var body: some View {
-        let needsPermission = windowSnapper.permissionDenied || windowDragSnap.permissionDenied || !AXIsProcessTrusted()
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("WINDOW SNAPPING")
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .tracking(0.6)
-                    .foregroundStyle(PremiumPalette.inkTertiary)
-                Spacer()
-                Text(needsPermission ? "AX Needed" : "Ready")
-                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(needsPermission ? PremiumPalette.amber : PremiumPalette.sage)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill((needsPermission ? PremiumPalette.amber : PremiumPalette.sage).opacity(0.12))
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder((needsPermission ? PremiumPalette.amber : PremiumPalette.sage).opacity(0.28), lineWidth: 0.5)
-                            )
-                    )
-            }
-
-            LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(WindowSnapZone.allCases) { zone in
-                    let isLast = windowSnapper.lastSnapZone == zone
-                    Button {
-                        _ = windowSnapper.snapFrontmostWindow(to: zone)
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: zone.symbol)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(isLast ? PremiumPalette.slateBlue : PremiumPalette.pearl)
-                            Text(zone.title)
-                                .font(.system(size: 9, weight: .medium, design: .rounded))
-                                .foregroundStyle(PremiumPalette.inkPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 4)
-                        .background {
-                            ObsidianCardSurface(
-                                tint: isLast ? PremiumPalette.slateBlue : nil,
-                                elevated: isLast,
-                                cornerRadius: 10
-                            )
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                }
-            }
-
-            if let error = windowSnapper.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
-            }
-
-            Toggle(
-                "Drag window to notch",
-                isOn: Binding(
-                    get: { windowDragSnap.isEnabled },
-                    set: { windowDragSnap.setEnabled($0) }
-                )
-            )
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .font(.system(size: 10, weight: .medium, design: .rounded))
-            .foregroundStyle(PremiumPalette.inkSecondary)
-
-            if needsPermission {
-                ToolActionButton(
-                    title: "Open Accessibility Settings",
-                    symbol: "gearshape.fill",
-                    tint: PremiumPalette.amber
-                ) {
-                    if windowDragSnap.permissionDenied {
-                        windowDragSnap.openAccessibilitySettings()
-                    } else {
-                        windowSnapper.openAccessibilitySettings()
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - AI Usage (Local Only)
-
-private struct AIToolPane: View {
-    @ObservedObject var aiUsage: AIUsageTracker
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("LOCAL AI LOGS")
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .tracking(0.6)
-                    .foregroundStyle(PremiumPalette.inkTertiary)
-                Spacer()
-                Button {
-                    Task { await aiUsage.refresh() }
-                } label: {
-                    HStack(spacing: 4) {
-                        if aiUsage.isRefreshing {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        Text("Scan Local Logs")
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundStyle(PremiumPalette.pearl)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(PremiumPalette.cardElevated)
-                            .overlay(Capsule(style: .continuous).strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.5))
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(aiUsage.isRefreshing)
-                .focusEffectDisabled()
-            }
-
-            VStack(spacing: 5) {
-                ForEach(aiUsage.providers) { provider in
-                    providerRow(provider)
-                }
-            }
-        }
-    }
-
-    private func providerRow(_ provider: AIProviderUsage) -> some View {
-        let chip: (String, Color) = switch provider.status {
-        case .observedLocal: ("Observed", PremiumPalette.sage)
-        case .detectedNoLogs: ("No logs", PremiumPalette.amber)
-        case .notDetected: ("Not detected", PremiumPalette.inkTertiary)
-        }
-
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Image(systemName: provider.id.symbol)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(chip.1)
-                    .frame(width: 14)
-                Text(provider.id.title)
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(PremiumPalette.inkPrimary)
-                Spacer(minLength: 4)
-                Text(chip.0)
-                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(chip.1)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(chip.1.opacity(0.12))
-                            .overlay(Capsule(style: .continuous).strokeBorder(chip.1.opacity(0.28), lineWidth: 0.5))
-                    )
-            }
-
-            if case let .observedLocal(input, output, cacheRead, sessions, estCost) = provider.status {
-                HStack(spacing: 6) {
-                    Text("In \(compactCount(input)) · Out \(compactCount(output)) · Cache \(compactCount(cacheRead))")
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkSecondary)
-                    Spacer(minLength: 2)
-                    if let estCost {
-                        Text(String(format: "est. $%.2f", estCost))
-                            .font(.system(size: 9, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(PremiumPalette.amber)
-                    } else {
-                        Text("\(sessions)s")
-                            .font(.system(size: 9, design: .rounded))
-                            .foregroundStyle(PremiumPalette.inkTertiary)
-                    }
-                }
-            }
-
-            Text(provider.detailNote)
-                .font(.system(size: 8.5, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkTertiary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background { ObsidianCardSurface(cornerRadius: 10) }
-    }
-
-    private func compactCount(_ count: Int) -> String {
-        if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000.0) }
-        if count >= 1_000 { return String(format: "%.1fk", Double(count) / 1_000.0) }
-        return "\(count)"
-    }
-}
-
-// MARK: - Local Developer API
-
-private struct DevAPIToolPane: View {
-    @ObservedObject var developerAPI: LocalDeveloperAPI
-    @State private var copiedCurl = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Toggle(
-                    "Local API (Off by Default)",
-                    isOn: Binding(
-                        get: { developerAPI.isEnabled },
-                        set: { developerAPI.setEnabled($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkPrimary)
-
-                Spacer(minLength: 4)
-
-                let chipColor = developerAPI.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary
-                Text(developerAPI.isRunning ? "Live" : "Off")
-                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(chipColor)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(chipColor.opacity(0.12))
-                            .overlay(Capsule(style: .continuous).strokeBorder(chipColor.opacity(0.28), lineWidth: 0.5))
-                    )
-            }
-
-            HStack(spacing: 8) {
-                Image(systemName: "network")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(developerAPI.isRunning ? PremiumPalette.sage : PremiumPalette.inkSecondary)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text("127.0.0.1:\(String(developerAPI.port))")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                    Text("Loopback-only HTTP · Bearer auth")
-                        .font(.system(size: 9, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkSecondary)
-                }
-                Spacer(minLength: 4)
-                Text("\(developerAPI.requestCount) req")
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(PremiumPalette.inkSecondary)
-            }
-            .padding(10)
-            .background { ObsidianCardSurface(cornerRadius: 12) }
-
-            if let error = developerAPI.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
-            }
-
-            HStack(spacing: 6) {
-                ToolActionButton(
-                    title: copiedCurl ? "Copied curl" : "Copy curl",
-                    symbol: copiedCurl ? "checkmark" : "doc.on.doc",
-                    tint: copiedCurl ? PremiumPalette.sage : PremiumPalette.pearl
-                ) {
-                    let cmd = """
-                    curl -sS -X POST http://127.0.0.1:\(developerAPI.port)/v1/notify -H "Authorization: Bearer \(developerAPI.bearerToken)" -H "Content-Type: application/json" -d '{"title":"Build Done","subtitle":"All checks passed","symbol":"checkmark.seal"}'
-                    """
-                    let board = NSPasteboard.general
-                    board.clearContents()
-                    if board.setString(cmd, forType: .string) {
-                        copiedCurl = true
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.4))
-                            copiedCurl = false
-                        }
-                    }
-                }
-
-                ToolActionButton(
-                    title: "Regenerate Token",
-                    symbol: "arrow.triangle.2.circlepath",
-                    tint: PremiumPalette.amber
-                ) {
-                    developerAPI.regenerateToken()
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Apple Reminders Quick Capture & Due List
-
-private struct RemindersToolPane: View {
-    @ObservedObject var reminders: RemindersController
-    @State private var draftTitle = ""
-
-    var body: some View {
-        let now = Date()
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Toggle(
-                    "Reminders",
-                    isOn: Binding(
-                        get: { reminders.isEnabled },
-                        set: { reminders.setEnabled($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkPrimary)
-
-                Spacer(minLength: 4)
-
-                accessChip
-            }
-
-            if reminders.accessState == .denied {
-                ToolActionButton(
-                    title: "Open Reminders Settings",
-                    symbol: "gearshape.fill",
-                    tint: PremiumPalette.amber
-                ) {
-                    reminders.openRemindersSettings()
-                }
-            }
-
-            if reminders.isEnabled && reminders.accessState == .authorized {
-                HStack(spacing: 5) {
-                    TextField("Quick add reminder…", text: $draftTitle)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 10.5, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background { ObsidianCardSurface(cornerRadius: 8) }
-                        .onSubmit(submitDraft)
-
-                    Button(action: submitDraft) {
-                        Text("Add")
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(PremiumPalette.obsidianBottom)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Capsule(style: .continuous).fill(PremiumPalette.pearl))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .focusEffectDisabled()
-
-                    IconSquareButton(
-                        symbol: "arrow.clockwise",
-                        tint: PremiumPalette.inkSecondary,
-                        help: "Refresh Reminders"
-                    ) {
-                        reminders.refresh()
-                    }
-                }
-            }
-
-            if let error = reminders.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
-            }
-
-            if !reminders.isEnabled {
-                emptyPlaceholder(symbol: "checklist", text: "Enable Reminders to capture and view due tasks.")
-            } else if reminders.accessState != .authorized {
-                emptyPlaceholder(symbol: "lock.shield", text: "Grant Reminders access to load your list.")
-            } else if reminders.reminders.isEmpty {
-                emptyPlaceholder(symbol: "checkmark.circle", text: "No upcoming reminders due in the next 7 days.")
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 4) {
-                        ForEach(reminders.reminders) { item in
-                            HStack(spacing: 7) {
-                                Button {
-                                    Task { await reminders.toggleComplete(id: item.id) }
-                                } label: {
-                                    Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(item.isCompleted ? PremiumPalette.sage : PremiumPalette.inkSecondary)
-                                }
-                                .buttonStyle(.plain)
-                                .focusEffectDisabled()
-
-                                Text(item.title)
-                                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                    .foregroundStyle(item.isCompleted ? PremiumPalette.inkTertiary : PremiumPalette.inkPrimary)
-                                    .strikethrough(item.isCompleted)
-                                    .lineLimit(1)
-
-                                Spacer(minLength: 4)
-
-                                if let due = item.dueLabel(now: now) {
-                                    Text(due)
-                                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(due == "Overdue" ? PremiumPalette.rose : PremiumPalette.amber)
-                                }
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background { ObsidianCardSurface(cornerRadius: 9) }
-                        }
-                    }
-                }
-                .frame(maxHeight: 118)
-            }
-        }
-    }
-
-    private func submitDraft() {
-        let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        draftTitle = ""
-        Task { _ = await reminders.addReminder(title: trimmed) }
-    }
-
-    private var accessChip: some View {
-        let (text, tint): (String, Color) = switch reminders.accessState {
-        case .authorized: ("Allowed", PremiumPalette.sage)
-        case .denied: ("Denied", PremiumPalette.rose)
-        case .notDetermined: ("Opt-In", PremiumPalette.inkSecondary)
-        }
-        return statusPill(text: text, tint: tint)
-    }
-}
-
-// MARK: - Notch Terminal (Real PTY Shell)
-
-private struct TerminalToolPane: View {
-    @ObservedObject var terminal: NotchTerminalController
-    @State private var commandText = ""
-
-    var body: some View {
-        let shellName = URL(fileURLWithPath: terminal.currentShell).lastPathComponent
-
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
-                statusPill(text: shellName, tint: terminal.isRunning ? PremiumPalette.sage : PremiumPalette.inkSecondary)
-                Spacer(minLength: 4)
-                if terminal.isRunning {
-                    ToolPillButton(title: "Ctrl-C", tint: PremiumPalette.amber, isActive: false) {
-                        terminal.sendInterrupt()
-                    }
-                    ToolPillButton(title: "Clear", tint: PremiumPalette.inkSecondary, isActive: false) {
-                        terminal.clearOutput()
-                    }
-                    ToolPillButton(title: "Stop", tint: PremiumPalette.rose, isActive: true) {
-                        terminal.stop()
-                    }
-                } else {
-                    ToolPillButton(title: "Start Shell", tint: PremiumPalette.pearl, isActive: true) {
-                        terminal.start()
-                    }
-                }
-            }
-
-            if let error = terminal.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
-            }
-
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(terminal.outputText.isEmpty ? (terminal.isRunning ? "Session ready…" : "Tap Start Shell to open an interactive PTY.") : terminal.outputText)
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(terminal.outputText.isEmpty ? PremiumPalette.inkTertiary : PremiumPalette.inkPrimary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                        Color.clear
-                            .frame(height: 1)
-                            .id("terminal-end")
-                    }
-                    .padding(7)
-                }
-                .frame(height: 98)
-                .background { ObsidianCardSurface(cornerRadius: 10) }
-                .onChange(of: terminal.outputText) { _, _ in
-                    proxy.scrollTo("terminal-end", anchor: .bottom)
-                }
-            }
-
-            HStack(spacing: 5) {
-                Text("$")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(terminal.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary)
-                TextField("Run command…", text: $commandText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(PremiumPalette.inkPrimary)
-                    .disabled(!terminal.isRunning)
-                    .onSubmit {
-                        let cmd = commandText
-                        commandText = ""
-                        terminal.sendCommand(cmd)
-                    }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background { ObsidianCardSurface(cornerRadius: 8) }
-        }
-    }
-}
-
-// MARK: - Keystroke HUD
-
-private struct KeystrokeHUDToolPane: View {
-    @ObservedObject var keystrokeHUD: KeystrokeHUDController
-
-    var body: some View {
-        let needsPermission = keystrokeHUD.permissionDenied || !AXIsProcessTrusted()
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Toggle(
-                    "Keystroke HUD (Off by Default)",
-                    isOn: Binding(
-                        get: { keystrokeHUD.isEnabled },
-                        set: { keystrokeHUD.setEnabled($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkPrimary)
-
-                Spacer(minLength: 4)
-
-                statusPill(
-                    text: needsPermission ? "AX Needed" : "Ready",
-                    tint: needsPermission ? PremiumPalette.amber : PremiumPalette.sage
-                )
-            }
-
-            HStack(spacing: 6) {
-                Toggle(
-                    "Show plain characters",
-                    isOn: $keystrokeHUD.showPlainCharacters
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkSecondary)
-
-                Spacer(minLength: 4)
-
-                if keystrokeHUD.isSecureInputActive {
-                    statusPill(text: "Secure Input Active", tint: PremiumPalette.amber)
-                }
-            }
-            .padding(9)
-            .background { ObsidianCardSurface(cornerRadius: 11) }
-
-            Text("Automatically pauses and clears keycaps inside password fields and sudo prompts.")
-                .font(.system(size: 9.5, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkTertiary)
-                .lineLimit(2)
-
-            if needsPermission {
-                ToolActionButton(
-                    title: "Open Accessibility Settings",
-                    symbol: "gearshape.fill",
-                    tint: PremiumPalette.amber
-                ) {
-                    keystrokeHUD.openAccessibilitySettings()
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Camera Guard
+// MARK: - 11. Camera Guard
 
 private struct CameraGuardToolPane: View {
     @ObservedObject var cameraGuard: CameraGuardController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill((cameraGuard.isCameraInUse ? PremiumPalette.sage : PremiumPalette.inkTertiary).opacity(0.18))
+                    Circle()
+                        .fill(cameraGuard.isCameraInUse ? PremiumPalette.sage : PremiumPalette.inkTertiary)
+                        .frame(width: 9, height: 9)
+                }
+                .frame(width: 24, height: 24)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(cameraGuard.isCameraInUse ? "Camera Currently Active" : (cameraGuard.isEnabled ? "Watching Silently" : "Guard Disabled"))
+                        .font(.system(size: 11.2, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Text(cameraGuard.capabilityNote)
+                        .font(.system(size: 8.8, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
                 Toggle(
-                    "Camera Guard (Off by Default)",
-                    isOn: Binding(
-                        get: { cameraGuard.isEnabled },
-                        set: { cameraGuard.setEnabled($0) }
-                    )
+                    "Camera Guard",
+                    isOn: Binding(get: { cameraGuard.isEnabled }, set: { cameraGuard.setEnabled($0) })
                 )
+                .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkPrimary)
-
-                Spacer(minLength: 4)
-
-                statusPill(
-                    text: cameraGuard.isCameraInUse ? "Active" : "Idle",
-                    tint: cameraGuard.isCameraInUse ? PremiumPalette.sage : PremiumPalette.inkSecondary
-                )
             }
-
-            Text(cameraGuard.capabilityNote)
-                .font(.system(size: 9, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkTertiary)
-                .lineLimit(2)
+            .padding(10)
+            .background { ObsidianCardSurface(tint: cameraGuard.isCameraInUse ? PremiumPalette.sage : nil, cornerRadius: 13) }
 
             HStack(spacing: 6) {
-                ToolActionButton(
-                    title: "Privacy Settings",
-                    symbol: "hand.raised.fill",
-                    tint: PremiumPalette.amber
-                ) {
+                ToolActionButton(title: "Privacy Settings", symbol: "hand.raised.fill", tint: PremiumPalette.amber) {
                     cameraGuard.openCameraPrivacySettings()
                 }
-                ToolActionButton(
-                    title: "Clear Log",
-                    symbol: "trash",
-                    tint: PremiumPalette.inkSecondary
-                ) {
+                ToolActionButton(title: "Clear Log", symbol: "trash", tint: PremiumPalette.inkSecondary) {
                     cameraGuard.clearLog()
                 }
             }
 
             if cameraGuard.events.isEmpty {
-                emptyPlaceholder(symbol: "camera.metering.none", text: "No camera activation events logged.")
+                emptyPlaceholder(symbol: "camera.metering.none", text: "No camera activation events recorded yet.")
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 4.5) {
                         ForEach(cameraGuard.events) { event in
-                            HStack(spacing: 6) {
+                            HStack(spacing: 7) {
                                 Circle()
                                     .fill(event.isActive ? PremiumPalette.sage : PremiumPalette.inkTertiary)
-                                    .frame(width: 5.5, height: 5.5)
+                                    .frame(width: 6, height: 6)
                                 Text(event.note)
-                                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                                    .font(.system(size: 10.2, weight: .medium, design: .rounded))
                                     .foregroundStyle(PremiumPalette.inkPrimary)
                                     .lineLimit(1)
                                 Spacer(minLength: 4)
@@ -1896,326 +2088,47 @@ private struct CameraGuardToolPane: View {
                                     .monospacedDigit()
                                     .foregroundStyle(PremiumPalette.inkTertiary)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4.5)
-                            .background { ObsidianCardSurface(cornerRadius: 8) }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
+                            .background { ObsidianCardSurface(cornerRadius: 9) }
                         }
                     }
                 }
-                .frame(maxHeight: 92)
+                .frame(maxHeight: 112)
             }
         }
     }
 }
 
-// MARK: - Closed-Notch Idle Animation
-
-private struct IdleAnimToolPane: View {
-    @ObservedObject var idleAnimation: IdleNotchAnimationStore
-    private let presetStyles: [IdleAnimationSpec.Style] = [.dot, .pulse, .orbit, .wave]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Capsule(style: .continuous)
-                        .fill(PremiumPalette.obsidianBottom)
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.6)
-                        )
-                    IdleNotchAnimationView(spec: idleAnimation.spec, isActive: true, size: 18)
-                }
-                .frame(width: 64, height: 32)
-
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(idleAnimation.spec.name)
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                        .lineLimit(1)
-                    Text("Style: \(idleAnimation.spec.style.rawValue) · \(String(format: "%.1fs", idleAnimation.spec.periodSeconds))")
-                        .font(.system(size: 9.5, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkSecondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(9)
-            .background { ObsidianCardSurface(cornerRadius: 12) }
-
-            HStack(spacing: 5) {
-                ForEach(presetStyles, id: \.self) { style in
-                    ToolPillButton(
-                        title: style.rawValue.capitalized,
-                        tint: PremiumPalette.pearl,
-                        isActive: idleAnimation.spec.style == style
-                    ) {
-                        let next = IdleAnimationSpec(
-                            name: "Calm \(style.rawValue.capitalized)",
-                            style: style,
-                            colorHex: idleAnimation.spec.colorHex,
-                            periodSeconds: style == .dot ? 3.2 : 2.6,
-                            dotCount: style == .wave ? 5 : (style == .orbit ? 3 : 1)
-                        )
-                        if let data = try? JSONEncoder().encode(next) {
-                            _ = idleAnimation.importJSON(data: data, fileName: "\(style.rawValue).json")
-                        }
-                    }
-                }
-            }
-
-            if let error = idleAnimation.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
-            }
-
-            HStack(spacing: 6) {
-                ToolActionButton(
-                    title: "Import JSON / Lottie…",
-                    symbol: "square.and.arrow.down",
-                    tint: PremiumPalette.pearl
-                ) {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [.json]
-                    panel.allowsMultipleSelection = false
-                    panel.canChooseDirectories = false
-                    if panel.runModal() == .OK, let url = panel.url {
-                        _ = idleAnimation.importFile(url: url)
-                    }
-                }
-
-                ToolActionButton(
-                    title: "Reset",
-                    symbol: "arrow.counterclockwise",
-                    tint: PremiumPalette.inkSecondary
-                ) {
-                    idleAnimation.reset()
-                }
-            }
-        }
-    }
-}
-
-// MARK: - System Pulse (Live CPU / RAM / Network)
-
-private struct SystemPulseToolPane: View {
-    @ObservedObject var systemPulse: SystemPulseController
-
-    var body: some View {
-        let latest = systemPulse.latest
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                pulseMetricCard(
-                    title: "CPU",
-                    value: latest.map { "\($0.cpuPercent)%" } ?? "—",
-                    tint: PremiumPalette.slateBlue
-                )
-                pulseMetricCard(
-                    title: "RAM",
-                    value: latest.map { "\($0.memoryPercent)%" } ?? "—",
-                    tint: PremiumPalette.sage
-                )
-            }
-
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(PremiumPalette.sage)
-                    Text(SystemPulseController.formatThroughput(bytesPerSec: latest?.rxBytesPerSec ?? 0))
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                }
-                Spacer(minLength: 4)
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(PremiumPalette.amber)
-                    Text(SystemPulseController.formatThroughput(bytesPerSec: latest?.txBytesPerSec ?? 0))
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background { ObsidianCardSurface(cornerRadius: 10) }
-
-            Canvas { context, size in
-                let samples = systemPulse.samples
-                guard samples.count >= 2 else { return }
-
-                let cpuPath = sparklinePath(
-                    values: samples.map { Double($0.cpuPercent) },
-                    in: size
-                )
-                let ramPath = sparklinePath(
-                    values: samples.map { Double($0.memoryPercent) },
-                    in: size
-                )
-
-                context.stroke(ramPath, with: .color(PremiumPalette.sage.opacity(0.75)), lineWidth: 1.4)
-                context.stroke(cpuPath, with: .color(PremiumPalette.slateBlue.opacity(0.95)), lineWidth: 1.6)
-            }
-            .frame(height: 50)
-            .padding(6)
-            .background { ObsidianCardSurface(cornerRadius: 10) }
-
-            HStack(spacing: 8) {
-                legendDot(color: PremiumPalette.slateBlue, label: "CPU")
-                legendDot(color: PremiumPalette.sage, label: "RAM")
-                Spacer(minLength: 0)
-                Text("Stops when closed (0% idle)")
-                    .font(.system(size: 8.5, design: .rounded))
-                    .foregroundStyle(PremiumPalette.inkTertiary)
-            }
-        }
-        .onAppear {
-            systemPulse.startMonitoring()
-        }
-        .onDisappear {
-            systemPulse.stop()
-        }
-    }
-
-    private func pulseMetricCard(title: String, value: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                .tracking(0.6)
-                .foregroundStyle(tint)
-            Text(value)
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(PremiumPalette.inkPrimary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background { ObsidianCardSurface(cornerRadius: 11) }
-    }
-
-    private func legendDot(color: Color, label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 5, height: 5)
-            Text(label)
-                .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkSecondary)
-        }
-    }
-
-    private func sparklinePath(values: [Double], in size: CGSize) -> Path {
-        var path = Path()
-        guard values.count >= 2 else { return path }
-        let stepX = size.width / CGFloat(values.count - 1)
-        for (index, raw) in values.enumerated() {
-            let clamped = min(100, max(0, raw)) / 100.0
-            let x = CGFloat(index) * stepX
-            let y = size.height - CGFloat(clamped) * size.height
-            if index == 0 {
-                path.move(to: CGPoint(x: x, y: y))
-            } else {
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
-        }
-        return path
-    }
-}
-
-// MARK: - One-Tap Screen Capture
-
-private struct ScreenCaptureToolPane: View {
-    @ObservedObject var screenCapture: ScreenCaptureController
-    let tray: DropTrayManager
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("SCREEN CAPTURE")
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .tracking(0.6)
-                    .foregroundStyle(PremiumPalette.inkTertiary)
-                Spacer()
-                if screenCapture.isCapturing {
-                    ProgressView().controlSize(.mini)
-                }
-            }
-
-            HStack(spacing: 6) {
-                ForEach(ScreenCaptureMode.allCases) { mode in
-                    Button {
-                        Task { _ = await screenCapture.capture(mode: mode, tray: tray) }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: mode.symbol)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(PremiumPalette.pearl)
-                            Text(mode.title)
-                                .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(PremiumPalette.inkPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background { ObsidianCardSurface(cornerRadius: 11) }
-                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(screenCapture.isCapturing)
-                    .focusEffectDisabled()
-                }
-            }
-
-            Text("Copies PNG to clipboard and stages it in File Tray.")
-                .font(.system(size: 9, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkTertiary)
-
-            if let error = screenCapture.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(PremiumPalette.rose)
-                    .lineLimit(2)
-            }
-
-            if let last = screenCapture.lastCapturedURL {
-                statusPill(text: last.lastPathComponent, tint: PremiumPalette.sage)
-            }
-        }
-    }
-}
-
-// MARK: - Quiet Hours & FaceTime
+// MARK: - 12. Quiet Hours & FaceTime
 
 private struct QuietHoursToolPane: View {
     @ObservedObject var quietHours: FocusQuietHoursController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Toggle(
-                    "Manual Quiet Mute",
-                    isOn: Binding(
-                        get: { quietHours.manualQuietMode },
-                        set: { quietHours.setManualQuietMode($0) }
+        VStack(alignment: .leading, spacing: 9) {
+            VStack(spacing: 8) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Manual Quiet Mute")
+                            .font(.system(size: 11.2, weight: .semibold, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkPrimary)
+                        Text("Pause transient dropdown alerts right now.")
+                            .font(.system(size: 9, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkTertiary)
+                    }
+                    Spacer()
+                    Toggle(
+                        "Manual Quiet Mute",
+                        isOn: Binding(get: { quietHours.manualQuietMode }, set: { quietHours.setManualQuietMode($0) })
                     )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkPrimary)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                }
 
-                Spacer(minLength: 4)
-                statusPill(
-                    text: quietHours.shouldSuppressAlert() ? "Quiet" : "Normal",
-                    tint: quietHours.shouldSuppressAlert() ? PremiumPalette.amber : PremiumPalette.sage
-                )
-            }
+                Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.5)
 
-            VStack(spacing: 6) {
                 Toggle(
                     "Scheduled Quiet Hours",
                     isOn: Binding(
@@ -2229,31 +2142,15 @@ private struct QuietHoursToolPane: View {
                 )
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .font(.system(size: 10.2, weight: .medium, design: .rounded))
                 .foregroundStyle(PremiumPalette.inkPrimary)
 
                 HStack(spacing: 6) {
-                    Text("Start")
-                        .font(.system(size: 9.5, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkSecondary)
-                    StepperButton(symbol: "minus") { shiftHour(isStart: true, delta: -1) }
-                    Text(String(format: "%02d:00", quietHours.schedule.startHour))
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                    StepperButton(symbol: "plus") { shiftHour(isStart: true, delta: 1) }
-
-                    Spacer(minLength: 2)
-
-                    Text("End")
-                        .font(.system(size: 9.5, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkSecondary)
-                    StepperButton(symbol: "minus") { shiftHour(isStart: false, delta: -1) }
-                    Text(String(format: "%02d:00", quietHours.schedule.endHour))
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(PremiumPalette.inkPrimary)
-                    StepperButton(symbol: "plus") { shiftHour(isStart: false, delta: 1) }
+                    hourPill(title: "START", hour: quietHours.schedule.startHour, onMinus: { shiftHour(isStart: true, delta: -1) }, onPlus: { shiftHour(isStart: true, delta: 1) })
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                    hourPill(title: "END", hour: quietHours.schedule.endHour, onMinus: { shiftHour(isStart: false, delta: -1) }, onPlus: { shiftHour(isStart: false, delta: 1) })
                 }
 
                 Toggle(
@@ -2269,44 +2166,55 @@ private struct QuietHoursToolPane: View {
                 )
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .font(.system(size: 9.8, weight: .medium, design: .rounded))
                 .foregroundStyle(PremiumPalette.inkSecondary)
             }
-            .padding(9)
-            .background { ObsidianCardSurface(cornerRadius: 11) }
+            .padding(11)
+            .background { ObsidianCardSurface(tint: quietHours.shouldSuppressAlert() ? PremiumPalette.amber : nil, cornerRadius: 14) }
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Image(systemName: "video.badge.waveform")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(quietHours.faceTimeRunning ? PremiumPalette.sage : PremiumPalette.inkSecondary)
                     Text("FaceTime")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(PremiumPalette.inkPrimary)
                     Spacer()
-                    statusPill(
-                        text: quietHours.faceTimeRunning ? "Running" : "Idle",
-                        tint: quietHours.faceTimeRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary
-                    )
+                    statusPill(text: quietHours.faceTimeRunning ? "Running" : "Idle", tint: quietHours.faceTimeRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary)
                 }
                 Text(quietHours.callIslandNote)
-                    .font(.system(size: 8.5, design: .rounded))
+                    .font(.system(size: 8.8, design: .rounded))
                     .foregroundStyle(PremiumPalette.inkTertiary)
                     .lineLimit(3)
-                ToolActionButton(
-                    title: "Open FaceTime",
-                    symbol: "arrow.up.forward.app",
-                    tint: PremiumPalette.pearl
-                ) {
+                ToolActionButton(title: "Open FaceTime", symbol: "arrow.up.forward.app", tint: PremiumPalette.pearl) {
                     quietHours.openFaceTime()
                 }
             }
-            .padding(9)
-            .background { ObsidianCardSurface(cornerRadius: 11) }
+            .padding(10)
+            .background { ObsidianCardSurface(cornerRadius: 13) }
         }
-        .onAppear {
-            quietHours.refreshFaceTimePresence()
+        .onAppear { quietHours.refreshFaceTimePresence() }
+    }
+
+    private func hourPill(title: String, hour: Int, onMinus: @escaping () -> Void, onPlus: @escaping () -> Void) -> some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                .tracking(0.6)
+                .foregroundStyle(PremiumPalette.inkTertiary)
+            HStack(spacing: 5) {
+                StepperButton(symbol: "minus", action: onMinus)
+                Text(String(format: "%02d:00", hour))
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                StepperButton(symbol: "plus", action: onPlus)
+            }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.035)))
     }
 
     private func shiftHour(isStart: Bool, delta: Int) {
@@ -2320,32 +2228,598 @@ private struct QuietHoursToolPane: View {
     }
 }
 
-// MARK: - Menu-Bar Icon Hiding
+// MARK: - 13. System Pulse Telemetry
 
-private struct MenuBarHideToolPane: View {
-    @ObservedObject var menuBarSeparator: MenuBarSeparatorController
+private struct SystemPulseToolPane: View {
+    @ObservedObject var systemPulse: SystemPulseController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Toggle(
-                    "Menu Bar Hide (Off by Default)",
-                    isOn: Binding(
-                        get: { menuBarSeparator.isEnabled },
-                        set: { menuBarSeparator.setEnabled($0) }
+        let latest = systemPulse.latest
+
+        VStack(alignment: .leading, spacing: 9) {
+            // Dual hero stat tiles
+            HStack(spacing: 7) {
+                heroMetricTile(title: "CPU LOAD", value: latest.map { "\($0.cpuPercent)%" } ?? "—", tint: PremiumPalette.slateBlue, fraction: Double(latest?.cpuPercent ?? 0) / 100.0)
+                heroMetricTile(title: "MEMORY", value: latest.map { "\($0.memoryPercent)%" } ?? "—", tint: PremiumPalette.sage, fraction: Double(latest?.memoryPercent ?? 0) / 100.0)
+            }
+
+            // Lush multi-line Canvas sparkline with subtle baseline gradient fill (zero .mask/.blur)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    legendDot(color: PremiumPalette.slateBlue, label: "CPU")
+                    legendDot(color: PremiumPalette.sage, label: "RAM")
+                    Spacer()
+                    Text("0% idle when closed")
+                        .font(.system(size: 8.5, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                }
+
+                Canvas { context, size in
+                    let samples = systemPulse.samples
+                    guard samples.count >= 2 else { return }
+                    let cpuValues = samples.map { Double($0.cpuPercent) }
+                    let ramValues = samples.map { Double($0.memoryPercent) }
+
+                    // Subtle horizontal gridlines
+                    for yFrac in [0.25, 0.5, 0.75] {
+                        var grid = Path()
+                        let y = size.height * CGFloat(yFrac)
+                        grid.move(to: CGPoint(x: 0, y: y))
+                        grid.addLine(to: CGPoint(x: size.width, y: y))
+                        context.stroke(grid, with: .color(Color.white.opacity(0.055)), lineWidth: 0.6)
+                    }
+
+                    let cpuFill = sparklineFillPath(values: cpuValues, in: size)
+                    context.fill(
+                        cpuFill,
+                        with: .linearGradient(
+                            Gradient(colors: [PremiumPalette.slateBlue.opacity(0.24), .clear]),
+                            startPoint: CGPoint(x: 0, y: 0),
+                            endPoint: CGPoint(x: 0, y: size.height)
+                        )
                     )
+
+                    let ramLine = sparklinePath(values: ramValues, in: size)
+                    let cpuLine = sparklinePath(values: cpuValues, in: size)
+                    context.stroke(ramLine, with: .color(PremiumPalette.sage.opacity(0.82)), lineWidth: 1.45)
+                    context.stroke(cpuLine, with: .color(PremiumPalette.slateBlue), lineWidth: 1.8)
+                }
+                .frame(height: 68)
+            }
+            .padding(10)
+            .background { ObsidianCardSurface(cornerRadius: 14) }
+
+            // Throughput cards
+            HStack(spacing: 7) {
+                throughputTile(symbol: "arrow.down", title: "DOWNLOAD", value: SystemPulseController.formatThroughput(bytesPerSec: latest?.rxBytesPerSec ?? 0), tint: PremiumPalette.sage)
+                throughputTile(symbol: "arrow.up", title: "UPLOAD", value: SystemPulseController.formatThroughput(bytesPerSec: latest?.txBytesPerSec ?? 0), tint: PremiumPalette.amber)
+            }
+        }
+        .onAppear { systemPulse.startMonitoring() }
+        .onDisappear { systemPulse.stop() }
+    }
+
+    private func heroMetricTile(title: String, value: String, tint: Color, fraction: Double) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 8.2, weight: .semibold, design: .rounded))
+                .tracking(0.65)
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.system(size: 21, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(PremiumPalette.inkPrimary)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous).fill(Color.white.opacity(0.08))
+                    Capsule(style: .continuous)
+                        .fill(tint)
+                        .frame(width: fraction <= 0 ? 0 : max(4, geo.size.width * CGFloat(min(1, fraction))))
+                }
+            }
+            .frame(height: 3.5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .background { ObsidianCardSurface(tint: tint, cornerRadius: 14) }
+    }
+
+    private func throughputTile(symbol: String, title: String, value: String, tint: Color) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                    .tracking(0.6)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Text(value)
+                    .font(.system(size: 10.8, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background { ObsidianCardSurface(cornerRadius: 12) }
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 5.5, height: 5.5)
+            Text(label)
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkSecondary)
+        }
+    }
+
+    private func sparklinePath(values: [Double], in size: CGSize) -> Path {
+        var path = Path()
+        guard values.count >= 2 else { return path }
+        let stepX = size.width / CGFloat(values.count - 1)
+        for (i, raw) in values.enumerated() {
+            let y = size.height - CGFloat(min(100, max(0, raw)) / 100.0) * size.height
+            let pt = CGPoint(x: CGFloat(i) * stepX, y: y)
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        return path
+    }
+
+    private func sparklineFillPath(values: [Double], in size: CGSize) -> Path {
+        var path = sparklinePath(values: values, in: size)
+        path.addLine(to: CGPoint(x: size.width, y: size.height))
+        path.addLine(to: CGPoint(x: 0, y: size.height))
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - 14. Keystroke HUD
+
+private struct KeystrokeHUDToolPane: View {
+    @ObservedObject var keystrokeHUD: KeystrokeHUDController
+
+    var body: some View {
+        let needsPermission = keystrokeHUD.permissionDenied || !AXIsProcessTrusted()
+
+        VStack(alignment: .leading, spacing: 9) {
+            // Machined keycap preview strip
+            VStack(spacing: 7) {
+                HStack(spacing: 6) {
+                    KeycapView(label: "⌘", large: true)
+                    KeycapView(label: "⇧", large: true)
+                    KeycapView(label: "K", large: true)
+                }
+                Text("Floating click-through keycaps for demos & screencasts.")
+                    .font(.system(size: 9.5, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkSecondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 10)
+            .background { ObsidianCardSurface(cornerRadius: 14) }
+
+            VStack(spacing: 7) {
+                Toggle(
+                    "Enable Keystroke HUD",
+                    isOn: Binding(get: { keystrokeHUD.isEnabled }, set: { keystrokeHUD.setEnabled($0) })
                 )
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(PremiumPalette.inkPrimary)
 
-                Spacer(minLength: 4)
-                statusPill(
-                    text: menuBarSeparator.isEnabled ? "On" : "Off",
-                    tint: menuBarSeparator.isEnabled ? PremiumPalette.sage : PremiumPalette.inkTertiary
-                )
+                Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.5)
+
+                Toggle("Show plain characters", isOn: $keystrokeHUD.showPlainCharacters)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 10.2, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkSecondary)
             }
+            .padding(10)
+            .background { ObsidianCardSurface(cornerRadius: 13) }
+
+            HStack(spacing: 7) {
+                Image(systemName: keystrokeHUD.isSecureInputActive ? "lock.fill" : "checkmark.shield.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(keystrokeHUD.isSecureInputActive ? PremiumPalette.amber : PremiumPalette.sage)
+                Text(
+                    keystrokeHUD.isSecureInputActive
+                        ? "Secure Input Active — keycaps paused"
+                        : "Auto-pauses inside password fields & sudo"
+                )
+                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkSecondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7.5)
+            .background { ObsidianCardSurface(tint: keystrokeHUD.isSecureInputActive ? PremiumPalette.amber : nil, cornerRadius: 11) }
+
+            if needsPermission {
+                ToolActionButton(title: "Open Accessibility Settings", symbol: "gearshape.fill", tint: PremiumPalette.amber) {
+                    keystrokeHUD.openAccessibilitySettings()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 15. Terminal PTY Console
+
+private struct TerminalToolPane: View {
+    @ObservedObject var terminal: NotchTerminalController
+    @State private var commandText = ""
+
+    var body: some View {
+        let shellName = URL(fileURLWithPath: terminal.currentShell).lastPathComponent
+
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 0) {
+                // Console chrome header
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(terminal.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary)
+                        .frame(width: 7, height: 7)
+                    Text(shellName)
+                        .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Spacer()
+                    if terminal.isRunning {
+                        microButton("Ctrl-C", tint: PremiumPalette.amber) { terminal.sendInterrupt() }
+                        microButton("Clear", tint: PremiumPalette.inkSecondary) { terminal.clearOutput() }
+                        microButton("Stop", tint: PremiumPalette.rose) { terminal.stop() }
+                    } else {
+                        microButton("Start", tint: PremiumPalette.sage) { terminal.start() }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.035))
+
+                Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.5)
+
+                // Dark Obsidian PTY output surface
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(terminal.outputText.isEmpty ? (terminal.isRunning ? "Session ready…" : "Tap Start to spawn an interactive PTY shell.") : terminal.outputText)
+                                .font(.system(size: 9.8, design: .monospaced))
+                                .foregroundStyle(terminal.outputText.isEmpty ? PremiumPalette.inkTertiary : PremiumPalette.inkPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                            Color.clear.frame(height: 1).id("terminal-end")
+                        }
+                        .padding(9)
+                    }
+                    .frame(height: 126)
+                    .onChange(of: terminal.outputText) { _, _ in
+                        proxy.scrollTo("terminal-end", anchor: .bottom)
+                    }
+                }
+
+                Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.5)
+
+                // Inline prompt
+                HStack(spacing: 6) {
+                    Text("$")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(terminal.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary)
+                    TextField("Run command…", text: $commandText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                        .disabled(!terminal.isRunning)
+                        .onSubmit {
+                            let cmd = commandText
+                            commandText = ""
+                            terminal.sendCommand(cmd)
+                        }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color(red: 0.020, green: 0.024, blue: 0.031))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.6)
+                    )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            if let error = terminal.lastError, !error.isEmpty {
+                errorCaption(error)
+            }
+        }
+    }
+
+    private func microButton(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 8.8, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(tint.opacity(0.14))
+                        .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.30), lineWidth: 0.5))
+                )
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
+}
+
+// MARK: - 16. AI Usage
+
+private struct AIToolPane: View {
+    @ObservedObject var aiUsage: AIUsageTracker
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("ON-DEVICE LOG TELEMETRY")
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .tracking(0.7)
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                Spacer()
+                Button {
+                    Task { await aiUsage.refresh() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if aiUsage.isRefreshing {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        Text("Scan Logs")
+                            .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(PremiumPalette.obsidianBottom)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule(style: .continuous).fill(PremiumPalette.pearl))
+                }
+                .buttonStyle(.plain)
+                .disabled(aiUsage.isRefreshing)
+                .focusEffectDisabled()
+            }
+
+            VStack(spacing: 6) {
+                ForEach(aiUsage.providers) { provider in
+                    providerCard(provider)
+                }
+            }
+        }
+    }
+
+    private func providerCard(_ provider: AIProviderUsage) -> some View {
+        let chip: (String, Color) = switch provider.status {
+        case .observedLocal: ("OBSERVED", PremiumPalette.sage)
+        case .detectedNoLogs: ("NO LOGS", PremiumPalette.amber)
+        case .notDetected: ("NOT DETECTED", PremiumPalette.inkTertiary)
+        }
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: provider.id.symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(chip.1)
+                    .frame(width: 16)
+                Text(provider.id.title)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                Spacer(minLength: 4)
+                statusPill(text: chip.0, tint: chip.1)
+            }
+
+            if case let .observedLocal(input, output, cacheRead, _, estCost) = provider.status {
+                HStack(spacing: 4.5) {
+                    kpiChip("In", compactTokens(input))
+                    kpiChip("Out", compactTokens(output))
+                    kpiChip("Cache", compactTokens(cacheRead))
+                    Spacer(minLength: 2)
+                    if let estCost {
+                        Text(String(format: "est. $%.2f", estCost))
+                            .font(.system(size: 9.2, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(PremiumPalette.amber)
+                    }
+                }
+            } else {
+                Text(provider.detailNote)
+                    .font(.system(size: 8.8, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkTertiary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background { ObsidianCardSurface(cornerRadius: 12) }
+    }
+
+    private func kpiChip(_ key: String, _ value: String) -> some View {
+        HStack(spacing: 2.5) {
+            Text(key)
+                .font(.system(size: 8, weight: .medium, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkTertiary)
+            Text(value)
+                .font(.system(size: 8.8, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(PremiumPalette.inkPrimary)
+        }
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 2)
+        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.05)))
+    }
+}
+
+// MARK: - 17. Local Developer API
+
+private struct DevAPIToolPane: View {
+    @ObservedObject var developerAPI: LocalDeveloperAPI
+    @State private var copiedCurl = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            VStack(spacing: 9) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill((developerAPI.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary).opacity(0.16))
+                        Circle()
+                            .fill(developerAPI.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary)
+                            .frame(width: 8, height: 8)
+                    }
+                    .frame(width: 24, height: 24)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("127.0.0.1:\(String(developerAPI.port))")
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(PremiumPalette.inkPrimary)
+                        Text("Loopback HTTP · constant-time Bearer auth")
+                            .font(.system(size: 9, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkTertiary)
+                    }
+                    Spacer()
+                    Toggle(
+                        "Local API",
+                        isOn: Binding(get: { developerAPI.isEnabled }, set: { developerAPI.setEnabled($0) })
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                }
+
+                Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.5)
+
+                HStack {
+                    Text("REQUESTS HANDLED")
+                        .font(.system(size: 8, weight: .semibold, design: .rounded))
+                        .tracking(0.65)
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                    Spacer()
+                    Text("\(developerAPI.requestCount)")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                }
+            }
+            .padding(11)
+            .background { ObsidianCardSurface(tint: developerAPI.isRunning ? PremiumPalette.sage : nil, cornerRadius: 14) }
+
+            if let error = developerAPI.lastError, !error.isEmpty {
+                errorCaption(error)
+            }
+
+            HStack(spacing: 6) {
+                ToolActionButton(
+                    title: copiedCurl ? "Copied curl" : "Copy curl",
+                    symbol: copiedCurl ? "checkmark" : "doc.on.doc",
+                    tint: copiedCurl ? PremiumPalette.sage : PremiumPalette.pearl,
+                    isProminent: true
+                ) {
+                    let cmd = """
+                    curl -sS -X POST http://127.0.0.1:\(developerAPI.port)/v1/notify -H "Authorization: Bearer \(developerAPI.bearerToken)" -H "Content-Type: application/json" -d '{"title":"Build Done","subtitle":"All checks passed","symbol":"checkmark.seal"}'
+                    """
+                    let board = NSPasteboard.general
+                    board.clearContents()
+                    if board.setString(cmd, forType: .string) {
+                        copiedCurl = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.4))
+                            copiedCurl = false
+                        }
+                    }
+                }
+
+                ToolActionButton(title: "Regenerate", symbol: "arrow.triangle.2.circlepath", tint: PremiumPalette.amber) {
+                    developerAPI.regenerateToken()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 18. Menu Bar Hide
+
+private struct MenuBarHideToolPane: View {
+    @ObservedObject var menuBarSeparator: MenuBarSeparatorController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Visual mini menu-bar diagram
+            VStack(spacing: 7) {
+                HStack(spacing: 6) {
+                    if !menuBarSeparator.iconsHidden {
+                        HStack(spacing: 5) {
+                            Image(systemName: "wifi")
+                            Image(systemName: "battery.100")
+                            Image(systemName: "cloud")
+                        }
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                    } else {
+                        Text("hidden")
+                            .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(PremiumPalette.inkTertiary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.white.opacity(0.05)))
+                    }
+                    Rectangle()
+                        .fill(PremiumPalette.pearl.opacity(0.5))
+                        .frame(width: 1.2, height: 14)
+                    Image(systemName: menuBarSeparator.iconsHidden ? "chevron.left" : "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(PremiumPalette.pearl)
+                    Spacer()
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                    Text("9:41")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(PremiumPalette.obsidianBottom.opacity(0.8))
+                        .overlay(Capsule(style: .continuous).strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.6))
+                )
+
+                Text("Hold ⌘ and drag icons left of the | divider.")
+                    .font(.system(size: 9.2, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkSecondary)
+            }
+            .padding(11)
+            .background { ObsidianCardSurface(cornerRadius: 14) }
+
+            HStack {
+                Text("Enable Separator")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                Spacer()
+                Toggle(
+                    "Enable Separator",
+                    isOn: Binding(get: { menuBarSeparator.isEnabled }, set: { menuBarSeparator.setEnabled($0) })
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background { ObsidianCardSurface(cornerRadius: 12) }
 
             if menuBarSeparator.isEnabled {
                 ToolActionButton(
@@ -2357,32 +2831,158 @@ private struct MenuBarHideToolPane: View {
                     menuBarSeparator.toggleHidden()
                 }
             }
-
-            Text("Hold ⌘ and drag menu-bar icons to the left of the vertical | separator, then tap Hide to collapse them cleanly.")
-                .font(.system(size: 9.5, design: .rounded))
-                .foregroundStyle(PremiumPalette.inkSecondary)
-                .lineLimit(3)
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background { ObsidianCardSurface(cornerRadius: 11) }
         }
     }
+}
+
+// MARK: - 19. Idle Animation Stage
+
+private struct IdleAnimToolPane: View {
+    @ObservedObject var idleAnimation: IdleNotchAnimationStore
+    private let presetStyles: [IdleAnimationSpec.Style] = [.dot, .pulse, .orbit, .wave]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            // Centered resting-notch live preview stage
+            VStack(spacing: 9) {
+                ZStack {
+                    Capsule(style: .continuous)
+                        .fill(Color.black)
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
+                        )
+                    IdleNotchAnimationView(spec: idleAnimation.spec, isActive: true, size: 18)
+                }
+                .frame(width: 96, height: 34)
+
+                VStack(spacing: 1.5) {
+                    Text(idleAnimation.spec.name)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                    Text("\(idleAnimation.spec.style.rawValue.capitalized) · \(String(format: "%.1fs cycle", idleAnimation.spec.periodSeconds))")
+                        .font(.system(size: 9.2, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background { ObsidianCardSurface(tint: PremiumPalette.champagne, cornerRadius: 15) }
+
+            HStack(spacing: 6) {
+                ForEach(presetStyles, id: \.self) { style in
+                    let active = idleAnimation.spec.style == style
+                    Button {
+                        let next = IdleAnimationSpec(
+                            name: "Calm \(style.rawValue.capitalized)",
+                            style: style,
+                            colorHex: idleAnimation.spec.colorHex,
+                            periodSeconds: style == .dot ? 3.2 : 2.6,
+                            dotCount: style == .wave ? 5 : (style == .orbit ? 3 : 1)
+                        )
+                        if let data = try? JSONEncoder().encode(next) {
+                            _ = idleAnimation.importJSON(data: data, fileName: "\(style.rawValue).json")
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            IdleNotchAnimationView(
+                                spec: IdleAnimationSpec(name: style.rawValue, style: style, colorHex: idleAnimation.spec.colorHex, periodSeconds: 2.6, dotCount: style == .wave ? 5 : 3),
+                                isActive: false,
+                                size: 13
+                            )
+                            Text(style.rawValue.capitalized)
+                                .font(.system(size: 9.2, weight: active ? .semibold : .medium, design: .rounded))
+                                .foregroundStyle(active ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background {
+                            ObsidianCardSurface(tint: active ? PremiumPalette.champagne : nil, elevated: active, cornerRadius: 11)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+
+            if let error = idleAnimation.lastError, !error.isEmpty {
+                errorCaption(error)
+            }
+
+            HStack(spacing: 6) {
+                ToolActionButton(title: "Import JSON / Lottie…", symbol: "square.and.arrow.down", tint: PremiumPalette.pearl, isProminent: true) {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.json]
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        _ = idleAnimation.importFile(url: url)
+                    }
+                }
+                ToolActionButton(title: "Reset", symbol: "arrow.counterclockwise", tint: PremiumPalette.inkSecondary) {
+                    idleAnimation.reset()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Shared Obsidian Titanium Components
+
+private func compactTokens(_ count: Int) -> String {
+    if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000.0) }
+    if count >= 1_000 { return String(format: "%.1fk", Double(count) / 1_000.0) }
+    return "\(count)"
 }
 
 private func statusPill(text: String, tint: Color) -> some View {
     Text(text)
         .font(.system(size: 8.5, weight: .semibold, design: .rounded))
         .foregroundStyle(tint)
-        .padding(.horizontal, 6.5)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.8)
         .background(
             Capsule(style: .continuous)
                 .fill(tint.opacity(0.12))
                 .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
         )
+        .lineLimit(1)
 }
 
-// MARK: - Shared Obsidian Titanium Controls
+private func errorCaption(_ text: String) -> some View {
+    Text(text)
+        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+        .foregroundStyle(PremiumPalette.rose)
+        .lineLimit(2)
+}
+
+@MainActor
+private func onboardingCard(symbol: String, tint: Color, title: String, detail: String, actionTitle: String, action: @escaping () -> Void) -> some View {
+    VStack(spacing: 10) {
+        ZStack {
+            Circle().fill(tint.opacity(0.14))
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(tint)
+        }
+        .frame(width: 48, height: 48)
+
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+            Text(detail)
+                .font(.system(size: 10, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkSecondary)
+                .multilineTextAlignment(.center)
+        }
+
+        ToolActionButton(title: actionTitle, symbol: "checkmark", tint: PremiumPalette.pearl, isProminent: true, action: action)
+    }
+    .frame(maxWidth: .infinity)
+    .padding(14)
+    .background { ObsidianCardSurface(tint: tint, cornerRadius: 15) }
+}
 
 private func emptyPlaceholder(symbol: String, text: String) -> some View {
     HStack(spacing: 8) {
@@ -2398,37 +2998,57 @@ private func emptyPlaceholder(symbol: String, text: String) -> some View {
     .background { ObsidianCardSurface(cornerRadius: 12) }
 }
 
+private struct KeycapView: View {
+    let label: String
+    var large: Bool = false
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: large ? 15 : 10, weight: .semibold, design: .rounded))
+            .foregroundStyle(PremiumPalette.inkPrimary)
+            .frame(minWidth: large ? 36 : 22, minHeight: large ? 34 : 20)
+            .background(
+                RoundedRectangle(cornerRadius: large ? 8 : 5, style: .continuous)
+                    .fill(PremiumPalette.cardElevated)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: large ? 8 : 5, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.28), Color.white.opacity(0.08)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.7
+                            )
+                    )
+            )
+    }
+}
+
 private struct ToolPillButton: View {
     let title: String
-    var subtitle: String? = nil
     let tint: Color
     let isActive: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 0) {
-                Text(title)
-                    .font(.system(size: 10, weight: isActive ? .semibold : .medium, design: .rounded))
-                    .foregroundStyle(isActive ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
-                    .lineLimit(1)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 8.5, design: .rounded))
-                        .foregroundStyle(PremiumPalette.inkTertiary)
-                }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isActive ? tint.opacity(0.20) : PremiumPalette.cardRecessed)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(isActive ? tint.opacity(0.45) : PremiumPalette.cardStroke, lineWidth: 0.55)
-                    )
-            )
-            .contentShape(Capsule(style: .continuous))
+            Text(title)
+                .font(.system(size: 10, weight: isActive ? .semibold : .medium, design: .rounded))
+                .foregroundStyle(isActive ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isActive ? tint.opacity(0.20) : PremiumPalette.cardRecessed)
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(isActive ? tint.opacity(0.45) : PremiumPalette.cardStroke, lineWidth: 0.55)
+                        )
+                )
+                .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -2444,24 +3064,24 @@ private struct ToolActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 5.5) {
                 Image(systemName: symbol)
                     .font(.system(size: 10, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 10.8, weight: .semibold, design: .rounded))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
             .foregroundStyle(isProminent ? PremiumPalette.obsidianBottom : tint)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 10)
             .background(
                 Capsule(style: .continuous)
                     .fill(isProminent ? tint : PremiumPalette.cardRecessed)
                     .overlay(
                         Capsule(style: .continuous)
-                            .strokeBorder(isProminent ? tint.opacity(0.8) : PremiumPalette.cardStroke, lineWidth: 0.55)
+                            .strokeBorder(isProminent ? tint.opacity(0.85) : PremiumPalette.cardStroke, lineWidth: 0.55)
                     )
             )
             .contentShape(Capsule(style: .continuous))
@@ -2471,27 +3091,25 @@ private struct ToolActionButton: View {
     }
 }
 
-private struct IconSquareButton: View {
+private struct IconCircleButton: View {
     let symbol: String
     let tint: Color
+    var size: CGFloat = 28
     let help: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: size * 0.36, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
+                .frame(width: size, height: size)
                 .background(
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    Circle()
                         .fill(PremiumPalette.cardRecessed)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.5)
-                        )
+                        .overlay(Circle().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.5))
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
@@ -2507,7 +3125,7 @@ private struct StepperButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 8.8, weight: .bold))
                 .foregroundStyle(PremiumPalette.inkPrimary)
                 .frame(width: 19, height: 19)
                 .background(

@@ -1349,13 +1349,6 @@ final class NotchOverlayHost: ActivityHost {
                       let panel = self.expandedPanel,
                       let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
                 self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
-            },
-            onResize: { [weak self] width, height in
-                guard let self, let panel = self.expandedPanel,
-                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
-                self.model.workspace.setPanelWidth(Double(width))
-                self.model.workspace.setPanelHeight(Double(height))
-                self.updateExpandedPanelFrame(panel: panel, on: display)
             }
         )
         panel.contentView = NSHostingView(rootView: AnyView(root))
@@ -1435,9 +1428,6 @@ private struct ResizableExpandedPanelView: View {
     let onCloseHost: () -> Void
     let onToggleAppsDock: () -> Void
     let onIdealHeightChange: (CGFloat) -> Void
-    let onResize: (CGFloat, CGFloat) -> Void
-
-    @State private var dragStartSize: CGSize?
 
     init(
         model: ActivityModel,
@@ -1446,8 +1436,7 @@ private struct ResizableExpandedPanelView: View {
         pinTray: @escaping () -> Void,
         onCloseHost: @escaping () -> Void,
         onToggleAppsDock: @escaping () -> Void,
-        onIdealHeightChange: @escaping (CGFloat) -> Void,
-        onResize: @escaping (CGFloat, CGFloat) -> Void
+        onIdealHeightChange: @escaping (CGFloat) -> Void
     ) {
         self.model = model
         self.workspace = model.workspace
@@ -1457,7 +1446,6 @@ private struct ResizableExpandedPanelView: View {
         self.onCloseHost = onCloseHost
         self.onToggleAppsDock = onToggleAppsDock
         self.onIdealHeightChange = onIdealHeightChange
-        self.onResize = onResize
     }
 
     var body: some View {
@@ -1473,39 +1461,12 @@ private struct ResizableExpandedPanelView: View {
             onToggleAppsDock: onToggleAppsDock,
             onIdealHeightChange: onIdealHeightChange
         )
-            .frame(width: width)
-            .frame(minHeight: minHeight, alignment: .top)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .frame(width: width)
+        .frame(minHeight: minHeight, alignment: .top)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .opacity(revealState.isRevealed ? 1 : 0)
         .scaleEffect(x: revealState.isRevealed ? 1 : 0.91, y: revealState.isRevealed ? 1 : 0.85, anchor: .top)
         .offset(y: revealState.isRevealed ? 0 : -8)
-        .overlay(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(.clear)
-                    .frame(width: 22, height: 22)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.32))
-                            .padding(6)
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 2)
-                            .onChanged { value in
-                                let base = dragStartSize ?? CGSize(width: workspace.panelWidth, height: workspace.panelHeight)
-                                if dragStartSize == nil { dragStartSize = base }
-                                let nextWidth = base.width + value.translation.width
-                                let nextHeight = base.height + value.translation.height
-                                onResize(nextWidth, nextHeight)
-                            }
-                            .onEnded { _ in
-                                dragStartSize = nil
-                            }
-                    )
-                    .help("Drag to resize panel")
-                    .accessibilityLabel("Resize panel")
-            }
     }
 }
 
