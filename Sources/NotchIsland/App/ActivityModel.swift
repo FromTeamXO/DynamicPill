@@ -80,8 +80,13 @@ final class ActivityModel: ObservableObject {
     let windowSnapper: WindowSnapper
     let aiUsage: AIUsageTracker
     let developerAPI: LocalDeveloperAPI
+    let reminders: RemindersController
+    let keystrokeHUD: KeystrokeHUDController
+    let terminal: NotchTerminalController
+    let cameraGuard: CameraGuardController
+    let idleAnimation: IdleNotchAnimationStore
     var isAnyToolPresented: Bool {
-        teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen
+        teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen || terminal.isRunning || keystrokeHUD.isEnabled
     }
     @Published private(set) var compact = PillState()
     @Published var selectedTab: ActivityTab = .music
@@ -133,6 +138,11 @@ final class ActivityModel: ObservableObject {
             self.windowSnapper = WindowSnapper()
             self.aiUsage = AIUsageTracker(homeDirectory: testDir.appendingPathComponent("home", isDirectory: true))
             self.developerAPI = LocalDeveloperAPI(defaults: nil)
+            self.reminders = RemindersController(defaults: nil, autoReadSystemStatus: false)
+            self.keystrokeHUD = KeystrokeHUDController(defaults: nil, installMonitors: false)
+            self.terminal = NotchTerminalController()
+            self.cameraGuard = CameraGuardController(defaults: nil)
+            self.idleAnimation = IdleNotchAnimationStore(defaults: nil)
         } else {
             self.teleprompter = TeleprompterController()
             self.focusTimer = FocusTimerController()
@@ -144,6 +154,11 @@ final class ActivityModel: ObservableObject {
             self.windowSnapper = WindowSnapper()
             self.aiUsage = AIUsageTracker()
             self.developerAPI = LocalDeveloperAPI(defaults: defaults)
+            self.reminders = RemindersController(defaults: defaults)
+            self.keystrokeHUD = KeystrokeHUDController(defaults: defaults)
+            self.terminal = NotchTerminalController()
+            self.cameraGuard = CameraGuardController(defaults: defaults)
+            self.idleAnimation = IdleNotchAnimationStore(defaults: defaults)
         }
         let trayRef = self.tray
         var screenshotNotifier: (@MainActor (URL) -> Void)?
@@ -284,6 +299,21 @@ final class ActivityModel: ObservableObject {
         if defaults != nil && developerAPI.isEnabled {
             developerAPI.start()
         }
+        meetingKit.$isCameraActive
+            .removeDuplicates()
+            .sink { [weak self] active in
+                self?.cameraGuard.ingestCameraState(isActive: active)
+            }
+            .store(in: &cancellables)
+        cameraGuard.onCameraStateChange = { [weak self] active in
+            guard active else { return }
+            self?.showBriefNotice(
+                "Camera active",
+                symbol: "camera.fill",
+                color: PremiumPalette.sage,
+                seconds: 3.0
+            )
+        }
         syncWorkspaceSettings()
         syncM3Settings()
         refresh()
@@ -335,6 +365,8 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        keystrokeHUD.stop()
+        terminal.stop()
         cameraMirror.close()
         developerAPI.stop()
         cleaningLock.unlock()

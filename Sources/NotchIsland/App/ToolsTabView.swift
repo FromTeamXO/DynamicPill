@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum ToolSection: String, CaseIterable, Identifiable {
     case focus
@@ -13,6 +14,11 @@ enum ToolSection: String, CaseIterable, Identifiable {
     case snap
     case ai
     case api
+    case remind
+    case shell
+    case keys
+    case cameraGuard
+    case idle
 
     var id: String { rawValue }
 
@@ -28,11 +34,17 @@ enum ToolSection: String, CaseIterable, Identifiable {
         case .snap: "Snap"
         case .ai: "AI"
         case .api: "API"
+        case .remind: "Remind"
+        case .shell: "Shell"
+        case .keys: "Keys"
+        case .cameraGuard: "Guard"
+        case .idle: "Idle"
         }
     }
 
-    static let topRow: [ToolSection] = [.focus, .notes, .prompter, .shortcuts, .lock]
-    static let bottomRow: [ToolSection] = [.calendar, .mirror, .snap, .ai, .api]
+    static let row1: [ToolSection] = [.focus, .notes, .prompter, .shortcuts, .lock]
+    static let row2: [ToolSection] = [.calendar, .mirror, .snap, .ai, .api]
+    static let row3: [ToolSection] = [.remind, .shell, .keys, .cameraGuard, .idle]
 }
 
 struct ToolsTabView: View {
@@ -66,6 +78,16 @@ struct ToolsTabView: View {
                     AIToolPane(aiUsage: model.aiUsage)
                 case .api:
                     DevAPIToolPane(developerAPI: model.developerAPI)
+                case .remind:
+                    RemindersToolPane(reminders: model.reminders)
+                case .shell:
+                    TerminalToolPane(terminal: model.terminal)
+                case .keys:
+                    KeystrokeHUDToolPane(keystrokeHUD: model.keystrokeHUD)
+                case .cameraGuard:
+                    CameraGuardToolPane(cameraGuard: model.cameraGuard)
+                case .idle:
+                    IdleAnimToolPane(idleAnimation: model.idleAnimation)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -74,8 +96,9 @@ struct ToolsTabView: View {
 
     private var sectionPicker: some View {
         VStack(spacing: 2) {
-            pickerRow(ToolSection.topRow)
-            pickerRow(ToolSection.bottomRow)
+            pickerRow(ToolSection.row1)
+            pickerRow(ToolSection.row2)
+            pickerRow(ToolSection.row3)
         }
         .padding(3)
         .background(
@@ -1445,6 +1468,478 @@ private struct DevAPIToolPane: View {
             }
         }
     }
+}
+
+// MARK: - Apple Reminders Quick Capture & Due List
+
+private struct RemindersToolPane: View {
+    @ObservedObject var reminders: RemindersController
+    @State private var draftTitle = ""
+
+    var body: some View {
+        let now = Date()
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Reminders",
+                    isOn: Binding(
+                        get: { reminders.isEnabled },
+                        set: { reminders.setEnabled($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                Spacer(minLength: 4)
+
+                accessChip
+            }
+
+            if reminders.accessState == .denied {
+                ToolActionButton(
+                    title: "Open Reminders Settings",
+                    symbol: "gearshape.fill",
+                    tint: PremiumPalette.amber
+                ) {
+                    reminders.openRemindersSettings()
+                }
+            }
+
+            if reminders.isEnabled && reminders.accessState == .authorized {
+                HStack(spacing: 5) {
+                    TextField("Quick add reminder…", text: $draftTitle)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background { ObsidianCardSurface(cornerRadius: 8) }
+                        .onSubmit(submitDraft)
+
+                    Button(action: submitDraft) {
+                        Text("Add")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(PremiumPalette.obsidianBottom)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Capsule(style: .continuous).fill(PremiumPalette.pearl))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .focusEffectDisabled()
+
+                    IconSquareButton(
+                        symbol: "arrow.clockwise",
+                        tint: PremiumPalette.inkSecondary,
+                        help: "Refresh Reminders"
+                    ) {
+                        reminders.refresh()
+                    }
+                }
+            }
+
+            if let error = reminders.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .lineLimit(2)
+            }
+
+            if !reminders.isEnabled {
+                emptyPlaceholder(symbol: "checklist", text: "Enable Reminders to capture and view due tasks.")
+            } else if reminders.accessState != .authorized {
+                emptyPlaceholder(symbol: "lock.shield", text: "Grant Reminders access to load your list.")
+            } else if reminders.reminders.isEmpty {
+                emptyPlaceholder(symbol: "checkmark.circle", text: "No upcoming reminders due in the next 7 days.")
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(reminders.reminders) { item in
+                            HStack(spacing: 7) {
+                                Button {
+                                    Task { await reminders.toggleComplete(id: item.id) }
+                                } label: {
+                                    Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(item.isCompleted ? PremiumPalette.sage : PremiumPalette.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
+                                .focusEffectDisabled()
+
+                                Text(item.title)
+                                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(item.isCompleted ? PremiumPalette.inkTertiary : PremiumPalette.inkPrimary)
+                                    .strikethrough(item.isCompleted)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 4)
+
+                                if let due = item.dueLabel(now: now) {
+                                    Text(due)
+                                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(due == "Overdue" ? PremiumPalette.rose : PremiumPalette.amber)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background { ObsidianCardSurface(cornerRadius: 9) }
+                        }
+                    }
+                }
+                .frame(maxHeight: 118)
+            }
+        }
+    }
+
+    private func submitDraft() {
+        let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        draftTitle = ""
+        Task { _ = await reminders.addReminder(title: trimmed) }
+    }
+
+    private var accessChip: some View {
+        let (text, tint): (String, Color) = switch reminders.accessState {
+        case .authorized: ("Allowed", PremiumPalette.sage)
+        case .denied: ("Denied", PremiumPalette.rose)
+        case .notDetermined: ("Opt-In", PremiumPalette.inkSecondary)
+        }
+        return statusPill(text: text, tint: tint)
+    }
+}
+
+// MARK: - Notch Terminal (Real PTY Shell)
+
+private struct TerminalToolPane: View {
+    @ObservedObject var terminal: NotchTerminalController
+    @State private var commandText = ""
+
+    var body: some View {
+        let shellName = URL(fileURLWithPath: terminal.currentShell).lastPathComponent
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                statusPill(text: shellName, tint: terminal.isRunning ? PremiumPalette.sage : PremiumPalette.inkSecondary)
+                Spacer(minLength: 4)
+                if terminal.isRunning {
+                    ToolPillButton(title: "Ctrl-C", tint: PremiumPalette.amber, isActive: false) {
+                        terminal.sendInterrupt()
+                    }
+                    ToolPillButton(title: "Clear", tint: PremiumPalette.inkSecondary, isActive: false) {
+                        terminal.clearOutput()
+                    }
+                    ToolPillButton(title: "Stop", tint: PremiumPalette.rose, isActive: true) {
+                        terminal.stop()
+                    }
+                } else {
+                    ToolPillButton(title: "Start Shell", tint: PremiumPalette.pearl, isActive: true) {
+                        terminal.start()
+                    }
+                }
+            }
+
+            if let error = terminal.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .lineLimit(2)
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(terminal.outputText.isEmpty ? (terminal.isRunning ? "Session ready…" : "Tap Start Shell to open an interactive PTY.") : terminal.outputText)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(terminal.outputText.isEmpty ? PremiumPalette.inkTertiary : PremiumPalette.inkPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                        Color.clear
+                            .frame(height: 1)
+                            .id("terminal-end")
+                    }
+                    .padding(7)
+                }
+                .frame(height: 98)
+                .background { ObsidianCardSurface(cornerRadius: 10) }
+                .onChange(of: terminal.outputText) { _, _ in
+                    proxy.scrollTo("terminal-end", anchor: .bottom)
+                }
+            }
+
+            HStack(spacing: 5) {
+                Text("$")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(terminal.isRunning ? PremiumPalette.sage : PremiumPalette.inkTertiary)
+                TextField("Run command…", text: $commandText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
+                    .disabled(!terminal.isRunning)
+                    .onSubmit {
+                        let cmd = commandText
+                        commandText = ""
+                        terminal.sendCommand(cmd)
+                    }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background { ObsidianCardSurface(cornerRadius: 8) }
+        }
+    }
+}
+
+// MARK: - Keystroke HUD
+
+private struct KeystrokeHUDToolPane: View {
+    @ObservedObject var keystrokeHUD: KeystrokeHUDController
+
+    var body: some View {
+        let needsPermission = keystrokeHUD.permissionDenied || !AXIsProcessTrusted()
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Keystroke HUD (Off by Default)",
+                    isOn: Binding(
+                        get: { keystrokeHUD.isEnabled },
+                        set: { keystrokeHUD.setEnabled($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                Spacer(minLength: 4)
+
+                statusPill(
+                    text: needsPermission ? "AX Needed" : "Ready",
+                    tint: needsPermission ? PremiumPalette.amber : PremiumPalette.sage
+                )
+            }
+
+            HStack(spacing: 6) {
+                Toggle(
+                    "Show plain characters",
+                    isOn: $keystrokeHUD.showPlainCharacters
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkSecondary)
+
+                Spacer(minLength: 4)
+
+                if keystrokeHUD.isSecureInputActive {
+                    statusPill(text: "Secure Input Active", tint: PremiumPalette.amber)
+                }
+            }
+            .padding(9)
+            .background { ObsidianCardSurface(cornerRadius: 11) }
+
+            Text("Automatically pauses and clears keycaps inside password fields and sudo prompts.")
+                .font(.system(size: 9.5, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkTertiary)
+                .lineLimit(2)
+
+            if needsPermission {
+                ToolActionButton(
+                    title: "Open Accessibility Settings",
+                    symbol: "gearshape.fill",
+                    tint: PremiumPalette.amber
+                ) {
+                    keystrokeHUD.openAccessibilitySettings()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Camera Guard
+
+private struct CameraGuardToolPane: View {
+    @ObservedObject var cameraGuard: CameraGuardController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Camera Guard (Off by Default)",
+                    isOn: Binding(
+                        get: { cameraGuard.isEnabled },
+                        set: { cameraGuard.setEnabled($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkPrimary)
+
+                Spacer(minLength: 4)
+
+                statusPill(
+                    text: cameraGuard.isCameraInUse ? "Active" : "Idle",
+                    tint: cameraGuard.isCameraInUse ? PremiumPalette.sage : PremiumPalette.inkSecondary
+                )
+            }
+
+            Text(cameraGuard.capabilityNote)
+                .font(.system(size: 9, design: .rounded))
+                .foregroundStyle(PremiumPalette.inkTertiary)
+                .lineLimit(2)
+
+            HStack(spacing: 6) {
+                ToolActionButton(
+                    title: "Privacy Settings",
+                    symbol: "hand.raised.fill",
+                    tint: PremiumPalette.amber
+                ) {
+                    cameraGuard.openCameraPrivacySettings()
+                }
+                ToolActionButton(
+                    title: "Clear Log",
+                    symbol: "trash",
+                    tint: PremiumPalette.inkSecondary
+                ) {
+                    cameraGuard.clearLog()
+                }
+            }
+
+            if cameraGuard.events.isEmpty {
+                emptyPlaceholder(symbol: "camera.metering.none", text: "No camera activation events logged.")
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(cameraGuard.events) { event in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(event.isActive ? PremiumPalette.sage : PremiumPalette.inkTertiary)
+                                    .frame(width: 5.5, height: 5.5)
+                                Text(event.note)
+                                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                                    .foregroundStyle(PremiumPalette.inkPrimary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(event.timestamp, format: .dateTime.hour().minute().second())
+                                    .font(.system(size: 9, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(PremiumPalette.inkTertiary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background { ObsidianCardSurface(cornerRadius: 8) }
+                        }
+                    }
+                }
+                .frame(maxHeight: 92)
+            }
+        }
+    }
+}
+
+// MARK: - Closed-Notch Idle Animation
+
+private struct IdleAnimToolPane: View {
+    @ObservedObject var idleAnimation: IdleNotchAnimationStore
+    private let presetStyles: [IdleAnimationSpec.Style] = [.dot, .pulse, .orbit, .wave]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Capsule(style: .continuous)
+                        .fill(PremiumPalette.obsidianBottom)
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.6)
+                        )
+                    IdleNotchAnimationView(spec: idleAnimation.spec, isActive: true, size: 18)
+                }
+                .frame(width: 64, height: 32)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(idleAnimation.spec.name)
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                        .lineLimit(1)
+                    Text("Style: \(idleAnimation.spec.style.rawValue) · \(String(format: "%.1fs", idleAnimation.spec.periodSeconds))")
+                        .font(.system(size: 9.5, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(9)
+            .background { ObsidianCardSurface(cornerRadius: 12) }
+
+            HStack(spacing: 5) {
+                ForEach(presetStyles, id: \.self) { style in
+                    ToolPillButton(
+                        title: style.rawValue.capitalized,
+                        tint: PremiumPalette.pearl,
+                        isActive: idleAnimation.spec.style == style
+                    ) {
+                        let next = IdleAnimationSpec(
+                            name: "Calm \(style.rawValue.capitalized)",
+                            style: style,
+                            colorHex: idleAnimation.spec.colorHex,
+                            periodSeconds: style == .dot ? 3.2 : 2.6,
+                            dotCount: style == .wave ? 5 : (style == .orbit ? 3 : 1)
+                        )
+                        if let data = try? JSONEncoder().encode(next) {
+                            _ = idleAnimation.importJSON(data: data, fileName: "\(style.rawValue).json")
+                        }
+                    }
+                }
+            }
+
+            if let error = idleAnimation.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(PremiumPalette.rose)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 6) {
+                ToolActionButton(
+                    title: "Import JSON / Lottie…",
+                    symbol: "square.and.arrow.down",
+                    tint: PremiumPalette.pearl
+                ) {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.json]
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        _ = idleAnimation.importFile(url: url)
+                    }
+                }
+
+                ToolActionButton(
+                    title: "Reset",
+                    symbol: "arrow.counterclockwise",
+                    tint: PremiumPalette.inkSecondary
+                ) {
+                    idleAnimation.reset()
+                }
+            }
+        }
+    }
+}
+
+private func statusPill(text: String, tint: Color) -> some View {
+    Text(text)
+        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+        .foregroundStyle(tint)
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(tint.opacity(0.12))
+                .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
+        )
 }
 
 // MARK: - Shared Obsidian Titanium Controls

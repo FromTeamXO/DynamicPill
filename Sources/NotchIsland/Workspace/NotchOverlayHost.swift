@@ -67,6 +67,7 @@ final class NotchOverlayHost: ActivityHost {
     private let appsDock = PinnedAppsSideDockController()
     private let teleprompterOverlay = TeleprompterOverlayController()
     private let cameraMirrorOverlay = CameraMirrorOverlayController()
+    private let keystrokeOverlay = KeystrokeHUDOverlayController()
     private let revealState = ExpandedRevealState()
     private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
@@ -109,6 +110,7 @@ final class NotchOverlayHost: ActivityHost {
         syncVisualizerTimer()
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
     }
 
     func stop() {
@@ -130,7 +132,10 @@ final class NotchOverlayHost: ActivityHost {
         appsDock.hide()
         teleprompterOverlay.hide()
         cameraMirrorOverlay.hide()
+        keystrokeOverlay.hide()
         model.cameraMirror.close()
+        model.keystrokeHUD.stop()
+        model.terminal.stop()
         model.developerAPI.stop()
         model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
@@ -425,7 +430,10 @@ final class NotchOverlayHost: ActivityHost {
             appsDock.hide()
             teleprompterOverlay.hide()
             cameraMirrorOverlay.hide()
+            keystrokeOverlay.hide()
             model.cameraMirror.close()
+            model.keystrokeHUD.stop()
+            model.terminal.stop()
             model.developerAPI.stop()
             model.cleaningLock.unlock()
             revealState.isAppsDockOpen = false
@@ -439,6 +447,7 @@ final class NotchOverlayHost: ActivityHost {
             syncBluetoothAlert()
             syncTeleprompterOverlay()
             syncCameraMirrorOverlay()
+            syncKeystrokeHUDOverlay()
             if model.developerAPI.isEnabled {
                 model.developerAPI.start()
             }
@@ -585,6 +594,21 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncCameraMirrorOverlay() }
             .store(in: &cancellables)
+
+        model.keystrokeHUD.$recentKeys
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
+            .store(in: &cancellables)
+        model.keystrokeHUD.$isEnabled
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
+            .store(in: &cancellables)
+        model.keystrokeHUD.$isSecureInputActive
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
+            .store(in: &cancellables)
     }
 
     private func syncTeleprompterOverlay() {
@@ -617,6 +641,21 @@ final class NotchOverlayHost: ActivityHost {
         let anchor = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
         cameraMirrorOverlay.update(controller: model.cameraMirror, on: screen, capsuleRect: anchor)
+    }
+
+    private func syncKeystrokeHUDOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.keystrokeHUD.isEnabled,
+              !model.keystrokeHUD.isSecureInputActive,
+              !model.keystrokeHUD.recentKeys.isEmpty,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            keystrokeOverlay.hide()
+            return
+        }
+        keystrokeOverlay.update(controller: model.keystrokeHUD, on: screen)
     }
 
     private func syncVisualizerTimer() {
@@ -765,6 +804,7 @@ final class NotchOverlayHost: ActivityHost {
         syncBluetoothAlert()
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
     }
 
     private func repositionCapsules() {
@@ -782,6 +822,7 @@ final class NotchOverlayHost: ActivityHost {
         syncBluetoothAlert()
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
     }
 
     private func syncBluetoothAlert() {
@@ -806,6 +847,7 @@ final class NotchOverlayHost: ActivityHost {
         syncVisualizerTimer()
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
     }
 
     private func handleEventPopup(_ state: PillState) {
@@ -1042,6 +1084,7 @@ final class NotchOverlayHost: ActivityHost {
             model: model,
             workspace: model.workspace,
             levels: levels,
+            idleAnimation: model.idleAnimation,
             display: display,
             onToggle: { [weak self] in
                 guard let self else { return }
@@ -1387,6 +1430,7 @@ private struct NotchCapsuleView: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var levels: MusicLevels
+    @ObservedObject var idleAnimation: IdleNotchAnimationStore
     let display: DisplayInfo
     let onToggle: () -> Void
     let onDropURLs: ([URL]) -> Void
@@ -1448,9 +1492,17 @@ private struct NotchCapsuleView: View {
                 }
             } else if visible.isEmpty {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(.white.opacity(isDropTargeted ? 0.95 : 0.36))
-                        .frame(width: 5, height: 5)
+                    if isDropTargeted {
+                        Circle()
+                            .fill(.white.opacity(0.95))
+                            .frame(width: 5, height: 5)
+                    } else {
+                        IdleNotchAnimationView(
+                            spec: idleAnimation.spec,
+                            isActive: !model.isFullscreenHidden && !isDropTargeted,
+                            size: 16
+                        )
+                    }
                     Image(systemName: "tray.and.arrow.down")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.white.opacity(isDropTargeted ? 0.95 : 0.42))

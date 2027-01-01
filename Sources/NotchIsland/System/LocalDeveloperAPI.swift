@@ -641,7 +641,7 @@ private final class HTTPConnectionHandler: @unchecked Sendable {
 
         let handler = routeHandler
         let queue = self.queue
-        Task {
+        Task { [weak self] in
             let response = await handler(method, path, authHeader, body)
             queue.async { [weak self] in
                 self?.sendResponse(status: response.status, jsonBody: response.jsonBody)

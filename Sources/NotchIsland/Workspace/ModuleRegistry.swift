@@ -369,6 +369,48 @@ enum WorkspaceActionRegistry {
             handler: { model.developerAPI.setEnabled(!model.developerAPI.isEnabled) }
         ))
         list.append(WorkspaceAction(
+            id: "reminders.refresh",
+            title: "Refresh Reminders",
+            subtitle: "Reload due and undated Apple Reminders",
+            keywords: ["reminders", "tasks", "todo", "refresh"],
+            systemImage: "checklist",
+            isEnabled: model.reminders.isEnabled,
+            disabledReason: "Enable Reminders in Tools or Settings",
+            handler: { model.reminders.refresh() }
+        ))
+        list.append(WorkspaceAction(
+            id: "keystrokeHUD.toggle",
+            title: model.keystrokeHUD.isEnabled ? "Disable Keystroke HUD" : "Toggle Keystroke HUD",
+            subtitle: "On-screen keycaps for demos (off by default)",
+            keywords: ["keystroke", "keys", "hud", "demo", "screencast"],
+            systemImage: "keyboard",
+            handler: { model.keystrokeHUD.setEnabled(!model.keystrokeHUD.isEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "terminal.open",
+            title: "Open Notch Terminal",
+            subtitle: "Interactive shell inside Tools",
+            keywords: ["terminal", "shell", "pty", "zsh", "cli", "tools"],
+            systemImage: "terminal",
+            handler: { host.openTab(.tools) }
+        ))
+        list.append(WorkspaceAction(
+            id: "cameraGuard.toggle",
+            title: model.cameraGuard.isEnabled ? "Disable Camera Guard" : "Toggle Camera Guard",
+            subtitle: "Alert and log camera activation events",
+            keywords: ["camera", "guard", "privacy", "webcam", "alert"],
+            systemImage: "video.badge.exclamationmark",
+            handler: { model.cameraGuard.setEnabled(!model.cameraGuard.isEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "idle.reset",
+            title: "Reset Idle Notch Animation",
+            subtitle: "Restore default Calm Dot animation",
+            keywords: ["idle", "animation", "lottie", "reset", "notch"],
+            systemImage: "sparkles",
+            handler: { model.idleAnimation.reset() }
+        ))
+        list.append(WorkspaceAction(
             id: "nav.openBattery",
             title: "Open Battery & Power",
             subtitle: "Inspect battery status and energy mode",

@@ -146,7 +146,7 @@ final class WindowSnapper: ObservableObject {
             lastError = "No focused window found"
             return false
         }
-        let window = unsafeBitCast(focusedRef, to: AXUIElement.self)
+        let window = unsafeDowncast(focusedRef, to: AXUIElement.self)
 
         guard let primaryScreenMaxY = NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY else {
             lastError = "No display available"
@@ -218,8 +218,8 @@ final class WindowSnapper: ObservableObject {
               CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
             return nil
         }
-        let posVal = unsafeBitCast(posRef, to: AXValue.self)
-        let sizeVal = unsafeBitCast(sizeRef, to: AXValue.self)
+        let posVal = unsafeDowncast(posRef, to: AXValue.self)
+        let sizeVal = unsafeDowncast(sizeRef, to: AXValue.self)
         var origin = CGPoint.zero
         var size = CGSize.zero
         guard AXValueGetValue(posVal, .cgPoint, &origin),

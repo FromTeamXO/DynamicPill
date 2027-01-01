@@ -34,5 +34,7 @@
 	<string>Show an optional mirrored camera preview below the notch before calls when you explicitly open Camera Mirror.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Show an AirDrop indicator when a newly received file appears in Downloads. Only file names and transfer metadata are checked.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Show your due Reminders and let you quick-add tasks from Dynamic Pill.</string>
 </dict>
 </plist>
