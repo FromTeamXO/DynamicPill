@@ -33,6 +33,9 @@ final class NotchOverlayHost: ActivityHost {
     private var expandedPanel: NotchExpandedPanel?
     private var expandedDisplayID: UInt32?
     private var cancellables = Set<AnyCancellable>()
+    private var visualizerTimer: AnyCancellable?
+    private var visualizerRate = 0
+    private var stateMachine = NotchStateMachine()
     private var outsideClickMonitor: Any?
     private var keyMonitor: Any?
     private var isStarted = false
@@ -49,11 +52,13 @@ final class NotchOverlayHost: ActivityHost {
         isStarted = true
         bindObservers()
         rebuildCapsules()
+        syncVisualizerTimer()
     }
 
     func stop() {
         guard isStarted else { return }
         isStarted = false
+        stopVisualizerTimer()
         hidePanel()
         for panel in capsulePanels.values {
             panel.orderOut(nil)
@@ -76,6 +81,10 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     func showPanel(tab: ActivityTab?) {
+        showPanel(tab: tab, reason: .click)
+    }
+
+    func showPanel(tab: ActivityTab?, reason: NotchOpenReason) {
         if let tab {
             model.selectTab(tab)
         }
@@ -83,47 +92,49 @@ final class NotchOverlayHost: ActivityHost {
         guard let targetDisplay else { return }
         expandedDisplayID = targetDisplay.id
 
+        stateMachine.open(reason: reason)
         let panel = ensureExpandedPanel()
-        let panelWidth: CGFloat = 392
-        let hosting = panel.contentView as? NSHostingView<AnyView>
-        hosting?.layoutSubtreeIfNeeded()
-        let measuredHeight = max(220, min(680, hosting?.fittingSize.height ?? 340))
-        let panelSize = CGSize(width: panelWidth, height: measuredHeight)
-        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
-            ?? DisplayResolver.anchorRect(for: targetDisplay, capsuleSize: capsuleSize(for: targetDisplay))
-        let origin = DisplayResolver.expandedPanelOrigin(
-            for: targetDisplay,
-            anchorRect: capsuleRect,
-            panelSize: panelSize
-        )
-        panel.setFrame(CGRect(origin: origin, size: panelSize), display: true)
+        updateExpandedPanelFrame(panel: panel, on: targetDisplay)
         panel.makeKeyAndOrderFront(nil)
         model.media.panelVisible = true
         installPanelMonitors()
+        syncVisualizerTimer()
     }
 
     func hidePanel() {
+        stateMachine.close()
         expandedPanel?.orderOut(nil)
         model.media.panelVisible = false
         model.collapseSubpanels()
         removePanelMonitors()
+        syncVisualizerTimer()
     }
 
     func togglePanel() {
-        if expandedPanel?.isVisible == true {
+        togglePanel(reason: .click)
+    }
+
+    func togglePanel(reason: NotchOpenReason) {
+        if stateMachine.isExpanded || expandedPanel?.isVisible == true {
             hidePanel()
         } else {
-            showPanel(tab: nil)
+            showPanel(tab: nil, reason: reason)
         }
+    }
+
+    func handleKnock() {
+        togglePanel(reason: .knock)
     }
 
     func handlePowerSuspended(_ suspended: Bool) {
         guard isStarted else { return }
         if suspended {
+            stopVisualizerTimer()
             hidePanel()
             for panel in capsulePanels.values { panel.orderOut(nil) }
         } else {
             rebuildCapsules()
+            syncVisualizerTimer()
         }
     }
 
@@ -142,8 +153,15 @@ final class NotchOverlayHost: ActivityHost {
         model.workspace.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.rebuildCapsules()
-                self?.updateFullscreenVisibility()
+                guard let self else { return }
+                self.rebuildCapsules()
+                self.updateFullscreenVisibility()
+                self.syncVisualizerTimer()
+                if self.stateMachine.isExpanded,
+                   let panel = self.expandedPanel,
+                   let display = self.resolveTargetDisplay(for: self.expandedDisplayID) {
+                    self.updateExpandedPanelFrame(panel: panel, on: display)
+                }
             }
             .store(in: &cancellables)
 
@@ -151,8 +169,46 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.repositionCapsules()
+                self?.syncVisualizerTimer()
             }
             .store(in: &cancellables)
+
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncVisualizerTimer() }
+            .store(in: &cancellables)
+    }
+
+    private func syncVisualizerTimer() {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let musicPlaying = model.workspace.isEnabled(.music) && model.media.state.isPlaying && model.media.state.hasMedia
+        let shouldRun = isStarted && !isFullscreenHidden && !powerLifecycle.isSuspended && !reduced && musicPlaying
+        guard shouldRun else {
+            stopVisualizerTimer()
+            return
+        }
+        let rate = ProcessInfo.processInfo.isLowPowerModeEnabled ? 20 : 30
+        guard visualizerTimer == nil || visualizerRate != rate else { return }
+        stopVisualizerTimer(resetLevels: false)
+        visualizerRate = rate
+        visualizerTimer = Timer.publish(every: 1.0 / Double(rate), tolerance: 0.004, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.levels.tick(
+                    self.model.media.state,
+                    hovering: false,
+                    tempo: self.model.media.musicActive ? self.model.media.tempo : 0
+                )
+            }
+    }
+
+    private func stopVisualizerTimer(resetLevels: Bool = true) {
+        visualizerTimer?.cancel()
+        visualizerTimer = nil
+        if resetLevels {
+            levels.reset()
+        }
     }
 
     private func resolveTargetDisplay(for preferredID: UInt32?) -> DisplayInfo? {
@@ -228,6 +284,7 @@ final class NotchOverlayHost: ActivityHost {
                 panel.orderFrontRegardless()
             }
         }
+        syncVisualizerTimer()
     }
 
     private func makeCapsulePanel(for display: DisplayInfo) -> NotchCapsulePanel {
@@ -263,10 +320,30 @@ final class NotchOverlayHost: ActivityHost {
         return panel
     }
 
+    private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo) {
+        let panelWidth = CGFloat(model.workspace.panelWidth)
+        let preferredHeight = CGFloat(model.workspace.panelHeight)
+        let hosting = panel.contentView as? NSHostingView<AnyView>
+        hosting?.layoutSubtreeIfNeeded()
+        let fittedHeight = hosting?.fittingSize.height ?? preferredHeight
+        let measuredHeight = max(preferredHeight, min(CGFloat(WorkspacePreferences.panelHeightRange.upperBound), fittedHeight))
+        let panelSize = CGSize(width: panelWidth, height: measuredHeight)
+        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
+            ?? DisplayResolver.anchorRect(for: targetDisplay, capsuleSize: capsuleSize(for: targetDisplay))
+        let origin = DisplayResolver.expandedPanelOrigin(
+            for: targetDisplay,
+            anchorRect: capsuleRect,
+            panelSize: panelSize
+        )
+        panel.setFrame(CGRect(origin: origin, size: panelSize), display: true)
+    }
+
     private func ensureExpandedPanel() -> NotchExpandedPanel {
         if let expandedPanel { return expandedPanel }
+        let initialWidth = CGFloat(model.workspace.panelWidth)
+        let initialHeight = CGFloat(model.workspace.panelHeight)
         let panel = NotchExpandedPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 392, height: 340),
+            contentRect: NSRect(x: 0, y: 0, width: initialWidth, height: initialHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -277,10 +354,17 @@ final class NotchOverlayHost: ActivityHost {
         panel.level = .popUpMenu
         panel.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
 
-        let root = ActivityPanel(
+        let root = ResizableExpandedPanelView(
             model: model,
             levels: levels,
-            pinTray: { [weak self] in self?.keepPanelPinned(true) }
+            pinTray: { [weak self] in self?.keepPanelPinned(true) },
+            onResize: { [weak self] width, height in
+                guard let self, let panel = self.expandedPanel,
+                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
+                self.model.workspace.setPanelWidth(Double(width))
+                self.model.workspace.setPanelHeight(Double(height))
+                self.updateExpandedPanelFrame(panel: panel, on: display)
+            }
         )
         panel.contentView = NSHostingView(rootView: AnyView(root))
         self.expandedPanel = panel
@@ -337,6 +421,63 @@ final class NotchOverlayHost: ActivityHost {
     }
 }
 
+private struct ResizableExpandedPanelView: View {
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var workspace: WorkspacePreferences
+    let levels: MusicLevels
+    let pinTray: () -> Void
+    let onResize: (CGFloat, CGFloat) -> Void
+
+    @State private var dragStartSize: CGSize?
+
+    init(
+        model: ActivityModel,
+        levels: MusicLevels,
+        pinTray: @escaping () -> Void,
+        onResize: @escaping (CGFloat, CGFloat) -> Void
+    ) {
+        self.model = model
+        self.workspace = model.workspace
+        self.levels = levels
+        self.pinTray = pinTray
+        self.onResize = onResize
+    }
+
+    var body: some View {
+        let width = CGFloat(workspace.panelWidth)
+        let minHeight = CGFloat(workspace.panelHeight)
+        ActivityPanel(model: model, levels: levels, panelWidth: width, pinTray: pinTray)
+            .frame(minHeight: minHeight, alignment: .top)
+            .overlay(alignment: .bottomTrailing) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(.clear)
+                    .frame(width: 22, height: 22)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.32))
+                            .padding(6)
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                let base = dragStartSize ?? CGSize(width: workspace.panelWidth, height: workspace.panelHeight)
+                                if dragStartSize == nil { dragStartSize = base }
+                                let nextWidth = base.width + value.translation.width
+                                let nextHeight = base.height + value.translation.height
+                                onResize(nextWidth, nextHeight)
+                            }
+                            .onEnded { _ in
+                                dragStartSize = nil
+                            }
+                    )
+                    .help("Drag to resize panel")
+                    .accessibilityLabel("Resize panel")
+            }
+    }
+}
+
 private struct NotchCapsuleView: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var levels: MusicLevels
@@ -352,20 +493,47 @@ private struct NotchCapsuleView: View {
         let visible = model.workspace.visibleCompactModules(active: active, maxCount: 4)
         let overflowCount = max(0, model.workspace.visibleCompactModules(active: active).count - visible.count)
 
+        let noticeToShow: BriefStatus? = {
+            guard let notice = model.compact.notice,
+                  model.workspace.shouldShowTransientAlert(
+                      for: .systemHUD,
+                      isFullscreenHidden: model.isFullscreenHidden,
+                      isDragActive: model.isDragActive,
+                      isCommandEntryActive: model.isCommandEntryActive
+                  ) else { return nil }
+            return notice
+        }()
+        let hudStyle = model.workspace.altHUDStyle
+
         HStack(spacing: 8) {
-            if let notice = model.compact.notice,
-               model.workspace.shouldShowTransientAlert(
-                   for: .systemHUD,
-                   isFullscreenHidden: model.isFullscreenHidden,
-                   isDragActive: model.isDragActive,
-                   isCommandEntryActive: model.isCommandEntryActive
-               ) {
+            if let notice = noticeToShow, hudStyle == .notchCapsule {
                 Image(systemName: notice.symbol)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(notice.color)
                 if !notice.text.isEmpty {
                     Text(notice.text)
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+            } else if let notice = noticeToShow, hudStyle == .circularGauge {
+                let fraction = hudFraction(from: notice.text)
+                ZStack {
+                    Circle().stroke(.white.opacity(0.22), lineWidth: 2)
+                    if let fraction {
+                        Circle()
+                            .trim(from: 0, to: fraction)
+                            .stroke(notice.color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    Image(systemName: notice.symbol)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(notice.color)
+                }
+                .frame(width: 20, height: 20)
+                if !notice.text.isEmpty {
+                    Text(notice.text)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
@@ -390,6 +558,24 @@ private struct NotchCapsuleView: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if let notice = noticeToShow, hudStyle == .edgeBar {
+                let fraction = hudFraction(from: notice.text) ?? 1.0
+                GeometryReader { geo in
+                    Capsule(style: .continuous)
+                        .fill(.white.opacity(0.18))
+                        .overlay(alignment: .leading) {
+                            Capsule(style: .continuous)
+                                .fill(notice.color)
+                                .frame(width: max(4, geo.size.width * fraction))
+                        }
+                }
+                .frame(height: 3)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 3)
+                .transition(.opacity)
+            }
+        }
         .background(
             Group {
                 if hasNotch {
@@ -446,7 +632,14 @@ private struct NotchCapsuleView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(visible.isEmpty ? "Dynamic Pill" : visible.map(\.title).joined(separator: ", "))
         .accessibilityHint("Click to open the Dynamic Pill workspace")
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: visible)
+        .animation(NotchAnimationTokens.animation(NotchAnimationTokens.hudTransition, reducedMotion: reduceMotion), value: visible)
+    }
+
+    private func hudFraction(from text: String) -> CGFloat? {
+        if text.lowercased() == "muted" { return 0 }
+        let digits = text.filter { $0.isNumber }
+        guard let value = Double(digits) else { return nil }
+        return CGFloat(min(1, max(0, value / 100.0)))
     }
 
     @ViewBuilder
@@ -454,9 +647,13 @@ private struct NotchCapsuleView: View {
         switch id {
         case .music:
             HStack(spacing: 4) {
-                Image(systemName: isActive ? "waveform" : "music.note")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isActive ? model.media.state.accentColor : .white.opacity(0.65))
+                if isActive {
+                    WaveformView(bars: levels.bars, compact: true, height: 12, width: 1.6)
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
                 if model.workspace.compactLayout == .singleMain, isActive, !model.media.state.title.isEmpty {
                     Text(model.media.state.title)
                         .font(.system(size: 11, weight: .medium))

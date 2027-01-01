@@ -121,6 +121,22 @@ public struct ModuleConfig: Codable, Equatable, Sendable {
     }
 }
 
+public enum AltHUDStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case notchCapsule
+    case edgeBar
+    case circularGauge
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .notchCapsule: return "Notch Capsule"
+        case .edgeBar: return "Edge Bar"
+        case .circularGauge: return "Circular Gauge"
+        }
+    }
+}
+
 public struct ShortcutSpec: Codable, Equatable, Sendable {
     public var keyCode: UInt32
     public var carbonModifiers: UInt32
@@ -157,6 +173,13 @@ public final class WorkspacePreferences: ObservableObject {
         .systemHUD, .power, .clock, .music, .fileTray, .lyrics
     ]
 
+    public static let defaultPanelWidth: Double = 392
+    public static let defaultPanelHeight: Double = 340
+    public static let panelWidthRange: ClosedRange<Double> = 360...680
+    public static let panelHeightRange: ClosedRange<Double> = 240...720
+    public static let fullChargeThresholdRange: ClosedRange<Int> = 80...100
+    public static let lowPeripheralBatteryThresholdRange: ClosedRange<Int> = 5...50
+
     private enum Keys {
         static let presentationMode = "workspace.presentationMode"
         static let compactLayout = "workspace.compactLayout"
@@ -168,6 +191,16 @@ public final class WorkspacePreferences: ObservableObject {
         static let automaticPriorityOrder = "workspace.automaticPriorityOrder"
         static let moduleConfigs = "workspace.moduleConfigs"
         static let commandPaletteShortcut = "workspace.commandPaletteShortcut"
+        static let knockModifier = "workspace.knockModifier"
+        static let panelWidth = "workspace.panelWidth"
+        static let panelHeight = "workspace.panelHeight"
+        static let hideNotchEnabled = "workspace.hideNotchEnabled"
+        static let altHUDStyle = "workspace.altHUDStyle"
+        static let capsLockHUDEnabled = "workspace.capsLockHUDEnabled"
+        static let fullChargeThreshold = "workspace.fullChargeThreshold"
+        static let lowBatterySoundEnabled = "workspace.lowBatterySoundEnabled"
+        static let lowPeripheralBatteryThreshold = "workspace.lowPeripheralBatteryThreshold"
+        static let detachedTabs = "workspace.detachedTabs"
         static let legacyAlwaysShowBattery = "alwaysShowBattery"
         static let legacyLyricsEnabled = "lyricsEnabled"
     }
@@ -186,6 +219,16 @@ public final class WorkspacePreferences: ObservableObject {
     @Published public private(set) var automaticPriorityOrder: [WorkspaceModuleID]
     @Published public private(set) var moduleConfigs: [WorkspaceModuleID: ModuleConfig]
     @Published public private(set) var commandPaletteShortcut: ShortcutSpec
+    @Published public private(set) var knockModifier: KnockModifier
+    @Published public private(set) var panelWidth: Double
+    @Published public private(set) var panelHeight: Double
+    @Published public private(set) var hideNotchEnabled: Bool
+    @Published public private(set) var altHUDStyle: AltHUDStyle
+    @Published public private(set) var capsLockHUDEnabled: Bool
+    @Published public private(set) var fullChargeThreshold: Int
+    @Published public private(set) var lowBatterySoundEnabled: Bool
+    @Published public private(set) var lowPeripheralBatteryThreshold: Int
+    @Published public private(set) var detachedTabs: [WorkspaceModuleID]
 
     public init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
@@ -259,6 +302,70 @@ public final class WorkspacePreferences: ObservableObject {
         } else {
             self.commandPaletteShortcut = .defaultCommandPalette
         }
+
+        if let raw = defaults?.string(forKey: Keys.knockModifier),
+           let modifier = KnockModifier(rawValue: raw) {
+            self.knockModifier = modifier
+        } else {
+            self.knockModifier = .option
+        }
+
+        if let defaults, defaults.object(forKey: Keys.panelWidth) != nil {
+            self.panelWidth = Self.clamp(defaults.double(forKey: Keys.panelWidth), to: Self.panelWidthRange)
+        } else {
+            self.panelWidth = Self.defaultPanelWidth
+        }
+
+        if let defaults, defaults.object(forKey: Keys.panelHeight) != nil {
+            self.panelHeight = Self.clamp(defaults.double(forKey: Keys.panelHeight), to: Self.panelHeightRange)
+        } else {
+            self.panelHeight = Self.defaultPanelHeight
+        }
+
+        self.hideNotchEnabled = defaults?.bool(forKey: Keys.hideNotchEnabled) ?? false
+
+        if let raw = defaults?.string(forKey: Keys.altHUDStyle),
+           let style = AltHUDStyle(rawValue: raw) {
+            self.altHUDStyle = style
+        } else {
+            self.altHUDStyle = .notchCapsule
+        }
+
+        if let defaults, defaults.object(forKey: Keys.capsLockHUDEnabled) != nil {
+            self.capsLockHUDEnabled = defaults.bool(forKey: Keys.capsLockHUDEnabled)
+        } else {
+            self.capsLockHUDEnabled = true
+        }
+
+        if let defaults, defaults.object(forKey: Keys.fullChargeThreshold) != nil {
+            self.fullChargeThreshold = Self.clamp(defaults.integer(forKey: Keys.fullChargeThreshold), to: Self.fullChargeThresholdRange)
+        } else {
+            self.fullChargeThreshold = 100
+        }
+
+        self.lowBatterySoundEnabled = defaults?.bool(forKey: Keys.lowBatterySoundEnabled) ?? false
+
+        if let defaults, defaults.object(forKey: Keys.lowPeripheralBatteryThreshold) != nil {
+            self.lowPeripheralBatteryThreshold = Self.clamp(defaults.integer(forKey: Keys.lowPeripheralBatteryThreshold), to: Self.lowPeripheralBatteryThresholdRange)
+        } else {
+            self.lowPeripheralBatteryThreshold = 20
+        }
+
+        if let data = defaults?.data(forKey: Keys.detachedTabs),
+           let raw = try? decoder.decode([WorkspaceModuleID].self, from: data) {
+            self.detachedTabs = Self.sanitizeDetachedTabs(raw)
+        } else {
+            self.detachedTabs = []
+        }
+    }
+
+    private static func clamp<T: Comparable>(_ value: T, to range: ClosedRange<T>) -> T {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    private static func sanitizeDetachedTabs(_ tabs: [WorkspaceModuleID]) -> [WorkspaceModuleID] {
+        var seen = Set<WorkspaceModuleID>()
+        return tabs.filter { $0.hasExpandedTab && seen.insert($0).inserted }
     }
 
     private static func loadOrder(
@@ -394,6 +501,94 @@ public final class WorkspacePreferences: ObservableObject {
         if let data = try? encoder.encode(shortcut) {
             defaults?.set(data, forKey: Keys.commandPaletteShortcut)
         }
+    }
+
+    public func setKnockModifier(_ modifier: KnockModifier) {
+        guard knockModifier != modifier else { return }
+        knockModifier = modifier
+        defaults?.set(modifier.rawValue, forKey: Keys.knockModifier)
+    }
+
+    public func setPanelWidth(_ width: Double) {
+        let clamped = Self.clamp(width, to: Self.panelWidthRange)
+        guard panelWidth != clamped else { return }
+        panelWidth = clamped
+        defaults?.set(clamped, forKey: Keys.panelWidth)
+    }
+
+    public func setPanelHeight(_ height: Double) {
+        let clamped = Self.clamp(height, to: Self.panelHeightRange)
+        guard panelHeight != clamped else { return }
+        panelHeight = clamped
+        defaults?.set(clamped, forKey: Keys.panelHeight)
+    }
+
+    public func resetPanelSize() {
+        setPanelWidth(Self.defaultPanelWidth)
+        setPanelHeight(Self.defaultPanelHeight)
+    }
+
+    public func setHideNotchEnabled(_ enabled: Bool) {
+        guard hideNotchEnabled != enabled else { return }
+        hideNotchEnabled = enabled
+        defaults?.set(enabled, forKey: Keys.hideNotchEnabled)
+    }
+
+    public func setAltHUDStyle(_ style: AltHUDStyle) {
+        guard altHUDStyle != style else { return }
+        altHUDStyle = style
+        defaults?.set(style.rawValue, forKey: Keys.altHUDStyle)
+    }
+
+    public func setCapsLockHUDEnabled(_ enabled: Bool) {
+        guard capsLockHUDEnabled != enabled else { return }
+        capsLockHUDEnabled = enabled
+        defaults?.set(enabled, forKey: Keys.capsLockHUDEnabled)
+    }
+
+    public func setFullChargeThreshold(_ threshold: Int) {
+        let clamped = Self.clamp(threshold, to: Self.fullChargeThresholdRange)
+        guard fullChargeThreshold != clamped else { return }
+        fullChargeThreshold = clamped
+        defaults?.set(clamped, forKey: Keys.fullChargeThreshold)
+    }
+
+    public func setLowBatterySoundEnabled(_ enabled: Bool) {
+        guard lowBatterySoundEnabled != enabled else { return }
+        lowBatterySoundEnabled = enabled
+        defaults?.set(enabled, forKey: Keys.lowBatterySoundEnabled)
+    }
+
+    public func setLowPeripheralBatteryThreshold(_ threshold: Int) {
+        let clamped = Self.clamp(threshold, to: Self.lowPeripheralBatteryThresholdRange)
+        guard lowPeripheralBatteryThreshold != clamped else { return }
+        lowPeripheralBatteryThreshold = clamped
+        defaults?.set(clamped, forKey: Keys.lowPeripheralBatteryThreshold)
+    }
+
+    public func isDetached(_ id: WorkspaceModuleID) -> Bool {
+        detachedTabs.contains(id)
+    }
+
+    public func setDetached(_ detached: Bool, for id: WorkspaceModuleID) {
+        guard id.hasExpandedTab else { return }
+        var updated = detachedTabs
+        if detached {
+            if !updated.contains(id) {
+                updated.append(id)
+            }
+        } else {
+            updated.removeAll { $0 == id }
+        }
+        guard updated != detachedTabs else { return }
+        detachedTabs = Self.sanitizeDetachedTabs(updated)
+        if let data = try? encoder.encode(detachedTabs) {
+            defaults?.set(data, forKey: Keys.detachedTabs)
+        }
+    }
+
+    public func toggleDetached(_ id: WorkspaceModuleID) {
+        setDetached(!isDetached(id), for: id)
     }
 
     /// Computes ordered compact indicators respecting enablement, Always Show,

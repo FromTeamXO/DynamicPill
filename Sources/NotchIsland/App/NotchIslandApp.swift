@@ -7,10 +7,14 @@ import UniformTypeIdentifiers
 @main
 @MainActor
 final class NotchIslandApp: NSObject, NSApplicationDelegate {
+    private var model: ActivityModel?
     private var bar: ActivityBar?
     private var notchHost: NotchOverlayHost?
     private var palette: CommandPaletteController?
     private var hotKeyCenter = GlobalHotKeyCenter()
+    private var knockMonitor: KnockMonitor?
+    private var hideNotchOverlay: HideNotchOverlayController?
+    private var detachedHost: DetachedTabHost?
     private var workspaceObservations = Set<AnyCancellable>()
     private var sharedLevels: MusicLevels?
     private var sharedPowerLifecycle: SystemPowerLifecycle?
@@ -30,10 +34,12 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let model = ActivityModel(defaults: checking ? nil : .standard,
                                   trayDirectory: checking ? fixture.appendingPathComponent("Tray") : nil)
+        self.model = model
         let levels = MusicLevels(liveAudio: !checking)
         let powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
             self?.notchHost?.handlePowerSuspended(suspended)
             self?.bar?.handlePowerSuspended(suspended)
+            self?.hideNotchOverlay?.setSuspended(suspended)
         }
         sharedLevels = levels
         sharedPowerLifecycle = powerLifecycle
@@ -53,6 +59,62 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
             _ = hotKeyCenter.register(shortcut: model.workspace.commandPaletteShortcut) { [weak self] in
                 self?.palette?.toggle(on: self?.activeHost()?.primaryAnchorScreen())
             }
+            let knock = KnockMonitor(modifier: model.workspace.knockModifier) { [weak self] in
+                guard let self else { return }
+                if self.bar?.isHostActive == true {
+                    self.bar?.togglePanel()
+                } else {
+                    self.notchHost?.handleKnock()
+                }
+            }
+            knock.start()
+            knockMonitor = knock
+
+            let hideNotch = HideNotchOverlayController()
+            hideNotch.setFullscreenHidden(model.isFullscreenHidden)
+            hideNotch.setSuspended(powerLifecycle.isSuspended)
+            hideNotch.setEnabled(model.workspace.hideNotchEnabled)
+            hideNotchOverlay = hideNotch
+
+            let detached = DetachedTabHost(model: model, levels: levels)
+            detached.sync(detached: model.workspace.detachedTabs)
+            detachedHost = detached
+
+            model.workspace.$knockModifier
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] modifier in
+                    self?.knockMonitor?.setModifier(modifier)
+                }
+                .store(in: &workspaceObservations)
+            model.workspace.$hideNotchEnabled
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] enabled in
+                    self?.hideNotchOverlay?.setEnabled(enabled)
+                }
+                .store(in: &workspaceObservations)
+            model.$isFullscreenHidden
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] hidden in
+                    self?.hideNotchOverlay?.setFullscreenHidden(hidden)
+                }
+                .store(in: &workspaceObservations)
+            model.workspace.$detachedTabs
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] tabs in
+                    self?.detachedHost?.sync(detached: tabs)
+                }
+                .store(in: &workspaceObservations)
+            model.workspace.$moduleConfigs
+                .dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.detachedHost?.sync(detached: model.workspace.detachedTabs)
+                }
+                .store(in: &workspaceObservations)
         }
         model.workspace.$presentationMode
             .dropFirst()
@@ -151,6 +213,10 @@ final class NotchIslandApp: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         hotKeyCenter.unregister()
+        knockMonitor?.stop()
+        hideNotchOverlay?.setEnabled(false)
+        detachedHost?.stopAll()
+        model?.shutdown()
     }
 
     private func activeHost() -> ActivityHost? {

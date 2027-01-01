@@ -95,6 +95,7 @@ final class MediaRemoteController: ObservableObject {
     private(set) var isScrubbing = false
     private var tickCount = 0
     var panelVisible = false
+    private var monitoringEnabled = true
     nonisolated(unsafe) private var tickTimer: Timer?
     private var powerLifecycle: SystemPowerLifecycle?
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
@@ -171,12 +172,26 @@ final class MediaRemoteController: ObservableObject {
             guard let self else { return }
             if suspended {
                 stopTimer()
-            } else {
+            } else if monitoringEnabled {
                 updateLiveElapsed()
                 refreshOutputs()
                 refreshNowPlaying()
                 startTimer()
             }
+        }
+    }
+
+    func setMonitoringEnabled(_ enabled: Bool) {
+        guard enabled != monitoringEnabled else { return }
+        monitoringEnabled = enabled
+        if enabled {
+            guard observeSystem, powerLifecycle?.isSuspended != true else { return }
+            updateLiveElapsed()
+            refreshOutputs()
+            refreshNowPlaying()
+            startTimer()
+        } else {
+            stopTimer()
         }
     }
 

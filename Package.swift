@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NotchIsland",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],
@@ -13,6 +14,9 @@ let package = Package(
         .executableTarget(
             name: "NotchIsland",
             path: "Sources/NotchIsland",
+            resources: [
+                .process("Resources")
+            ],
             linkerSettings: [
                 .linkedFramework("Accelerate"),
                 .linkedFramework("AppKit"),

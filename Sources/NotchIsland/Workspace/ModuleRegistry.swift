@@ -430,6 +430,73 @@ enum WorkspaceActionRegistry {
             handler: { model.setIdleBattery(!model.alwaysShowBattery) }
         ))
         list.append(WorkspaceAction(
+            id: "power.keepAwake",
+            title: model.keepAwake.isActive ? "Disable Keep Awake" : "Enable Keep Awake",
+            subtitle: "Prevent display sleep while active",
+            moduleID: .power,
+            keywords: ["caffeinate", "awake", "sleep", "display"],
+            systemImage: model.keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer",
+            handler: { model.keepAwake.toggle() }
+        ))
+        list.append(WorkspaceAction(
+            id: "display.hideNotch",
+            title: model.workspace.hideNotchEnabled ? "Show Hardware Notch Cutout" : "Hide Notch with Black Bar",
+            subtitle: "Blends notched display menu bar to solid black",
+            keywords: ["notch", "hide", "black", "menu bar", "bezel"],
+            systemImage: model.workspace.hideNotchEnabled ? "rectangle.topthird.inset.filled" : "rectangle.fill",
+            handler: { model.workspace.setHideNotchEnabled(!model.workspace.hideNotchEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "panel.resetSize",
+            title: "Reset Panel Size",
+            subtitle: "Restore default \(Int(WorkspacePreferences.defaultPanelWidth))×\(Int(WorkspacePreferences.defaultPanelHeight)) dimensions",
+            keywords: ["resize", "width", "height", "default", "panel"],
+            systemImage: "arrow.counterclockwise.circle",
+            handler: { model.workspace.resetPanelSize() }
+        ))
+        let styles = AltHUDStyle.allCases
+        let currentStyleIndex = styles.firstIndex(of: model.workspace.altHUDStyle) ?? 0
+        let nextStyle = styles[(currentStyleIndex + 1) % styles.count]
+        list.append(WorkspaceAction(
+            id: "hud.cycleStyle",
+            title: "HUD Style: \(nextStyle.title)",
+            subtitle: "Current: \(model.workspace.altHUDStyle.title)",
+            moduleID: .systemHUD,
+            keywords: ["hud", "volume", "brightness", "style", "edge", "gauge", "capsule"],
+            systemImage: "dial.medium",
+            handler: { model.workspace.setAltHUDStyle(nextStyle) }
+        ))
+
+        // Audio output switching
+        for device in model.audioOutputs.devices {
+            list.append(WorkspaceAction(
+                id: "audio.select.\(device.uid)",
+                title: "Audio Output: \(device.name)",
+                subtitle: device.isDefault ? "Active output device" : "Switch default output",
+                moduleID: .systemHUD,
+                keywords: ["audio", "output", "speaker", "headphones", "airpods", "sound"],
+                systemImage: device.symbol,
+                isEnabled: !device.isDefault,
+                disabledReason: "Already the active output device",
+                handler: { _ = model.audioOutputs.select(device) }
+            ))
+        }
+
+        // Detached menu-bar tab toggles
+        for id in model.workspace.orderedEnabledTabModules() {
+            let detached = model.workspace.isDetached(id)
+            list.append(WorkspaceAction(
+                id: "tab.detach.\(id.rawValue)",
+                title: detached ? "Re-attach \(id.title) Tab" : "Detach \(id.title) to Menu Bar",
+                subtitle: detached ? "Return \(id.title) to main workspace panel" : "Pin \(id.title) as its own menu-bar item",
+                moduleID: id,
+                keywords: ["detach", "reattach", "menu bar", "tab", "pin"],
+                systemImage: detached ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
+                handler: { model.workspace.toggleDetached(id) }
+            ))
+        }
+
+        list.append(WorkspaceAction(
             id: "app.checkUpdates",
             title: "Check for Updates",
             subtitle: "Query GitHub Releases for a newer version",

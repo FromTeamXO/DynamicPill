@@ -106,10 +106,12 @@ struct ActivityPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let levels: MusicLevels
+    let panelWidth: CGFloat
     let pinTray: () -> Void
-    init(model: ActivityModel, levels: MusicLevels, pinTray: @escaping () -> Void) {
+    init(model: ActivityModel, levels: MusicLevels, panelWidth: CGFloat = 358, pinTray: @escaping () -> Void) {
         self.pinTray = pinTray
         self.levels = levels
+        self.panelWidth = panelWidth
         self.model = model
         battery = model.battery
         receipts = model.receipts
@@ -132,7 +134,6 @@ struct ActivityPanel: View {
         reduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.84)
     }
 
-    private var panelWidth: CGFloat { 358 }
     private var panelCornerRadius: CGFloat { showingLyrics ? 32 : 28 }
 
     private var tabTransition: AnyTransition {
@@ -1682,6 +1683,125 @@ private struct WorkspaceSettingsSection: View {
                     .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
 
+            Divider()
+            KeepAwakeToggleRow(keepAwake: model.keepAwake)
+            if !model.audioOutputs.devices.isEmpty {
+                AudioOutputPickerRow(audioOutputs: model.audioOutputs)
+            }
+            Divider()
+            Toggle("Hide notch with black top bar", isOn: Binding(
+                get: { workspace.hideNotchEnabled },
+                set: { workspace.setHideNotchEnabled($0) }
+            ))
+            Picker("Knock gesture", selection: Binding(
+                get: { workspace.knockModifier },
+                set: { workspace.setKnockModifier($0) }
+            )) {
+                ForEach(KnockModifier.allCases) { modifier in
+                    Text(modifier.title).tag(modifier)
+                }
+            }
+            Picker("Alt HUD style", selection: Binding(
+                get: { workspace.altHUDStyle },
+                set: { workspace.setAltHUDStyle($0) }
+            )) {
+                ForEach(AltHUDStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            Toggle("Caps Lock HUD", isOn: Binding(
+                get: { workspace.capsLockHUDEnabled },
+                set: { workspace.setCapsLockHUDEnabled($0) }
+            ))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("Full charge alert")
+                    Spacer()
+                    Text("\(workspace.fullChargeThreshold)%")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Slider(
+                    value: Binding(
+                        get: { Double(workspace.fullChargeThreshold) },
+                        set: { workspace.setFullChargeThreshold(Int($0.rounded())) }
+                    ),
+                    in: Double(WorkspacePreferences.fullChargeThresholdRange.lowerBound)...Double(WorkspacePreferences.fullChargeThresholdRange.upperBound),
+                    step: 1
+                )
+            }
+            Toggle("Low battery alert sound", isOn: Binding(
+                get: { workspace.lowBatterySoundEnabled },
+                set: { workspace.setLowBatterySoundEnabled($0) }
+            ))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("Peripheral low battery alert")
+                    Spacer()
+                    Text("\(workspace.lowPeripheralBatteryThreshold)%")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Slider(
+                    value: Binding(
+                        get: { Double(workspace.lowPeripheralBatteryThreshold) },
+                        set: { workspace.setLowPeripheralBatteryThreshold(Int($0.rounded())) }
+                    ),
+                    in: Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.lowerBound)...Double(WorkspacePreferences.lowPeripheralBatteryThresholdRange.upperBound),
+                    step: 1
+                )
+                if !model.peripherals.peripherals.isEmpty {
+                    ForEach(model.peripherals.peripherals) { device in
+                        HStack(spacing: 6) {
+                            Image(systemName: device.kind.symbol)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                            Text(device.name)
+                                .font(.system(size: 10.5))
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(device.percentage)%")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(device.percentage <= workspace.lowPeripheralBatteryThreshold ? .orange : .secondary)
+                        }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Panel size")
+                    Spacer()
+                    Text("\(Int(workspace.panelWidth.rounded())) × \(Int(workspace.panelHeight.rounded()))")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button("Reset Size") {
+                        workspace.resetPanelSize()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                HStack(spacing: 6) {
+                    Text("W").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { workspace.panelWidth },
+                            set: { workspace.setPanelWidth($0) }
+                        ),
+                        in: WorkspacePreferences.panelWidthRange
+                    )
+                }
+                HStack(spacing: 6) {
+                    Text("H").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { workspace.panelHeight },
+                            set: { workspace.setPanelHeight($0) }
+                        ),
+                        in: WorkspacePreferences.panelHeightRange
+                    )
+                }
+            }
+            Divider()
             VStack(alignment: .leading, spacing: 4) {
                 let isPriority = workspace.orderMode == .automaticPriority
                 let list = isPriority ? workspace.automaticPriorityOrder : workspace.fixedOrder
@@ -1701,6 +1821,15 @@ private struct WorkspaceSettingsSection: View {
                                 .font(.system(size: 11))
                         }
                         Spacer()
+                        if id.hasExpandedTab {
+                            Button(workspace.isDetached(id) ? "Re-attach" : "Detach") {
+                                workspace.toggleDetached(id)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .disabled(!workspace.isEnabled(id))
+                            .help("Detach tab into its own menu-bar popover")
+                        }
                         Button(workspace.alwaysShow(id) ? "Pinned" : "Auto") {
                             workspace.setAlwaysShow(!workspace.alwaysShow(id), for: id)
                             if id == .power { model.setIdleBattery(workspace.alwaysShow(.power)) }
@@ -1726,5 +1855,124 @@ private struct WorkspaceSettingsSection: View {
                 }
             }
         }
+    }
+}
+
+private struct KeepAwakeToggleRow: View {
+    @ObservedObject var keepAwake: KeepAwakeController
+
+    var body: some View {
+        Toggle("Keep Awake", isOn: Binding(
+            get: { keepAwake.isActive },
+            set: { keepAwake.setEnabled($0) }
+        ))
+        .help("Prevent display sleep while active.")
+    }
+}
+
+private struct AudioOutputPickerRow: View {
+    @ObservedObject var audioOutputs: AudioOutputSwitcher
+
+    var body: some View {
+        Picker("Audio output", selection: Binding(
+            get: { audioOutputs.defaultDeviceID ?? audioOutputs.devices.first?.id ?? 0 },
+            set: { selectedID in
+                if let device = audioOutputs.devices.first(where: { $0.id == selectedID }) {
+                    _ = audioOutputs.select(device)
+                }
+            }
+        )) {
+            ForEach(audioOutputs.devices) { device in
+                Label(device.name, systemImage: device.symbol).tag(device.id)
+            }
+        }
+    }
+}
+
+struct DetachedTabContent: View {
+    let tab: ActivityTab
+    @ObservedObject var model: ActivityModel
+    @ObservedObject var levels: MusicLevels
+    let pinTray: () -> Void
+    let onReattach: () -> Void
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Label(tab.title, systemImage: tab.symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Re-attach") {
+                    onReattach()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .accessibilityLabel("Re-attach \(tab.title) tab")
+            }
+            .padding(.bottom, 10)
+
+            switch tab {
+            case .music:
+                PlayerSection(
+                    mediaController: model.media,
+                    levels: levels,
+                    lyrics: model.lyrics,
+                    lyricsEnabled: model.lyricsEnabled,
+                    onToggleLyrics: { model.toggleLyrics() }
+                )
+            case .fileTray:
+                FileSection(
+                    trayManager: model.tray,
+                    airDrop: model.airDrop,
+                    receipts: model.receipts,
+                    targeted: targeted,
+                    pinTray: pinTray
+                )
+                .padding(14)
+                .background(cardBackground)
+            case .clock:
+                ClockSection(clock: model.clock, controls: model.clockControls)
+                    .padding(14)
+                    .background(cardBackground)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(width: 358)
+        .background { FrostedSurface(cornerRadius: 24) }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+            guard tab == .fileTray, !providers.isEmpty else { return false }
+            pinTray()
+            let group = DispatchGroup()
+            let collected = OSAllocatedUnfairLock(initialState: [URL?](repeating: nil, count: providers.count))
+            for (index, provider) in providers.enumerated() {
+                group.enter()
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                    defer { group.leave() }
+                    guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return }
+                    collected.withLock { $0[index] = url }
+                }
+            }
+            group.notify(queue: .main) {
+                let urls = collected.withLock { $0.compactMap { $0 } }
+                guard !urls.isEmpty else { return }
+                MainActor.assumeIsolated {
+                    _ = model.tray.addFiles(urls: urls)
+                }
+            }
+            return true
+        }
+        .environment(\.colorScheme, .dark)
+        .focusEffectDisabled()
+    }
+
+    private var cardBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return shape
+            .fill(Color.white.opacity(0.065))
+            .overlay(shape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6))
     }
 }

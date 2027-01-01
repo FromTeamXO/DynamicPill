@@ -59,6 +59,11 @@ final class BatteryMonitor: ObservableObject {
     @Published private(set) var energyModeError: String?
     @Published private(set) var significantEnergyApps: [EnergyConsumer] = []
 
+    var fullChargeThreshold: Int = 100 {
+        didSet { fullChargeThreshold = min(max(fullChargeThreshold, 80), 100) }
+    }
+    var lowBatterySoundEnabled: Bool = false
+
     nonisolated(unsafe) private var runLoopSource: CFRunLoopSource?
     nonisolated(unsafe) private var powerStateObserver: NSObjectProtocol?
     // The adapter remains connected during a charge hold or at full charge.
@@ -153,7 +158,7 @@ final class BatteryMonitor: ObservableObject {
                 hasInitialized = true
                 lastPluggedIn = plugged
                 lastLowAlerted = pct <= 20
-                lastFullAlerted = pct >= 100 && plugged
+                lastFullAlerted = pct >= fullChargeThreshold && plugged
                 return
             }
 
@@ -161,21 +166,24 @@ final class BatteryMonitor: ObservableObject {
 
             if plugged != lastPluggedIn {
                 lastPluggedIn = plugged
-                lastFullAlerted = pct >= 100 && plugged
+                lastFullAlerted = pct >= fullChargeThreshold && plugged
                 if plugged {
                     lastLowAlerted = false
-                    peekEvent = BatteryPeekEvent(id: UUID(), kind: pct >= 100 ? .full : .charging, percentage: pct)
+                    peekEvent = BatteryPeekEvent(id: UUID(), kind: pct >= fullChargeThreshold ? .full : .charging, percentage: pct)
                 } else {
                     peekEvent = BatteryPeekEvent(id: UUID(), kind: .unplugged, percentage: pct)
                 }
                 return
             }
 
-            if plugged, pct >= 100, !lastFullAlerted {
+            if plugged, pct >= fullChargeThreshold, !lastFullAlerted {
                 lastFullAlerted = true
                 peekEvent = BatteryPeekEvent(id: UUID(), kind: .full, percentage: pct)
             } else if !plugged, pct <= 20, !lastLowAlerted {
                 lastLowAlerted = true
+                if lowBatterySoundEnabled {
+                    NSSound(named: "Glass")?.play()
+                }
                 peekEvent = BatteryPeekEvent(id: UUID(), kind: .low, percentage: pct)
             } else if pct > 22 {
                 lastLowAlerted = false

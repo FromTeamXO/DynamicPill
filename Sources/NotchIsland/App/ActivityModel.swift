@@ -54,6 +54,9 @@ final class ActivityModel: ObservableObject {
     let clock = ClockActivity()
     let clockControls = ClockControls()
     let hud = SystemHUDMonitor()
+    let keepAwake = KeepAwakeController()
+    let audioOutputs = AudioOutputSwitcher()
+    let peripherals = PeripheralBatteryMonitor()
     let updater: UpdateManager
     let workspace: WorkspacePreferences
     @Published private(set) var compact = PillState()
@@ -98,9 +101,15 @@ final class ActivityModel: ObservableObject {
 
         for updates in [clock.objectWillChange, media.objectWillChange,
                         airDrop.objectWillChange, receipts.objectWillChange, battery.objectWillChange,
-                        updater.objectWillChange, workspace.objectWillChange, clockControls.objectWillChange] {
+                        updater.objectWillChange, workspace.objectWillChange, clockControls.objectWillChange,
+                        keepAwake.objectWillChange, audioOutputs.objectWillChange, peripherals.objectWillChange] {
             updates.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
         }
+        workspace.objectWillChange.sink { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.syncWorkspaceSettings()
+            }
+        }.store(in: &cancellables)
         battery.$peekEvent.compactMap { $0 }.sink { [weak self] event in
             guard let self else { return }
             guard self.workspace.shouldShowTransientAlert(
@@ -136,6 +145,34 @@ final class ActivityModel: ObservableObject {
             }
             self.show(status, seconds: 1.6)
         }.store(in: &cancellables)
+        hud.$capsLockEvent.compactMap { $0 }.sink { [weak self] isOn in
+            guard let self else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .systemHUD,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
+            self.show(BriefStatus(
+                symbol: "capslock.fill",
+                text: isOn ? "Caps On" : "Caps Off",
+                color: isOn ? .yellow : .secondary
+            ), seconds: 1.5)
+        }.store(in: &cancellables)
+        peripherals.$lowBatteryAlerts.filter { !$0.isEmpty }.sink { [weak self] alerts in
+            guard let self, let first = alerts.first else { return }
+            guard self.workspace.shouldShowTransientAlert(
+                for: .power,
+                isFullscreenHidden: self.isFullscreenHidden,
+                isDragActive: self.isDragActive,
+                isCommandEntryActive: self.isCommandEntryActive
+            ) else { return }
+            self.show(BriefStatus(
+                symbol: "battery.25",
+                text: "\(first.name) \(first.percentage)%",
+                color: .orange
+            ), seconds: 3.5)
+        }.store(in: &cancellables)
         if defaults != nil {
             buds.received = { [weak self] name, value in
                 guard self?.headphone?.name == name else { return }
@@ -143,7 +180,34 @@ final class ActivityModel: ObservableObject {
             }
             headphoneMonitor = HeadphoneMonitor(buds: buds) { [weak self] in self?.showConnection($0) }
         }
+        syncWorkspaceSettings()
         refresh()
+    }
+
+    func syncWorkspaceSettings() {
+        battery.fullChargeThreshold = workspace.fullChargeThreshold
+        battery.lowBatterySoundEnabled = workspace.lowBatterySoundEnabled
+        hud.capsLockHUDEnabled = workspace.capsLockHUDEnabled
+        peripherals.lowThreshold = workspace.lowPeripheralBatteryThreshold
+        guard defaults != nil else {
+            media.setMonitoringEnabled(false)
+            hud.setMonitoringEnabled(false)
+            peripherals.setMonitoringEnabled(false)
+            audioOutputs.setMonitoringEnabled(false)
+            return
+        }
+        media.setMonitoringEnabled(workspace.isEnabled(.music))
+        hud.setMonitoringEnabled(workspace.isEnabled(.systemHUD))
+        peripherals.setMonitoringEnabled(workspace.isEnabled(.power))
+        audioOutputs.setMonitoringEnabled(workspace.isEnabled(.music) || workspace.isEnabled(.systemHUD))
+    }
+
+    func shutdown() {
+        keepAwake.release()
+        peripherals.setMonitoringEnabled(false)
+        audioOutputs.setMonitoringEnabled(false)
+        hud.setMonitoringEnabled(false)
+        media.setMonitoringEnabled(false)
     }
 
     func showConnection(_ connection: HeadphoneConnection?) {
