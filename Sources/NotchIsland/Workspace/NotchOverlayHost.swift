@@ -142,7 +142,7 @@ final class NotchOverlayHost: ActivityHost {
                 self.updateExpandedPanelFrame(panel: panel, on: targetDisplay)
                 panel.makeKeyAndOrderFront(nil)
                 self.installPanelMonitors()
-                withAnimation(.spring(response: 0.48, dampingFraction: 0.80)) {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
                     self.revealState.isRevealed = true
                 }
             }

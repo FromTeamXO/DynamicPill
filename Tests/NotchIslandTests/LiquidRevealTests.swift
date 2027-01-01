@@ -42,7 +42,7 @@ struct LiquidRevealTests {
     @Test("Stage 2 pendant drop conserves cross-sectional area a*b = R0^2")
     func stage2VolumeConservation() {
         let heights: [CGFloat] = [32, 34, 38, 52]
-        let times: [TimeInterval] = [0.42, 0.47, 0.54, 0.60, 0.659]
+        let times: [TimeInterval] = [0.20, 0.23, 0.26, 0.29, 0.309]
 
         for h in heights {
             let u = LiquidRevealPhysics.scaleFactor(for: h)
@@ -62,7 +62,7 @@ struct LiquidRevealTests {
 
     @Test("Stage 1 flow front grows monotonically 0 -> 1 and trail intensity decays exponentially")
     func flowFrontAndTrailDecay() {
-        let samples: [TimeInterval] = [0.0, 0.07, 0.14, 0.21, 0.28, 0.35, 0.42]
+        let samples: [TimeInterval] = [0.0, 0.03, 0.06, 0.10, 0.14, 0.17, 0.20]
         var prev: CGFloat = -1
         for t in samples {
             let frame = LiquidRevealPhysics.evaluate(elapsed: t, width: 185, height: 38, cornerRadius: 14)
@@ -71,7 +71,7 @@ struct LiquidRevealTests {
             prev = frame.flowProgress
         }
         let start = LiquidRevealPhysics.evaluate(elapsed: 0.0, width: 185, height: 38, cornerRadius: 14)
-        let end = LiquidRevealPhysics.evaluate(elapsed: 0.42, width: 185, height: 38, cornerRadius: 14)
+        let end = LiquidRevealPhysics.evaluate(elapsed: 0.20, width: 185, height: 38, cornerRadius: 14)
         #expect(abs(start.flowProgress - 0.0) < 1e-6)
         #expect(abs(end.flowProgress - 1.0) < 1e-6)
 
@@ -97,9 +97,9 @@ struct LiquidRevealTests {
     func stage3MicroDroplets() {
         let width: CGFloat = 212
         let midX = width * 0.5
-        let early = LiquidRevealPhysics.evaluate(elapsed: 0.68, width: width, height: 38, cornerRadius: 14)
-        let mid = LiquidRevealPhysics.evaluate(elapsed: 0.79, width: width, height: 38, cornerRadius: 14)
-        let late = LiquidRevealPhysics.evaluate(elapsed: 0.91, width: width, height: 38, cornerRadius: 14)
+        let early = LiquidRevealPhysics.evaluate(elapsed: 0.32, width: width, height: 38, cornerRadius: 14)
+        let mid = LiquidRevealPhysics.evaluate(elapsed: 0.39, width: width, height: 38, cornerRadius: 14)
+        let late = LiquidRevealPhysics.evaluate(elapsed: 0.455, width: width, height: 38, cornerRadius: 14)
 
         for frame in [early, mid, late] {
             #expect(frame.rippleActive)
@@ -128,20 +128,20 @@ struct LiquidRevealTests {
 
     // MARK: - 5. Analytical dampedOscillator
 
-    @Test("dampedOscillator starts at 0, overshoots subtly (1.0..1.05), and settles by t=0.92")
+    @Test("dampedOscillator starts at 0, overshoots subtly (1.0..1.05), and settles by t=0.46")
     func dampedOscillatorStepResponse() {
-        #expect(LiquidRevealPhysics.dampedOscillator(t: 0, omega0: 16.0, zeta: 0.78) == 0)
+        #expect(LiquidRevealPhysics.dampedOscillator(t: 0, omega0: 24.0, zeta: 0.78) == 0)
 
         var maxVal = 0.0
         var t = 0.0
-        while t <= 0.92 {
-            let v = LiquidRevealPhysics.dampedOscillator(t: t, omega0: 16.0, zeta: 0.78)
+        while t <= 0.46 {
+            let v = LiquidRevealPhysics.dampedOscillator(t: t, omega0: 24.0, zeta: 0.78)
             if v > maxVal { maxVal = v }
             t += 0.005
         }
         #expect(maxVal > 1.0 && maxVal < 1.05)
 
-        let settled = LiquidRevealPhysics.dampedOscillator(t: 0.92, omega0: 16.0, zeta: 0.78)
+        let settled = LiquidRevealPhysics.dampedOscillator(t: 0.46, omega0: 24.0, zeta: 0.78)
         #expect(abs(settled - 1.0) < 0.005)
     }
 

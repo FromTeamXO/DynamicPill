@@ -42,13 +42,13 @@ public struct LiquidRevealFrame: Equatable, Sendable {
 }
 
 public enum LiquidRevealPhysics {
-    public static let totalDuration: TimeInterval = 0.92
-    public static let islandRevealDelay: TimeInterval = 0.68
-    public static let stage1End: TimeInterval = 0.42
-    public static let stage2End: TimeInterval = 0.66
+    public static let totalDuration: TimeInterval = 0.46
+    public static let islandRevealDelay: TimeInterval = 0.30
+    public static let stage1End: TimeInterval = 0.20
+    public static let stage2End: TimeInterval = 0.31
 
     private static let launchAnglesDegrees: [Double] = [210, 242, 298, 330]
-    private static let launchSpeedFactors: [Double] = [125, 170, 170, 125]
+    private static let launchSpeedFactors: [Double] = [190, 260, 260, 190]
 
     public static func scaleFactor(for height: CGFloat) -> CGFloat {
         max(0.6, height / 34.0)
@@ -77,7 +77,7 @@ public enum LiquidRevealPhysics {
     }
 
     /// Analytical step response of a damped harmonic oscillator starting from 0 and settling to 1.
-    public static func dampedOscillator(t: Double, omega0: Double = 16.0, zeta: Double = 0.78) -> Double {
+    public static func dampedOscillator(t: Double, omega0: Double = 24.0, zeta: Double = 0.78) -> Double {
         guard t > 0, omega0 > 0 else { return 0 }
         if zeta < 1.0 {
             let root = sqrt(1.0 - zeta * zeta)
@@ -185,7 +185,7 @@ public enum LiquidRevealPhysics {
 
             let tau = (totalDuration - stage2End) * t3
             let drag = (1.0 - exp(-2.4 * tau)) / 2.4
-            let gravity = 280.0 * Double(u)
+            let gravity = 520.0 * Double(u)
             let originY = Double(safeH) + 12.0 * Double(u)
             let dropAlpha = CGFloat(max(0.0, 1.0 - pow(t3, 1.3)))
 
@@ -209,7 +209,7 @@ public enum LiquidRevealPhysics {
 
         let bloom: CGFloat = t < stage1End
             ? 0
-            : CGFloat(dampedOscillator(t: t - stage1End, omega0: 16.0, zeta: 0.78))
+            : CGFloat(dampedOscillator(t: t - stage1End, omega0: 24.0, zeta: 0.78))
 
         return LiquidRevealFrame(
             elapsed: t,
