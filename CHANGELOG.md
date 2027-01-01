@@ -1,5 +1,16 @@
 # Release notes
 
+## 3.15.0
+
+- Choose a notch or menu bar layout, adjust automatic sizing, set display and fullscreen behavior, and customize the opening animation and cover-colored waveform.
+- Reorder modules, detach supported panels, pin apps in the side dock and search Quick Actions from a dedicated Settings window.
+- Use File Tray for conversions, ZIP and GIF tools. Search clipboard history with on-device OCR, save snippets and copy screen colors.
+- Keep paused players available, switch cards, favorite Apple Music tracks and use supported browser playback speeds. Improve browser controls, lyrics matching and animated panel sizing.
+- Configure HUD previews, modifier-key shortcuts, low-battery alerts, audio outputs, Keep Awake, screenshot staging, download alerts and drive ejection.
+- Review Utilities after upgrading. Clipboard history, Meeting Kit and mount alerts default to on for new profiles. Screenshot staging and download alerts default to off.
+
+Thanks to the contributor behind [pull request #8](https://github.com/FromTeamXO/DynamicPill/pull/8).
+
 ## 3.14.0
 
 - Check GitHub for updates manually or daily and verify the downloaded DMG against its checksum.
