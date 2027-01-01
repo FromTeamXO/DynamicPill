@@ -52,8 +52,25 @@ struct PlaybackDeck {
         return cards.filter { $0 != current }.compactMap { sessions[$0]?.state }
     }
 
+    /// All active or paused-but-running background media sessions excluding `front`.
+    var backgroundSessions: [NowPlayingState] {
+        let current = front
+        return order.filter { $0 != current }.compactMap { id in
+            guard let session = sessions[id], session.state.hasMedia else { return nil }
+            return session.state
+        }
+    }
+
     mutating func select(_ id: String) {
         if cards.contains(id) { selected = id }
+    }
+
+    mutating func selectSession(_ id: String) {
+        guard let session = sessions[id] else { return }
+        selected = id
+        if !session.state.isPlaying {
+            held = id
+        }
     }
 
     mutating func update(_ value: NowPlayingState, at date: Date = Date(), outputOnly: Bool = false) {

@@ -51,6 +51,7 @@ final class NotchOverlayHost: ActivityHost {
     private var hoverOpenTask: Task<Void, Never>?
     private var hoverCloseTimer: Timer?
     private var hoverOutsideSince: TimeInterval?
+    private var reportedIdealHeight: CGFloat?
     private var isPinnedByClick = false
     private var isPointerOverCapsule = false
     private var stateMachine = NotchStateMachine()
@@ -200,6 +201,7 @@ final class NotchOverlayHost: ActivityHost {
             guard let self else { return }
             self.revealState.isRevealed = false
             self.revealState.isAppsDockOpen = false
+            self.reportedIdealHeight = nil
             self.appsDock.hide()
             self.liquidSplash.cancel()
             self.expandedPanel?.orderOut(nil)
@@ -726,26 +728,32 @@ final class NotchOverlayHost: ActivityHost {
     private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo, animated: Bool = false) {
         let panelWidth = CGFloat(model.workspace.panelWidth)
         let preferredHeight = CGFloat(model.workspace.panelHeight)
-        let lyricsOpen = model.selectedTab == .music
-            && model.lyricsEnabled
-            && model.lyrics.isPanelOpen
-            && model.media.currentPlatformTheme == nil
-        let platformExtra: CGFloat = (model.selectedTab == .music && model.media.currentPlatformTheme != nil) ? 44 : 0
-        let lyricsExtra: CGFloat
-        if lyricsOpen {
-            if case .loaded(let track) = model.lyrics.phase, !track.isEmpty, !track.instrumental {
-                lyricsExtra = 200
-            } else {
-                lyricsExtra = 110
-            }
+        let maxHeight = max(260, targetDisplay.visibleFrame.height - 64)
+        let rawTarget: CGFloat
+        if let ideal = reportedIdealHeight, ideal > 40 {
+            rawTarget = ideal
         } else {
-            lyricsExtra = 0
+            let lyricsOpen = model.selectedTab == .music
+                && model.lyricsEnabled
+                && model.lyrics.isPanelOpen
+                && model.media.currentPlatformTheme == nil
+            let platformExtra: CGFloat = (model.selectedTab == .music && model.media.currentPlatformTheme != nil) ? 44 : 0
+            let lyricsExtra: CGFloat
+            if lyricsOpen {
+                if case .loaded(let track) = model.lyrics.phase, !track.isEmpty, !track.instrumental {
+                    lyricsExtra = 200
+                } else {
+                    lyricsExtra = 110
+                }
+            } else {
+                lyricsExtra = 0
+            }
+            let hosting = panel.contentView as? NSHostingView<AnyView>
+            hosting?.layoutSubtreeIfNeeded()
+            let fittedHeight = hosting?.fittingSize.height ?? 0
+            rawTarget = max(fittedHeight, preferredHeight + lyricsExtra + platformExtra)
         }
-        let maxHeight = max(260, targetDisplay.visibleFrame.height - 80)
-        let hosting = panel.contentView as? NSHostingView<AnyView>
-        hosting?.layoutSubtreeIfNeeded()
-        let fittedHeight = hosting?.fittingSize.height ?? 0
-        let targetHeight = min(max(max(fittedHeight, preferredHeight + lyricsExtra + platformExtra), 190), maxHeight)
+        let targetHeight = min(max(rawTarget, 150), maxHeight)
         let panelSize = CGSize(width: panelWidth, height: targetHeight)
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
@@ -761,7 +769,7 @@ final class NotchOverlayHost: ActivityHost {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animated && !reduceMotion && panel.isVisible {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.24
+                ctx.duration = 0.22
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 panel.animator().setFrame(targetFrame, display: true)
             }
@@ -796,6 +804,15 @@ final class NotchOverlayHost: ActivityHost {
             pinTray: { [weak self] in self?.keepPanelPinned(true) },
             onCloseHost: { [weak self] in self?.hidePanel() },
             onToggleAppsDock: { [weak self] in self?.toggleAppsDock() },
+            onIdealHeightChange: { [weak self] height in
+                guard let self else { return }
+                if let existing = self.reportedIdealHeight, abs(existing - height) <= 1.0 { return }
+                self.reportedIdealHeight = height
+                guard self.stateMachine.isExpanded,
+                      let panel = self.expandedPanel,
+                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
+                self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
+            },
             onResize: { [weak self] width, height in
                 guard let self, let panel = self.expandedPanel,
                       let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
@@ -880,6 +897,7 @@ private struct ResizableExpandedPanelView: View {
     let pinTray: () -> Void
     let onCloseHost: () -> Void
     let onToggleAppsDock: () -> Void
+    let onIdealHeightChange: (CGFloat) -> Void
     let onResize: (CGFloat, CGFloat) -> Void
 
     @State private var dragStartSize: CGSize?
@@ -891,6 +909,7 @@ private struct ResizableExpandedPanelView: View {
         pinTray: @escaping () -> Void,
         onCloseHost: @escaping () -> Void,
         onToggleAppsDock: @escaping () -> Void,
+        onIdealHeightChange: @escaping (CGFloat) -> Void,
         onResize: @escaping (CGFloat, CGFloat) -> Void
     ) {
         self.model = model
@@ -900,6 +919,7 @@ private struct ResizableExpandedPanelView: View {
         self.pinTray = pinTray
         self.onCloseHost = onCloseHost
         self.onToggleAppsDock = onToggleAppsDock
+        self.onIdealHeightChange = onIdealHeightChange
         self.onResize = onResize
     }
 
@@ -913,7 +933,8 @@ private struct ResizableExpandedPanelView: View {
             isAppsDockOpen: revealState.isAppsDockOpen,
             pinTray: pinTray,
             onCloseHost: onCloseHost,
-            onToggleAppsDock: onToggleAppsDock
+            onToggleAppsDock: onToggleAppsDock,
+            onIdealHeightChange: onIdealHeightChange
         )
             .frame(width: width)
             .frame(minHeight: minHeight, alignment: .top)

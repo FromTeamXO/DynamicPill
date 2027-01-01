@@ -171,4 +171,39 @@ struct MediaThemeTests {
         let safariMsg = PlayerCommand.friendlyErrorMessage(code: 8, id: "com.apple.Safari")
         #expect(safariMsg.contains("Allow JavaScript from Apple Events"))
     }
+
+    @Test("PlaybackDeck includes paused background players and switches cleanly")
+    func playbackDeckIncludesPausedBackgroundPlayers() {
+        var deck = PlaybackDeck()
+
+        var musicState = NowPlayingState()
+        musicState.sourceBundleID = PlaybackDeck.music
+        musicState.sourceAppName = "Music"
+        musicState.title = "Track One"
+        musicState.artist = "Artist"
+        musicState.isPlaying = false
+
+        var chromeState = NowPlayingState()
+        chromeState.sourceBundleID = "com.google.Chrome"
+        chromeState.sourceAppName = "Google Chrome"
+        chromeState.title = "Tutorial - YouTube"
+        chromeState.isPlaying = true
+
+        deck.update(musicState)
+        deck.update(chromeState)
+
+        #expect(deck.front == "com.google.Chrome")
+        #expect(deck.backgroundSessions.contains { $0.sourceBundleID == PlaybackDeck.music })
+
+        deck.selectSession(PlaybackDeck.music)
+        #expect(deck.front == PlaybackDeck.music)
+        #expect(deck.sessions["com.google.Chrome"] != nil)
+        #expect(deck.backgroundSessions.contains { $0.sourceBundleID == "com.google.Chrome" })
+    }
+
+    @Test("Browser error messages never hardcode YouTube")
+    func browserErrorNeverMentionsYouTubePlaylist() {
+        let msg = PlayerCommand.friendlyErrorMessage(code: -600, id: "com.google.Chrome")
+        #expect(!msg.localizedCaseInsensitiveContains("youtube"))
+    }
 }

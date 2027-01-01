@@ -958,8 +958,53 @@ final class MediaRemoteController: ObservableObject {
         state.elapsedTime = session.reading(at: Date()).elapsedTime
     }
 
+    var switcherPlayers: [NowPlayingState] {
+        deck.backgroundSessions
+    }
+
+    func selectPlayerSession(_ id: String) {
+        deck.selectSession(id)
+        publish()
+    }
+
+    var activeTabLabel: String {
+        guard state.hasMedia else { return "Media" }
+        switch state.sourceBundleID {
+        case PlaybackDeck.music: return "Apple Music"
+        case PlaybackDeck.spotify: return "Spotify"
+        case "org.videolan.vlc": return "VLC"
+        case "com.apple.podcasts": return "Podcasts"
+        case "com.google.Chrome": return "Chrome"
+        case "com.apple.Safari": return "Safari"
+        case "com.microsoft.edgemac": return "Edge"
+        case "com.brave.Browser": return "Brave"
+        case "company.thebrowser.Browser": return "Arc"
+        case "org.mozilla.firefox": return "Firefox"
+        case "com.operasoftware.Opera": return "Opera"
+        case "com.vivaldi.Vivaldi": return "Vivaldi"
+        case "app.zen-browser.zen": return "Zen"
+        case "com.kagi.kagimacOS": return "Orion"
+        case "org.chromium.Chromium": return "Chromium"
+        default:
+            return state.sourceAppName.isEmpty ? "Media" : state.sourceAppName
+        }
+    }
+
+    private var toggleHintClearTask: Task<Void, Never>?
+
     @Published private(set) var sendingToggle = false
-    @Published private(set) var toggleHint: String?
+    @Published private(set) var toggleHint: String? {
+        didSet {
+            toggleHintClearTask?.cancel()
+            toggleHintClearTask = nil
+            guard let message = toggleHint, !message.isEmpty else { return }
+            toggleHintClearTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3.5))
+                guard !Task.isCancelled, self?.toggleHint == message else { return }
+                self?.toggleHint = nil
+            }
+        }
+    }
 
 
     private func sendDirect(_ action: PlayerCommand.Transport) -> Bool {

@@ -166,7 +166,7 @@ enum PlayerCommand {
             return "Player command failed (\(code)). Check app automation permissions."
         }
         if webPlayers.contains(id) {
-            return "Select one media tab. Previous and next require available YouTube playlist controls."
+            return "Control unavailable for this browser tab (Next/Previous needs a playlist)."
         }
         return "Open the player and check its playback queue."
     }

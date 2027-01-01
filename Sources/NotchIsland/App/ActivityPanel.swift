@@ -100,6 +100,20 @@ private struct LyricsDrawer<Content: View>: View {
     }
 }
 
+private struct PanelTopHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct PanelBodyHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct ActivityPanel: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var battery: BatteryMonitor
@@ -117,6 +131,8 @@ struct ActivityPanel: View {
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
     @State private var lastDragTab: ActivityTab?
+    @State private var measuredTopHeight: CGFloat = 0
+    @State private var measuredBodyHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let levels: MusicLevels
@@ -125,6 +141,7 @@ struct ActivityPanel: View {
     let onCloseHost: (() -> Void)?
     let isAppsDockOpen: Bool
     let onToggleAppsDock: (() -> Void)?
+    let onIdealHeightChange: ((CGFloat) -> Void)?
     init(
         model: ActivityModel,
         levels: MusicLevels,
@@ -132,12 +149,14 @@ struct ActivityPanel: View {
         isAppsDockOpen: Bool = false,
         pinTray: @escaping () -> Void,
         onCloseHost: (() -> Void)? = nil,
-        onToggleAppsDock: (() -> Void)? = nil
+        onToggleAppsDock: (() -> Void)? = nil,
+        onIdealHeightChange: ((CGFloat) -> Void)? = nil
     ) {
         self.pinTray = pinTray
         self.onCloseHost = onCloseHost
         self.isAppsDockOpen = isAppsDockOpen
         self.onToggleAppsDock = onToggleAppsDock
+        self.onIdealHeightChange = onIdealHeightChange
         self.levels = levels
         self.panelWidth = panelWidth
         self.model = model
@@ -188,6 +207,12 @@ struct ActivityPanel: View {
         }
     }
 
+    private func reportIdealHeight() {
+        let total = measuredTopHeight + measuredBodyHeight + 22
+        guard total > 40 else { return }
+        onIdealHeightChange?(total)
+    }
+
     private func ensureValidSelectedTab() {
         let tabs = availableTabs
         if !media.state.isPlaying && !media.state.hasMedia && tabs.contains(.fileTray) && model.selectedTab == .music {
@@ -206,7 +231,8 @@ struct ActivityPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
                 Text(model.showBattery ? "Battery" : "Dynamic Pill")
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -293,15 +319,7 @@ struct ActivityPanel: View {
             }
             .padding(.bottom, 8)
 
-            if model.showBattery && battery.hasBattery {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 8) {
-                        GalaxyBatteryRow(buds: model.buds)
-                        BatteryControlSection(battery: battery)
-                    }
-                }
-                .transition(.opacity)
-            } else {
+            if !(model.showBattery && battery.hasBattery) {
                 if updater.shouldShowBanner {
                     UpdateBannerSection(updater: updater)
                         .padding(.bottom, 8)
@@ -316,8 +334,30 @@ struct ActivityPanel: View {
 
                 tabBar
                     .padding(.bottom, 8)
+            }
+            }
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: PanelTopHeightKey.self, value: geo.size.height)
+                }
+            )
 
+            if model.showBattery && battery.hasBattery {
                 ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        GalaxyBatteryRow(buds: model.buds)
+                        BatteryControlSection(battery: battery)
+                    }
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: PanelBodyHeightKey.self, value: geo.size.height)
+                        }
+                    )
+                }
+                .transition(.opacity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
                     ZStack(alignment: .top) {
                         switch model.selectedTab {
                         case .music:
@@ -373,8 +413,24 @@ struct ActivityPanel: View {
                             .padding(.top, 7)
                             .transition(.opacity)
                     }
+                    }
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: PanelBodyHeightKey.self, value: geo.size.height)
+                        }
+                    )
                 }
             }
+        }
+        .onPreferenceChange(PanelTopHeightKey.self) { height in
+            guard height > 0, abs(height - measuredTopHeight) > 0.5 else { return }
+            measuredTopHeight = height
+            reportIdealHeight()
+        }
+        .onPreferenceChange(PanelBodyHeightKey.self) { height in
+            guard height > 0, abs(height - measuredBodyHeight) > 0.5 else { return }
+            measuredBodyHeight = height
+            reportIdealHeight()
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
@@ -440,7 +496,7 @@ struct ActivityPanel: View {
     private var liveActivityChips: [LiveActivityChip] {
         var chips: [LiveActivityChip] = []
 
-        for other in media.otherPlayers where other.isPlaying && other.hasMedia {
+        for other in media.switcherPlayers where other.hasMedia {
             let appName = media.playerName(other.sourceBundleID)
             let otherTheme = MediaPlatformTheme.detect(
                 bundleID: other.sourceBundleID,
@@ -451,14 +507,15 @@ struct ActivityPanel: View {
                 host: model.media.activeHosts[other.sourceBundleID]
             )
             let label = otherTheme?.displayName ?? appName
+            let chipColor: Color = other.isPlaying ? (otherTheme?.primaryColor ?? .mint) : .secondary
             chips.append(LiveActivityChip(
                 id: "other.\(other.sourceBundleID)",
-                symbol: otherTheme?.symbol ?? "play.circle.fill",
+                symbol: otherTheme?.symbol ?? (other.isPlaying ? "play.circle.fill" : "pause.circle"),
                 title: label,
-                color: otherTheme?.primaryColor ?? .mint,
+                color: chipColor,
                 isSelected: false,
                 action: {
-                    model.media.selectPlayer(other.sourceBundleID)
+                    model.media.selectPlayerSession(other.sourceBundleID)
                     switchTab(to: .music)
                 }
             ))
@@ -666,9 +723,10 @@ struct ActivityPanel: View {
                             HStack(spacing: 5) {
                                 Image(systemName: tab.symbol)
                                     .font(.system(size: 10.5, weight: .semibold))
-                                Text(tab.title)
+                                Text(tab == .music ? media.activeTabLabel : tab.title)
                                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                                 if let dotColor = tabIndicatorColor(for: tab), !isSelected {
                                     Circle()
                                         .fill(dotColor)
@@ -1560,210 +1618,451 @@ struct TimerDial: View {
 }
 
 private struct FileSection: View {
+    private enum SubTab: String, CaseIterable {
+        case files
+        case clipboard
+    }
+
     @ObservedObject var trayManager: DropTrayManager
     @ObservedObject var airDrop: AirDropController
     @ObservedObject var receipts: AirDropReceipts
     @ObservedObject var clipboard: ClipboardHistoryManager
     let targeted: Bool
     let pinTray: () -> Void
-    @State private var showClipboard = false
+    @State private var activeSubTab: SubTab = .files
     @State private var convertStatus: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 10) {
+            // Cyber-glass sub-switcher header: Files (N) | Clipboard (N) + Paste + AirDrop
             HStack(spacing: 6) {
-                HStack(spacing: 5) {
-                    Text("File Tray").font(.system(size: 13.5, weight: .semibold))
-                    if !trayManager.items.isEmpty {
-                        Text("\(trayManager.items.count)")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(.cyan)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
-                            .background(Color.cyan.opacity(0.16), in: Capsule())
-                    }
+                HStack(spacing: 2) {
+                    subTabButton(.files, label: "Files", count: trayManager.items.count)
+                    subTabButton(.clipboard, label: "Clipboard", count: clipboard.entries.count)
                 }
-                Spacer(minLength: 0)
-                if !trayManager.items.isEmpty {
-                    Button("Clear") { trayManager.clearAll() }.disabled(trayManager.importing)
-                        .foregroundStyle(.white.opacity(0.68))
-                }
+                .padding(2)
+                .background(Color.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.6))
+
+                Spacer(minLength: 2)
+
                 Button {
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.20)) {
-                        showClipboard.toggle()
-                    }
+                    pinTray()
+                    trayManager.pasteFromClipboard()
                 } label: {
-                    Image(systemName: showClipboard ? "doc.on.clipboard.fill" : "list.clipboard")
-                        .frame(width: 24, height: 24)
-                        .foregroundStyle(showClipboard ? Color.cyan : Color.white.opacity(0.8))
-                        .background(showClipboard ? Color.cyan.opacity(0.16) : Color.white.opacity(0.09), in: Circle())
-                        .overlay(alignment: .topTrailing) {
-                            if !clipboard.entries.isEmpty && !showClipboard {
-                                Circle()
-                                    .fill(Color.cyan)
-                                    .frame(width: 5.5, height: 5.5)
-                                    .offset(x: 1, y: -1)
-                            }
-                        }
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Paste")
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(Color.white.opacity(0.09), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
                 }
-                .help("Searchable Clipboard History (password-manager safe)")
-                .accessibilityLabel("Toggle Clipboard History")
-                Button { pinTray(); trayManager.pasteFromClipboard() } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard")
-                        .padding(.horizontal, 8).frame(height: 24)
-                        .background(.white.opacity(0.09), in: Capsule())
-                }
+                .help("Paste file, image, or text from clipboard")
+
                 Button {
                     airDrop.present(trayManager.items.map(\.url))
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3.5) {
                         if let status = airDrop.status {
                             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || status != .active)) { context in
                                 TransferMark(status: status, phase: (context.date.timeIntervalSinceReferenceDate / 1.25).truncatingRemainder(dividingBy: 1), compact: true)
                             }
-                        } else { AirDropMark() }
-                        Text(trayManager.items.count > 1 ? "AirDrop All" : "AirDrop")
+                        } else {
+                            AirDropMark()
+                        }
+                        Text(trayManager.items.count > 1 ? "Send All" : "AirDrop")
                     }
                     .foregroundStyle(.cyan)
-                    .padding(.horizontal, 9).frame(height: 24)
-                    .background(.cyan.opacity(0.16), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.32), lineWidth: 0.6))
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(Color.cyan.opacity(0.16), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.36), lineWidth: 0.7))
                 }
                 .disabled(airDrop.isPresenting || trayManager.importing)
             }
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: 10.5, weight: .semibold))
             .buttonStyle(PressStyle())
 
-            if showClipboard {
-                clipboardDrawer
+            if activeSubTab == .clipboard {
+                clipboardView
+                    .transition(.opacity)
+            } else {
+                filesView
                     .transition(.opacity)
             }
 
-            if trayManager.items.isEmpty {
-                VStack(spacing: 4) {
-                    Image(systemName: "tray.and.arrow.down")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.65))
-                        .scaleEffect(targeted && !reduceMotion ? 1.18 : 1.0)
-                    Text(targeted ? "Release to stage files" : "Drop files here or on the notch")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.82))
-                    Text("Drag to stage · right-click to convert, zip, or GIF")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.46))
-                }
-                .frame(maxWidth: .infinity).frame(height: 68)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(targeted ? Color.cyan.opacity(0.10) : .white.opacity(0.035))
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            targeted ? Color.cyan.opacity(0.75) : .white.opacity(0.18),
-                            style: StrokeStyle(lineWidth: targeted ? 1.4 : 1, dash: [4, 4])
-                        )
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(trayManager.items) { item in trayItemCard(item) }
-                    }
-                }.frame(height: 90)
-            }
             if let convertStatus {
-                Text(convertStatus).font(.system(size: 11)).foregroundStyle(.cyan)
+                Text(convertStatus)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.cyan)
             } else if trayManager.importing {
-                Text("Adding files…").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Adding files…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             } else if let message = trayManager.notice {
-                Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             } else if let url = receipts.latest {
                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-                    HStack {
+                    HStack(spacing: 6) {
                         AirDropMark()
-                        Text("Received \(url.lastPathComponent)").lineLimit(1).truncationMode(.middle)
+                        Text("Received \(url.lastPathComponent)")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Spacer()
                         Image(systemName: "folder")
                     }
-                }.buttonStyle(.plain).font(.system(size: 12))
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
             } else if let message = airDrop.message {
-                Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: activeSubTab)
         .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: trayManager.notice)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: trayManager.items)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: targeted)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: receipts.latest)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: trayManager.items)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: targeted)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: receipts.latest)
     }
 
-    private var clipboardDrawer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                TextField("Search text, file, or OCR…", text: $clipboard.searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11))
-                if !clipboard.entries.isEmpty {
-                    Button("Clear") { clipboard.clearAll() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+    private func subTabButton(_ tab: SubTab, label: String, count: Int) -> some View {
+        let selected = activeSubTab == tab
+        return Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.80)) {
+                activeSubTab = tab
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(selected ? .black : .cyan)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(selected ? Color.cyan : Color.cyan.opacity(0.18), in: Capsule())
                 }
             }
+            .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? .white : .white.opacity(0.65))
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(selected ? Color.white.opacity(0.14) : Color.clear)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+    }
 
-            Text("Password-manager safe · memory only")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.secondary)
+    @ViewBuilder
+    private var filesView: some View {
+        if trayManager.items.isEmpty {
+            VStack(spacing: 5) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.65))
+                    .scaleEffect(targeted && !reduceMotion ? 1.18 : 1.0)
+                Text(targeted ? "Release to stage files" : "Drop files here or on the notch")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.86))
+                Text("Right-click any file to convert, zip, or create GIF")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 74)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(targeted ? Color.cyan.opacity(0.11) : Color.white.opacity(0.035))
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: targeted
+                                ? [Color(red: 0.0, green: 0.94, blue: 1.0), Color(red: 0.55, green: 0.36, blue: 0.96)]
+                                : [Color.white.opacity(0.20), Color.white.opacity(0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        style: StrokeStyle(lineWidth: targeted ? 1.5 : 1.0, dash: [5, 4])
+                    )
+            }
+        } else {
+            VStack(spacing: 6) {
+                ForEach(trayManager.items) { item in
+                    trayItemRow(item)
+                }
+                if trayManager.items.count > 1 {
+                    HStack {
+                        Spacer()
+                        Button("Clear All") {
+                            trayManager.clearAll()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .disabled(trayManager.importing)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    private var clipboardView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.cyan.opacity(0.85))
+                TextField("Search text, file, or OCR text…", text: $clipboard.searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                if !clipboard.searchQuery.isEmpty {
+                    Button { clipboard.searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(Color.white.opacity(0.07), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
+
+            HStack {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.mint)
+                    Text("Password-manager safe · RAM-only")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                Spacer()
+                if !clipboard.entries.isEmpty {
+                    Button("Clear All") { clipboard.clearAll() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.red.opacity(0.85))
+                }
+            }
 
             let items = clipboard.filteredEntries
             if items.isEmpty {
-                Text(clipboard.searchQuery.isEmpty ? "No clipboard items yet." : "No matching items.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 4)
+                VStack(spacing: 4) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text(clipboard.searchQuery.isEmpty ? "Copy text, images, or files to capture." : "No matching clipboard entries.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 4) {
-                        ForEach(items.prefix(8)) { entry in
-                            HStack(spacing: 6) {
-                                Image(systemName: entry.kind == .image ? "photo" : (entry.kind == .file ? "doc" : "text.alignleft"))
-                                    .font(.system(size: 10))
+                VStack(spacing: 5) {
+                    ForEach(items.prefix(12)) { entry in
+                        HStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.cyan.opacity(0.14))
+                                Image(systemName: entry.kind == .image ? "photo" : (entry.kind == .file ? "doc.fill" : "text.alignleft"))
+                                    .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.cyan)
+                            }
+                            .frame(width: 26, height: 26)
+
+                            VStack(alignment: .leading, spacing: 1.5) {
                                 Text(entry.displayTitle)
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.92))
                                     .lineLimit(1)
-                                Spacer(minLength: 2)
                                 if let ocr = entry.ocrText, !ocr.isEmpty {
-                                    Button("OCR") { clipboard.copyOCRText(entry) }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.mini)
-                                        .help("Copy recognized OCR text")
+                                    HStack(spacing: 4) {
+                                        Text("OCR")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(.mint)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 0.5)
+                                            .background(Color.mint.opacity(0.16), in: Capsule())
+                                        Text(ocr)
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
                                 }
-                                Button("Copy") { clipboard.copyToClipboard(entry) }
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if let ocr = entry.ocrText, !ocr.isEmpty {
+                                Button("OCR") { clipboard.copyOCRText(entry) }
                                     .buttonStyle(.bordered)
                                     .controlSize(.mini)
-                                Button { clipboard.remove(entry) } label: {
-                                    Image(systemName: "xmark").font(.system(size: 8.5))
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(.secondary)
+                                    .help("Copy recognized OCR text")
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            Button("Copy") { clipboard.copyToClipboard(entry) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            Button { clipboard.remove(entry) } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Delete entry")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.white.opacity(0.055))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(.white.opacity(0.09), lineWidth: 0.6)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func formattedFileSize(for url: URL) -> String {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let bytes = values.fileSize else { return "File" }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func trayItemRow(_ item: TrayItem) -> some View {
+        HStack(spacing: 8) {
+            Image(nsImage: trayManager.icon(for: item))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 28, height: 28)
+                .padding(3)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.fileName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(formattedFileSize(for: item.url))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.52))
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 5) {
+                Button { airDrop.present([item.url]) } label: {
+                    AirDropMark()
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.cyan)
+                        .frame(width: 22, height: 22)
+                        .background(Color.cyan.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .disabled(airDrop.isPresenting)
+                .help("AirDrop \(item.fileName)")
+
+                Button { trayManager.reveal(item) } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.80))
+                        .frame(width: 22, height: 22)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .help("Reveal in Finder")
+
+                Button { trayManager.remove(item) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .frame(width: 22, height: 22)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+                .help("Remove from tray")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(0.10), lineWidth: 0.6)
+        )
+        .onTapGesture(count: 2) {
+            trayManager.open(item)
+        }
+        .onDrag {
+            NSItemProvider(object: item.url as NSURL)
+        }
+        .contextMenu {
+            Button("Open") { trayManager.open(item) }
+            Button("Reveal in Finder") { trayManager.reveal(item) }
+            Divider()
+            let ext = item.url.pathExtension.lowercased()
+            if ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "webp", "bmp"].contains(ext) {
+                Menu("Convert Image") {
+                    ForEach(QuickImageFormat.allCases) { format in
+                        Button("Convert to \(format.title)") {
+                            let dir = convertOutputDir()
+                            runConvert("Converting to \(format.title)") {
+                                try await FileQuickConvert.convertImage(at: item.url, to: format, in: dir)
+                            }
                         }
                     }
                 }
-                .frame(maxHeight: 110)
             }
+            if ["mp4", "mov", "m4v", "webm"].contains(ext) {
+                Button("Convert Video → GIF") {
+                    let dir = convertOutputDir()
+                    runConvert("Creating GIF") {
+                        try await FileQuickConvert.videoToGIF(at: item.url, in: dir)
+                    }
+                }
+            }
+            Button("Zip") {
+                let dir = convertOutputDir()
+                runConvert("Zipping") {
+                    try await FileQuickConvert.zip(url: item.url, in: dir)
+                }
+            }
+            if ext == "zip" {
+                Button("Unzip") {
+                    let dir = convertOutputDir()
+                    runConvert("Unzipping") {
+                        try await FileQuickConvert.unzip(url: item.url, in: dir)
+                    }
+                }
+            }
+            Divider()
+            Button("Remove") { trayManager.remove(item) }
         }
-        .padding(8)
-        .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func convertOutputDir() -> URL {

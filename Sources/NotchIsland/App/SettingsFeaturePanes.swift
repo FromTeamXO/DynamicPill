@@ -908,7 +908,11 @@ struct SettingsAboutPane: View {
             accent: CyberPalette.neonMint,
             interactiveTilt: true
         ) {
-            HStack(spacing: 8) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 118), spacing: 8, alignment: .leading)],
+                alignment: .leading,
+                spacing: 8
+            ) {
                 CyberStatusChip(text: "MIT LICENSE", color: CyberPalette.neonMint, icon: "doc.text.fill")
                 CyberStatusChip(text: "ZERO PURPLE DOT", color: CyberPalette.auroraCyan, icon: "shield.checkered")
                 CyberStatusChip(text: "0% IDLE CPU", color: CyberPalette.neonSky, icon: "bolt.fill")
