@@ -208,6 +208,86 @@ enum WorkspaceActionRegistry {
             handler: { host.openTab(.clock) }
         ))
         list.append(WorkspaceAction(
+            id: "tools.open",
+            title: "Open Tools",
+            subtitle: "Focus studio, scratchpad, teleprompter, shortcuts, and lock",
+            keywords: ["tab", "tools", "focus", "notes", "prompter", "shortcuts", "lock"],
+            systemImage: "square.grid.2x2",
+            handler: { host.openTab(.tools) }
+        ))
+        list.append(WorkspaceAction(
+            id: "teleprompter.toggle",
+            title: model.teleprompter.isVisible ? "Hide Teleprompter" : "Toggle Teleprompter",
+            subtitle: "Below-camera scrolling script overlay",
+            keywords: ["teleprompter", "script", "camera", "scroll", "stealth"],
+            systemImage: "text.bubble",
+            handler: { model.teleprompter.toggleVisibility() }
+        ))
+        list.append(WorkspaceAction(
+            id: "focus.start25",
+            title: "Start 25m Focus",
+            subtitle: "Begin a 25-minute Focus Studio session",
+            keywords: ["focus", "pomodoro", "timer", "25m", "deep work"],
+            systemImage: "timer",
+            handler: { model.focusTimer.startPreset(.focus25) }
+        ))
+        list.append(WorkspaceAction(
+            id: "focus.start5",
+            title: "Start 5m Break",
+            subtitle: "Begin a 5-minute short break",
+            keywords: ["focus", "break", "timer", "5m", "rest"],
+            systemImage: "cup.and.saucer",
+            handler: { model.focusTimer.startPreset(.shortBreak5) }
+        ))
+        list.append(WorkspaceAction(
+            id: "focus.toggle",
+            title: model.focusTimer.isRunning ? "Pause Focus Timer" : "Pause / Resume Focus Timer",
+            subtitle: model.focusTimer.isRunning ? "Pause active \(model.focusTimer.mode.title)" : "Resume Focus Studio timer",
+            keywords: ["focus", "timer", "pause", "resume", "toggle"],
+            systemImage: model.focusTimer.isRunning ? "pause.fill" : "play.fill",
+            isEnabled: model.focusTimer.isRunning || model.focusTimer.remainingSeconds > 0,
+            disabledReason: "No active focus timer to resume",
+            handler: { model.focusTimer.togglePlayPause() }
+        ))
+        list.append(WorkspaceAction(
+            id: "scratchpad.open",
+            title: "Open Scratchpad",
+            subtitle: "Quick persistent notes inside Tools",
+            keywords: ["scratchpad", "notes", "memo", "text", "tools"],
+            systemImage: "note.text",
+            handler: { host.openTab(.tools) }
+        ))
+        list.append(WorkspaceAction(
+            id: "shortcuts.refresh",
+            title: "Refresh Apple Shortcuts",
+            subtitle: "Reload available shortcuts from /usr/bin/shortcuts",
+            keywords: ["shortcuts", "automation", "refresh", "reload"],
+            systemImage: "arrow.clockwise",
+            handler: { Task { await model.shortcuts.refresh() } }
+        ))
+        let firstPinnedShortcut = model.shortcuts.pinnedShortcuts.first
+        list.append(WorkspaceAction(
+            id: "shortcuts.runFirstPinned",
+            title: firstPinnedShortcut.map { "Run Pinned Shortcut: \($0)" } ?? "Run Pinned Shortcut",
+            subtitle: firstPinnedShortcut.map { "Execute \"\($0)\" via Apple Shortcuts" } ?? "Pin a shortcut in Tools or Settings",
+            keywords: ["shortcuts", "run", "pinned", "automation"],
+            systemImage: "bolt.fill",
+            isEnabled: firstPinnedShortcut != nil,
+            disabledReason: "No shortcuts pinned",
+            handler: {
+                guard let name = model.shortcuts.pinnedShortcuts.first else { return }
+                Task { await model.shortcuts.run(name) }
+            }
+        ))
+        list.append(WorkspaceAction(
+            id: "lock.start",
+            title: "Start Keyboard Cleaning Lock",
+            subtitle: "Temporarily lock keys for cleaning (\(model.cleaningLock.defaultDuration)s · ⌘⎋ unlocks)",
+            keywords: ["lock", "keyboard", "cleaning", "wipe"],
+            systemImage: "keyboard.badge.ellipsis",
+            handler: { _ = model.cleaningLock.start() }
+        ))
+        list.append(WorkspaceAction(
             id: "nav.openBattery",
             title: "Open Battery & Power",
             subtitle: "Inspect battery status and energy mode",

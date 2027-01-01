@@ -71,6 +71,9 @@ struct ActivityPanel: View {
     @ObservedObject var keepAwake: KeepAwakeController
     @ObservedObject var volumes: VolumeMountMonitor
     @ObservedObject var meetingKit: MeetingSurvivalController
+    @ObservedObject var focusTimer: FocusTimerController
+    @ObservedObject var cleaningLock: KeyboardCleaningLock
+    @ObservedObject var teleprompter: TeleprompterController
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -115,6 +118,9 @@ struct ActivityPanel: View {
         keepAwake = model.keepAwake
         volumes = model.volumes
         meetingKit = model.meetingKit
+        focusTimer = model.focusTimer
+        cleaningLock = model.cleaningLock
+        teleprompter = model.teleprompter
     }
 
     private var showingLyrics: Bool {
@@ -348,6 +354,13 @@ struct ActivityPanel: View {
                                 .padding(11)
                                 .background { tabCardBackground }
                                 .id("tab-clock")
+                                .transition(tabTransition)
+
+                        case .tools:
+                            ToolsTabView(model: model)
+                                .padding(10)
+                                .background { tabCardBackground }
+                                .id("tab-tools")
                                 .transition(tabTransition)
                         }
                     }
@@ -614,10 +627,16 @@ struct ActivityPanel: View {
     }
 
     private var availableTabs: [ActivityTab] {
-        let configured = model.workspace.orderedEnabledTabModules()
+        var configured = model.workspace.orderedEnabledTabModules()
             .compactMap { ActivityTab(moduleID: $0) }
             .filter { $0 != .clock || model.clock.current != nil }
-        return configured.isEmpty ? [.music, .fileTray] : configured
+        if configured.isEmpty {
+            configured = [.music, .fileTray]
+        }
+        if !configured.contains(.tools) {
+            configured.append(.tools)
+        }
+        return configured
     }
 
     private var tabBar: some View {
@@ -663,17 +682,17 @@ struct ActivityPanel: View {
                         Button {
                             switchTab(to: tab)
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: tabs.count > 3 ? 3.5 : 5) {
                                 Image(systemName: tab.symbol)
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: tabs.count > 3 ? 10 : 10.5, weight: .semibold))
                                 Text(tab == .music ? media.activeTabLabel : tab.title)
-                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .font(.system(size: tabs.count > 3 ? 10.5 : 11.5, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
+                                    .minimumScaleFactor(0.75)
                                 if let dotColor = tabIndicatorColor(for: tab), !isSelected {
                                     Circle()
                                         .fill(dotColor)
-                                        .frame(width: 5, height: 5)
+                                        .frame(width: 4.5, height: 4.5)
                                 }
                             }
                             .foregroundStyle(isSelected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
@@ -732,6 +751,11 @@ struct ActivityPanel: View {
             return (!tray.items.isEmpty || airDrop.status != nil) ? PremiumPalette.slateBlue : nil
         case .clock:
             return model.clock.current != nil ? PremiumPalette.amber : nil
+        case .tools:
+            if cleaningLock.isLocked { return PremiumPalette.rose }
+            if focusTimer.isRunning { return PremiumPalette.amber }
+            if teleprompter.isVisible { return PremiumPalette.slateBlue }
+            return nil
         }
     }
 
@@ -2471,6 +2495,10 @@ struct DetachedTabContent: View {
             case .clock:
                 ClockSection(clock: model.clock, controls: model.clockControls)
                     .padding(14)
+                    .background(cardBackground)
+            case .tools:
+                ToolsTabView(model: model)
+                    .padding(12)
                     .background(cardBackground)
             }
         }

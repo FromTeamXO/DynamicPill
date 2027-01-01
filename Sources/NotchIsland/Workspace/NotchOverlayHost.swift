@@ -65,6 +65,7 @@ final class NotchOverlayHost: ActivityHost {
     private let bluetoothAlert = BluetoothAlertOverlayController()
     private let notificationDropdown = NotificationDropdownOverlayController()
     private let appsDock = PinnedAppsSideDockController()
+    private let teleprompterOverlay = TeleprompterOverlayController()
     private let revealState = ExpandedRevealState()
     private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
@@ -105,6 +106,7 @@ final class NotchOverlayHost: ActivityHost {
         bindObservers()
         rebuildCapsules()
         syncVisualizerTimer()
+        syncTeleprompterOverlay()
     }
 
     func stop() {
@@ -124,6 +126,8 @@ final class NotchOverlayHost: ActivityHost {
         bluetoothAlert.hide()
         notificationDropdown.hide()
         appsDock.hide()
+        teleprompterOverlay.hide()
+        model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
         lastHeadphoneShown = nil
         hidePanel()
@@ -414,6 +418,8 @@ final class NotchOverlayHost: ActivityHost {
             bluetoothAlert.hide()
         notificationDropdown.hide()
             appsDock.hide()
+            teleprompterOverlay.hide()
+            model.cleaningLock.unlock()
             revealState.isAppsDockOpen = false
             lastHeadphoneShown = nil
             hidePanel()
@@ -423,6 +429,7 @@ final class NotchOverlayHost: ActivityHost {
             syncVisualizerTimer()
             syncUnderNotchWaveform()
             syncBluetoothAlert()
+            syncTeleprompterOverlay()
         }
     }
 
@@ -526,6 +533,47 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncVisualizerTimer() }
             .store(in: &cancellables)
+
+        model.teleprompter.$isVisible
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$panelWidth
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$panelHeight
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$stealthFromScreenShare
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$selectedScriptID
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+    }
+
+    private func syncTeleprompterOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.teleprompter.isVisible,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            teleprompterOverlay.hide()
+            return
+        }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let anchor = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        teleprompterOverlay.update(controller: model.teleprompter, on: screen, capsuleRect: anchor)
     }
 
     private func syncVisualizerTimer() {
@@ -672,6 +720,7 @@ final class NotchOverlayHost: ActivityHost {
         updateFullscreenVisibility()
         syncUnderNotchWaveform()
         syncBluetoothAlert()
+        syncTeleprompterOverlay()
     }
 
     private func repositionCapsules() {
@@ -687,6 +736,7 @@ final class NotchOverlayHost: ActivityHost {
         }
         syncUnderNotchWaveform()
         syncBluetoothAlert()
+        syncTeleprompterOverlay()
     }
 
     private func syncBluetoothAlert() {
@@ -709,6 +759,7 @@ final class NotchOverlayHost: ActivityHost {
             }
         }
         syncVisualizerTimer()
+        syncTeleprompterOverlay()
     }
 
     private func handleEventPopup(_ state: PillState) {

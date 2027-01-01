@@ -6,6 +6,7 @@ enum ActivityTab: String, CaseIterable, Identifiable {
     case music
     case fileTray
     case clock
+    case tools
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum ActivityTab: String, CaseIterable, Identifiable {
         case .music: return "Music"
         case .fileTray: return "File Tray"
         case .clock: return "Clock"
+        case .tools: return "Tools"
         }
     }
 
@@ -22,14 +24,16 @@ enum ActivityTab: String, CaseIterable, Identifiable {
         case .music: return "music.note"
         case .fileTray: return "tray.and.arrow.down"
         case .clock: return "timer"
+        case .tools: return "square.grid.2x2"
         }
     }
 
-    var moduleID: WorkspaceModuleID {
+    var moduleID: WorkspaceModuleID? {
         switch self {
         case .music: return .music
         case .fileTray: return .fileTray
         case .clock: return .clock
+        case .tools: return nil
         }
     }
 
@@ -66,6 +70,14 @@ final class ActivityModel: ObservableObject {
     let snippets: SnippetsAndLauncherStore
     let updater: UpdateManager
     let workspace: WorkspacePreferences
+    let teleprompter: TeleprompterController
+    let focusTimer: FocusTimerController
+    let scratchpad: ScratchpadStore
+    let shortcuts: ShortcutsRunner
+    let cleaningLock: KeyboardCleaningLock
+    var isAnyToolPresented: Bool {
+        teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked
+    }
     @Published private(set) var compact = PillState()
     @Published var selectedTab: ActivityTab = .music
     @Published var showSettings = false
@@ -103,6 +115,21 @@ final class ActivityModel: ObservableObject {
         self.workspace = WorkspacePreferences(defaults: defaults)
         self.m3 = WorkspaceM3Settings(defaults: defaults)
         self.snippets = SnippetsAndLauncherStore(defaults: defaults)
+        if defaults == nil {
+            let testDir = trayDirectory ?? FileManager.default.temporaryDirectory
+                .appendingPathComponent("dp-test-tools-\(UUID().uuidString)", isDirectory: true)
+            self.teleprompter = TeleprompterController(storageURL: testDir.appendingPathComponent("teleprompter.json"))
+            self.focusTimer = FocusTimerController(storageURL: testDir.appendingPathComponent("focus-history.json"))
+            self.scratchpad = ScratchpadStore(storageURL: testDir.appendingPathComponent("scratchpad.json"))
+            self.shortcuts = ShortcutsRunner(defaults: nil)
+            self.cleaningLock = KeyboardCleaningLock(installTap: false)
+        } else {
+            self.teleprompter = TeleprompterController()
+            self.focusTimer = FocusTimerController()
+            self.scratchpad = ScratchpadStore()
+            self.shortcuts = ShortcutsRunner(defaults: defaults)
+            self.cleaningLock = KeyboardCleaningLock()
+        }
         let trayRef = self.tray
         var screenshotNotifier: (@MainActor (URL) -> Void)?
         self.screenshots = ScreenshotWatcher { url in
@@ -157,7 +184,7 @@ final class ActivityModel: ObservableObject {
             case .unplugged:
                 self.showBatteryBanner(.init(kind: .disconnected, percentage: event.percentage), seconds: 1.9)
             case .low:
-                self.show(BriefStatus(symbol: "bolt.fill", text: "", color: .red), seconds: 3)
+                self.show(BriefStatus(symbol: "bolt.fill", text: "Low battery · \(event.percentage)%", color: .red), seconds: 3)
             }
         }.store(in: &cancellables)
         hud.$activeHUD.compactMap { $0 }.sink { [weak self] hud in
@@ -213,6 +240,23 @@ final class ActivityModel: ObservableObject {
             }
             headphoneMonitor = HeadphoneMonitor(buds: buds) { [weak self] in self?.showConnection($0) }
         }
+        focusTimer.onComplete = { [weak self] mode, durationSeconds in
+            let span = durationSeconds >= 60 ? "\(durationSeconds / 60)m" : "\(durationSeconds)s"
+            self?.showBriefNotice(
+                "\(mode.title) complete · \(span)",
+                symbol: "timer",
+                color: PremiumPalette.amber,
+                seconds: 3.5
+            )
+        }
+        shortcuts.onStatus = { [weak self] message, isError in
+            self?.showBriefNotice(
+                message,
+                symbol: isError ? "exclamationmark.triangle.fill" : "bolt.fill",
+                color: isError ? PremiumPalette.rose : PremiumPalette.sage,
+                seconds: 2.5
+            )
+        }
         syncWorkspaceSettings()
         syncM3Settings()
         refresh()
@@ -264,6 +308,9 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        cleaningLock.unlock()
+        teleprompter.hide()
+        scratchpad.saveNow()
         keepAwake.release()
         meetingKit.restoreMuteIfNeeded()
         meetingKit.setMonitoringEnabled(false)
@@ -418,9 +465,6 @@ final class ActivityModel: ObservableObject {
         next.transfer = airDrop.status != nil || receipts.latest != nil
         next.playerCount = playing ? media.otherPlayers.filter { $0.isPlaying }.count + 1 : 0
         next.alwaysShowBattery = alwaysShowBattery
-        if notice?.symbol == "bolt.fill" && !playing && clockValue == nil && !next.hasPrivacy && !next.transfer {
-            next.notice = nil
-        }
         next.transferStatus = airDrop.status ?? (receipts.latest != nil ? .complete : .active)
         next.timerFraction = clockValue?.fraction
         next.timerDuration = clockValue?.duration ?? 0
