@@ -5,8 +5,8 @@ import SwiftUI
 /// Single-pass `Canvas` with concentric vector strokes — zero `.blur()`, zero `CIFilter`, zero `.shadow(radius:)`.
 public struct UnderNotchWaveformView: View {
     public static let barCount = 13
-    public static let preferredHeight: CGFloat = 18
-    public static let preferredSize = CGSize(width: 140, height: 18)
+    public static let preferredHeight: CGFloat = 20
+    public static let preferredSize = CGSize(width: 140, height: 20)
 
     public let bars: [CGFloat]
     public let accent: Color
@@ -121,47 +121,55 @@ public struct UnderNotchWaveformView: View {
             Canvas { context, size in
                 let w = size.width
                 guard w > 16 else { return }
-                let baseY: CGFloat = 2.8
-                let maxAmp: CGFloat = min(11.5, max(4.0, size.height - baseY - 3.5))
-                let samples = max(36, Int(w / 2.2))
+                let baseY: CGFloat = 3.8
+                let maxAmp: CGFloat = min(10.5, max(4.0, size.height - baseY - 4.2))
+                let samples = max(48, Int(w / 1.8))
 
-                var primaryPath = Path()
-                var secondaryPath = Path()
-                var fillPath = Path()
-                fillPath.move(to: CGPoint(x: 0, y: baseY))
+                var topPoints: [CGPoint] = []
+                var primaryPoints: [CGPoint] = []
+                var secondaryPoints: [CGPoint] = []
+                topPoints.reserveCapacity(samples + 1)
+                primaryPoints.reserveCapacity(samples + 1)
+                secondaryPoints.reserveCapacity(samples + 1)
 
                 for step in 0...samples {
                     let u = Double(step) / Double(samples)
                     let x = CGFloat(u) * w
-                    // Window pins both ends seamlessly to (0, baseY) and (w, baseY).
-                    let window = pow(sin(u * .pi), 1.6)
 
-                    // Primary 3-band harmonic crest dipping cleanly downward from the notch seam.
-                    let w1 = 0.55 * (0.5 + 0.5 * sin(u * 3.2 * .pi - t * 4.2)) * energies.bass
-                    let w2 = 0.30 * (0.5 + 0.5 * sin(u * 6.1 * .pi + t * 5.6)) * energies.mid
-                    let w3 = 0.15 * (0.5 + 0.5 * cos(u * 9.8 * .pi - t * 7.2)) * energies.treble
-                    let crest = max(0.08, min(1.0, (w1 + w2 + w3) * 1.18 + 0.12))
-                    let py = baseY + maxAmp * CGFloat(window * crest)
+                    // Gently curve the outer 22% upward so the ribbon wraps smoothly around the notch's rounded corners.
+                    let edgeDist = min(u, 1.0 - u)
+                    let cornerT = max(0.0, 1.0 - edgeDist / 0.22)
+                    let cornerLift = 2.6 * CGFloat(pow(cornerT, 2.2))
+                    let seamY = baseY - cornerLift
+
+                    // Broad, silky bell envelope pins amplitude smoothly to zero before the corners.
+                    let window = pow(sin(u * .pi), 2.15)
+
+                    // Primary 3-band harmonic crest dipping cleanly downward from the curved seam.
+                    let w1 = 0.55 * (0.5 + 0.5 * sin(u * 3.0 * .pi - t * 4.0)) * energies.bass
+                    let w2 = 0.30 * (0.5 + 0.5 * sin(u * 5.6 * .pi + t * 5.4)) * energies.mid
+                    let w3 = 0.15 * (0.5 + 0.5 * cos(u * 8.8 * .pi - t * 6.8)) * energies.treble
+                    let crest = max(0.08, min(1.0, (w1 + w2 + w3) * 1.15 + 0.12))
+                    let py = seamY + maxAmp * CGFloat(window * crest)
 
                     // Counter-flowing secondary harmonic shimmer.
-                    let s1 = 0.55 * (0.5 + 0.5 * sin(u * 4.1 * .pi + t * 3.9)) * energies.mid
-                    let s2 = 0.45 * (0.5 + 0.5 * cos(u * 7.6 * .pi - t * 6.0)) * energies.treble
-                    let sCrest = max(0.06, min(0.90, (s1 + s2) * 1.05 + 0.08))
-                    let sy = baseY + maxAmp * 0.78 * CGFloat(window * sCrest)
+                    let s1 = 0.55 * (0.5 + 0.5 * sin(u * 3.9 * .pi + t * 3.7)) * energies.mid
+                    let s2 = 0.45 * (0.5 + 0.5 * cos(u * 7.2 * .pi - t * 5.8)) * energies.treble
+                    let sCrest = max(0.06, min(0.88, (s1 + s2) * 1.02 + 0.08))
+                    let sy = seamY + maxAmp * 0.76 * CGFloat(window * sCrest)
 
-                    let pt1 = CGPoint(x: x, y: py)
-                    let pt2 = CGPoint(x: x, y: sy)
-                    if step == 0 {
-                        primaryPath.move(to: pt1)
-                        secondaryPath.move(to: pt2)
-                    } else {
-                        primaryPath.addLine(to: pt1)
-                        secondaryPath.addLine(to: pt2)
-                    }
-                    fillPath.addLine(to: pt1)
+                    topPoints.append(CGPoint(x: x, y: seamY))
+                    primaryPoints.append(CGPoint(x: x, y: py))
+                    secondaryPoints.append(CGPoint(x: x, y: sy))
                 }
 
-                fillPath.addLine(to: CGPoint(x: w, y: baseY))
+                let primaryPath = Self.smoothPath(through: primaryPoints)
+                let secondaryPath = Self.smoothPath(through: secondaryPoints)
+
+                var fillPath = Self.smoothPath(through: primaryPoints)
+                for pt in topPoints.reversed() {
+                    fillPath.addLine(to: pt)
+                }
                 fillPath.closeSubpath()
 
                 let startPt = CGPoint(x: 0, y: baseY)
@@ -169,25 +177,29 @@ public struct UnderNotchWaveformView: View {
 
                 let edgeGradient = Gradient(stops: [
                     .init(color: palette.primary.opacity(0.0), location: 0.0),
-                    .init(color: palette.primary.opacity(0.72), location: 0.22),
-                    .init(color: palette.secondary.opacity(0.72), location: 0.78),
+                    .init(color: palette.primary.opacity(0.18), location: 0.14),
+                    .init(color: palette.primary.opacity(0.68), location: 0.30),
+                    .init(color: palette.secondary.opacity(0.68), location: 0.70),
+                    .init(color: palette.secondary.opacity(0.18), location: 0.86),
                     .init(color: palette.secondary.opacity(0.0), location: 1.0)
                 ])
                 let coreGradient = Gradient(stops: [
                     .init(color: Color.white.opacity(0.0), location: 0.0),
-                    .init(color: Color.white.opacity(0.95), location: 0.24),
-                    .init(color: Color.white.opacity(0.98), location: 0.50),
-                    .init(color: Color.white.opacity(0.95), location: 0.76),
+                    .init(color: Color.white.opacity(0.22), location: 0.16),
+                    .init(color: Color.white.opacity(0.86), location: 0.32),
+                    .init(color: Color.white.opacity(0.94), location: 0.50),
+                    .init(color: Color.white.opacity(0.86), location: 0.68),
+                    .init(color: Color.white.opacity(0.22), location: 0.84),
                     .init(color: Color.white.opacity(0.0), location: 1.0)
                 ])
 
-                // 1. Soft luminous liquid fill ribbon between seam and primary crest.
+                // 1. Soft luminous liquid fill ribbon between curved seam and primary crest.
                 context.fill(
                     fillPath,
                     with: .linearGradient(
                         Gradient(stops: [
-                            .init(color: palette.primary.opacity(0.24), location: 0.0),
-                            .init(color: palette.secondary.opacity(0.10), location: 0.55),
+                            .init(color: palette.primary.opacity(0.22), location: 0.0),
+                            .init(color: palette.secondary.opacity(0.09), location: 0.58),
                             .init(color: palette.secondary.opacity(0.0), location: 1.0)
                         ]),
                         startPoint: CGPoint(x: w * 0.5, y: baseY),
@@ -196,64 +208,125 @@ public struct UnderNotchWaveformView: View {
                 )
 
                 // 2. Counter-flowing secondary harmonic wave.
-                let secondaryGrad = Gradient(stops: [
+                let secondaryHaloGrad = Gradient(stops: [
                     .init(color: palette.secondary.opacity(0.0), location: 0.0),
-                    .init(color: palette.secondary.opacity(0.28), location: 0.25),
-                    .init(color: palette.primary.opacity(0.28), location: 0.75),
+                    .init(color: palette.secondary.opacity(0.08), location: 0.16),
+                    .init(color: palette.secondary.opacity(0.26), location: 0.34),
+                    .init(color: palette.primary.opacity(0.26), location: 0.66),
+                    .init(color: palette.primary.opacity(0.08), location: 0.84),
                     .init(color: palette.primary.opacity(0.0), location: 1.0)
                 ])
                 context.stroke(
                     secondaryPath,
-                    with: .linearGradient(secondaryGrad, startPoint: startPt, endPoint: endPt),
-                    style: StrokeStyle(lineWidth: 3.6, lineCap: .round, lineJoin: .round)
+                    with: .linearGradient(secondaryHaloGrad, startPoint: startPt, endPoint: endPt),
+                    style: StrokeStyle(lineWidth: 4.2, lineCap: .round, lineJoin: .round)
                 )
                 context.stroke(
                     secondaryPath,
                     with: .linearGradient(
                         Gradient(stops: [
                             .init(color: palette.secondary.opacity(0.0), location: 0.0),
-                            .init(color: palette.secondary.opacity(0.68), location: 0.25),
-                            .init(color: Color.white.opacity(0.72), location: 0.50),
-                            .init(color: palette.primary.opacity(0.68), location: 0.75),
+                            .init(color: palette.secondary.opacity(0.18), location: 0.16),
+                            .init(color: palette.secondary.opacity(0.62), location: 0.34),
+                            .init(color: Color.white.opacity(0.68), location: 0.50),
+                            .init(color: palette.primary.opacity(0.62), location: 0.66),
+                            .init(color: palette.primary.opacity(0.18), location: 0.84),
                             .init(color: palette.primary.opacity(0.0), location: 1.0)
                         ]),
                         startPoint: startPt,
                         endPoint: endPt
                     ),
-                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
                 )
 
-                // 3. Primary silk wave crest (3 concentric luminous strokes).
+                // 3. Primary silk wave crest (4 concentric smooth luminous strokes).
                 context.stroke(
                     primaryPath,
                     with: .linearGradient(
                         Gradient(stops: [
                             .init(color: palette.primary.opacity(0.0), location: 0.0),
-                            .init(color: palette.primary.opacity(0.30), location: 0.22),
-                            .init(color: palette.secondary.opacity(0.30), location: 0.78),
+                            .init(color: palette.primary.opacity(0.16), location: 0.30),
+                            .init(color: palette.secondary.opacity(0.16), location: 0.70),
                             .init(color: palette.secondary.opacity(0.0), location: 1.0)
                         ]),
                         startPoint: startPt,
                         endPoint: endPt
                     ),
-                    style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: 7.2, lineCap: .round, lineJoin: .round)
+                )
+                context.stroke(
+                    primaryPath,
+                    with: .linearGradient(
+                        Gradient(stops: [
+                            .init(color: palette.primary.opacity(0.0), location: 0.0),
+                            .init(color: palette.primary.opacity(0.08), location: 0.14),
+                            .init(color: palette.primary.opacity(0.32), location: 0.30),
+                            .init(color: palette.secondary.opacity(0.32), location: 0.70),
+                            .init(color: palette.secondary.opacity(0.08), location: 0.86),
+                            .init(color: palette.secondary.opacity(0.0), location: 1.0)
+                        ]),
+                        startPoint: startPt,
+                        endPoint: endPt
+                    ),
+                    style: StrokeStyle(lineWidth: 4.4, lineCap: .round, lineJoin: .round)
                 )
                 context.stroke(
                     primaryPath,
                     with: .linearGradient(edgeGradient, startPoint: startPt, endPoint: endPt),
-                    style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round)
                 )
                 context.stroke(
                     primaryPath,
                     with: .linearGradient(coreGradient, startPoint: startPt, endPoint: endPt),
-                    style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: 1.05, lineCap: .round, lineJoin: .round)
                 )
             }
+        }
+        // Smoothstep horizontal fade mask ensures all strokes and fill dissolve seamlessly at both rounded corners.
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.00),
+                    .init(color: .clear, location: 0.05),
+                    .init(color: .black.opacity(0.14), location: 0.12),
+                    .init(color: .black.opacity(0.48), location: 0.20),
+                    .init(color: .black.opacity(0.84), location: 0.29),
+                    .init(color: .black, location: 0.39),
+                    .init(color: .black, location: 0.61),
+                    .init(color: .black.opacity(0.84), location: 0.71),
+                    .init(color: .black.opacity(0.48), location: 0.80),
+                    .init(color: .black.opacity(0.14), location: 0.88),
+                    .init(color: .clear, location: 0.95),
+                    .init(color: .clear, location: 1.00)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .accessibilityLabel("Now Playing Silk Wave")
         .accessibilityHint("Click to open Dynamic Pill")
+    }
+
+    private static func smoothPath(through points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 2 else {
+            for pt in points.dropFirst() { path.addLine(to: pt) }
+            return path
+        }
+        for i in 1..<(points.count - 1) {
+            let current = points[i]
+            let next = points[i + 1]
+            let midpoint = CGPoint(x: (current.x + next.x) * 0.5, y: (current.y + next.y) * 0.5)
+            path.addQuadCurve(to: midpoint, control: current)
+        }
+        if let last = points.last {
+            path.addLine(to: last)
+        }
+        return path
     }
 }
 
@@ -303,7 +376,7 @@ public final class UnderNotchWaveformController {
             return
         }
 
-        let width = max(120, capsuleRect.width - 6).rounded()
+        let width = max(120, capsuleRect.width - 2).rounded()
         let height = UnderNotchWaveformView.preferredHeight
         let rawX = (capsuleRect.midX - width / 2).rounded()
         let x: CGFloat
@@ -314,8 +387,8 @@ public final class UnderNotchWaveformController {
         } else {
             x = rawX
         }
-        // Sit just below the notch bottom edge so core & mid glow strokes clear the bezel cleanly.
-        let y = (capsuleRect.minY - 17).rounded()
+        // Centerline sits 1.8pt below the notch bottom edge while rounded ends curve gently up and fade out.
+        let y = (capsuleRect.minY - 18).rounded()
         let frame = CGRect(x: x, y: y, width: width, height: height)
 
         state.bars = bars
