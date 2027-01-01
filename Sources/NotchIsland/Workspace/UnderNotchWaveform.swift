@@ -5,8 +5,8 @@ import SwiftUI
 /// Uses a single-pass `Canvas` with 3 concentric vector strokes (zero `.blur()` / `CIFilter` / `.shadow(radius:)`).
 public struct UnderNotchWaveformView: View {
     public static let barCount = 13
-    public static let preferredHeight: CGFloat = 12
-    public static let preferredSize = CGSize(width: 120, height: 12)
+    public static let preferredHeight: CGFloat = 16
+    public static let preferredSize = CGSize(width: 120, height: 16)
 
     public let bars: [CGFloat]
     public let accent: Color
@@ -27,8 +27,8 @@ public struct UnderNotchWaveformView: View {
         bars: [CGFloat],
         isPlaying: Bool,
         phase: Double,
-        maxHeight: CGFloat = 9.0,
-        minHeight: CGFloat = 1.5
+        maxHeight: CGFloat = 11.5,
+        minHeight: CGFloat = 2.2
     ) -> [CGFloat] {
         let mid = CGFloat(barCount - 1) / 2.0
         let envelope: [CGFloat] = (0..<barCount).map { i in
@@ -41,23 +41,52 @@ public struct UnderNotchWaveformView: View {
             return envelope.map { minHeight * (0.55 + 0.45 * $0) }
         }
 
-        let safeBars: [CGFloat] = bars.count >= 2 ? bars : [0.35, 0.45, 0.65, 0.65, 0.45, 0.35]
-        let maxIdx = safeBars.count - 1
+        let hasSignal = (bars.max() ?? 0) >= 0.08 && bars.count >= 2
+        if !hasSignal {
+            // Synthesize a lively multi-harmonic beat wave when live FFT isn't supplying values.
+            return (0..<barCount).map { i in
+                let dist = abs(CGFloat(i) - mid) / max(1, mid)
+                let wave1 = sin(phase * 3.8 + Double(i) * 0.78)
+                let wave2 = cos(phase * 6.1 - Double(dist) * 3.4)
+                let wave3 = sin(phase * 2.3 + Double(i) * 0.35)
+                let combined = 0.5 + 0.24 * wave1 + 0.16 * wave2 + 0.10 * wave3
+                let energy = CGFloat(min(0.95, max(0.25, combined)))
+                return minHeight + (maxHeight - minHeight) * envelope[i] * energy
+            }
+        }
 
+        let maxIdx = bars.count - 1
         return (0..<barCount).map { i in
             let dist = abs(CGFloat(i) - mid) / max(1, mid) // 0 center, 1 edges
             let bandPos = (1.0 - dist) * CGFloat(maxIdx)
             let low = Int(floor(bandPos))
             let high = min(maxIdx, low + 1)
             let frac = bandPos - CGFloat(low)
-            let rawBand = safeBars[low] + (safeBars[high] - safeBars[low]) * frac
+            let rawBand = bars[low] + (bars[high] - bars[low]) * frac
             let clamped = min(1.0, max(0.0, rawBand))
 
             // Subtle traveling ripple along the notch seam keeps motion alive between FFT frames.
             let sway = CGFloat(0.11 * sin(phase * 2.2 * .pi + Double(i) * 0.65))
-            let energy = min(1.0, max(0.08, clamped * 0.92 + 0.12 + sway))
+            let energy = min(1.0, max(0.16, clamped * 0.92 + 0.14 + sway))
             return minHeight + (maxHeight - minHeight) * envelope[i] * energy
         }
+    }
+
+    private static func luminousAccent(_ raw: Color) -> Color {
+        let fallback = NSColor(red: 0.15, green: 0.90, blue: 1.0, alpha: 1.0)
+        guard let rgb = NSColor(raw).usingColorSpace(.sRGB) else {
+            return Color(nsColor: fallback)
+        }
+        let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+        if luminance < 0.35 {
+            // Blend dark/near-black artwork accents toward vibrant cyan so the edge glow always pops.
+            let mix = 0.72
+            let r = rgb.redComponent * (1 - mix) + fallback.redComponent * mix
+            let g = rgb.greenComponent * (1 - mix) + fallback.greenComponent * mix
+            let b = rgb.blueComponent * (1 - mix) + fallback.blueComponent * mix
+            return Color(red: r, green: g, blue: b)
+        }
+        return raw
     }
 
     public var body: some View {
@@ -66,11 +95,11 @@ public struct UnderNotchWaveformView: View {
             bars: bars,
             isPlaying: activeMotion,
             phase: activeMotion ? phase : 0,
-            maxHeight: 9.0,
-            minHeight: 1.5
+            maxHeight: 11.5,
+            minHeight: 2.2
         )
-        let baseY: CGFloat = 1.5
-        let edgeColor = accent
+        let baseY: CGFloat = 2.5
+        let edgeColor = Self.luminousAccent(accent)
 
         Canvas { context, size in
             guard size.width > 12 else { return }
@@ -80,41 +109,41 @@ public struct UnderNotchWaveformView: View {
             let span = max(1, endX - startX)
             let mid = CGFloat(Self.barCount - 1) / 2.0
 
-            // 1. Subtle luminous baseline hairline along the bottom edge of the notch.
+            // 1. Luminous baseline hairline hugging the visible bottom edge of the notch.
             var hairline = Path()
             hairline.move(to: CGPoint(x: startX, y: baseY))
             hairline.addLine(to: CGPoint(x: endX, y: baseY))
 
             let haloGradient = Gradient(stops: [
                 .init(color: edgeColor.opacity(0.0), location: 0.0),
-                .init(color: edgeColor.opacity(0.24), location: 0.22),
-                .init(color: edgeColor.opacity(0.28), location: 0.5),
-                .init(color: edgeColor.opacity(0.24), location: 0.78),
+                .init(color: edgeColor.opacity(0.32), location: 0.20),
+                .init(color: edgeColor.opacity(0.38), location: 0.5),
+                .init(color: edgeColor.opacity(0.32), location: 0.80),
                 .init(color: edgeColor.opacity(0.0), location: 1.0)
             ])
             let midGradient = Gradient(stops: [
                 .init(color: edgeColor.opacity(0.0), location: 0.0),
-                .init(color: edgeColor.opacity(0.55), location: 0.22),
-                .init(color: edgeColor.opacity(0.62), location: 0.5),
-                .init(color: edgeColor.opacity(0.55), location: 0.78),
+                .init(color: edgeColor.opacity(0.68), location: 0.20),
+                .init(color: edgeColor.opacity(0.76), location: 0.5),
+                .init(color: edgeColor.opacity(0.68), location: 0.80),
                 .init(color: edgeColor.opacity(0.0), location: 1.0)
             ])
             let coreGradient = Gradient(stops: [
                 .init(color: Color.white.opacity(0.0), location: 0.0),
-                .init(color: Color.white.opacity(0.82), location: 0.28),
-                .init(color: Color.white.opacity(0.95), location: 0.5),
-                .init(color: Color.white.opacity(0.82), location: 0.72),
+                .init(color: Color.white.opacity(0.88), location: 0.25),
+                .init(color: Color.white.opacity(1.0), location: 0.5),
+                .init(color: Color.white.opacity(0.88), location: 0.75),
                 .init(color: Color.white.opacity(0.0), location: 1.0)
             ])
 
             let lineStart = CGPoint(x: startX, y: baseY)
             let lineEnd = CGPoint(x: endX, y: baseY)
             context.stroke(hairline, with: .linearGradient(haloGradient, startPoint: lineStart, endPoint: lineEnd),
-                           style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                           style: StrokeStyle(lineWidth: 6.0, lineCap: .round))
             context.stroke(hairline, with: .linearGradient(midGradient, startPoint: lineStart, endPoint: lineEnd),
-                           style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                           style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
             context.stroke(hairline, with: .linearGradient(coreGradient, startPoint: lineStart, endPoint: lineEnd),
-                           style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+                           style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
 
             // 2. Symmetric beat-reactive light bars radiating straight downward from the notch edge.
             let step = span / CGFloat(Self.barCount - 1)
@@ -122,18 +151,18 @@ public struct UnderNotchWaveformView: View {
                 let x = startX + CGFloat(i) * step
                 let drop = heights[i]
                 let norm = abs(CGFloat(i) - mid) / max(1, mid)
-                let fade = Double(max(0.22, 1.0 - norm * 0.72))
+                let fade = Double(max(0.28, 1.0 - norm * 0.68))
 
                 var segment = Path()
                 segment.move(to: CGPoint(x: x, y: baseY))
                 segment.addLine(to: CGPoint(x: x, y: min(size.height - 1.0, baseY + drop)))
 
-                context.stroke(segment, with: .color(edgeColor.opacity(0.24 * fade)),
-                               style: StrokeStyle(lineWidth: 5.0, lineCap: .round))
-                context.stroke(segment, with: .color(edgeColor.opacity(0.55 * fade)),
-                               style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-                context.stroke(segment, with: .color(Color.white.opacity(0.96 * fade)),
-                               style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                context.stroke(segment, with: .color(edgeColor.opacity(0.34 * fade)),
+                               style: StrokeStyle(lineWidth: 6.5, lineCap: .round))
+                context.stroke(segment, with: .color(edgeColor.opacity(0.72 * fade)),
+                               style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                context.stroke(segment, with: .color(Color.white.opacity(1.0 * fade)),
+                               style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -189,7 +218,7 @@ public final class UnderNotchWaveformController {
             return
         }
 
-        let width = max(84, capsuleRect.width - 18).rounded()
+        let width = max(108, capsuleRect.width - 12).rounded()
         let height = UnderNotchWaveformView.preferredHeight
         let rawX = (capsuleRect.midX - width / 2).rounded()
         let x: CGFloat
@@ -200,8 +229,8 @@ public final class UnderNotchWaveformController {
         } else {
             x = rawX
         }
-        // Straddle the bottom notch edge seam so light radiates seamlessly downward from the black cutout.
-        let y = (capsuleRect.minY - 5).rounded()
+        // Align glowing baseline right at capsuleRect.minY + 1.5 so downward bars radiate into visible space.
+        let y = (capsuleRect.minY - 12).rounded()
         let frame = CGRect(x: x, y: y, width: width, height: height)
 
         state.bars = bars
@@ -237,7 +266,8 @@ public final class UnderNotchWaveformController {
         newPanel.isMovable = false
         newPanel.hidesOnDeactivate = false
         newPanel.isReleasedWhenClosed = false
-        newPanel.level = .statusBar
+        // Always draw above NotchCapsulePanel so the edge light is never occluded by the black notch.
+        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         newPanel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 
         let root = UnderNotchWaveformHostView(state: state) { [weak self] in

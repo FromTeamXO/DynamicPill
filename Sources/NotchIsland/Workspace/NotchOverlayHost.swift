@@ -44,6 +44,11 @@ final class NotchOverlayHost: ActivityHost {
     private var visualizerTimer: AnyCancellable?
     private var visualizerRate = 0
     private var pendingRevealTask: Task<Void, Never>?
+    private var hoverOpenTask: Task<Void, Never>?
+    private var hoverCloseTimer: Timer?
+    private var hoverOutsideSince: TimeInterval?
+    private var isPinnedByClick = false
+    private var isPointerOverCapsule = false
     private var stateMachine = NotchStateMachine()
     private var outsideClickMonitor: Any?
     private var keyMonitor: Any?
@@ -69,6 +74,8 @@ final class NotchOverlayHost: ActivityHost {
         isStarted = false
         pendingRevealTask?.cancel()
         pendingRevealTask = nil
+        cancelHoverTimers()
+        isPinnedByClick = false
         stopVisualizerTimer()
         liquidSplash.cancel()
         underNotchWave.hide()
@@ -107,6 +114,12 @@ final class NotchOverlayHost: ActivityHost {
 
         pendingRevealTask?.cancel()
         pendingRevealTask = nil
+        hoverOpenTask?.cancel()
+        hoverOpenTask = nil
+        if reason != .hover {
+            isPinnedByClick = true
+            stopHoverExitMonitor()
+        }
         underNotchWave.hide()
 
         let wasClosed = stateMachine.phase == .closed
@@ -157,6 +170,8 @@ final class NotchOverlayHost: ActivityHost {
     func hidePanel() {
         pendingRevealTask?.cancel()
         pendingRevealTask = nil
+        cancelHoverTimers()
+        isPinnedByClick = false
         stateMachine.close()
         revealState.isRevealed = false
         liquidSplash.cancel()
@@ -190,9 +205,83 @@ final class NotchOverlayHost: ActivityHost {
 
     func togglePanel(reason: NotchOpenReason) {
         if stateMachine.isExpanded || expandedPanel?.isVisible == true {
+            if reason == .click && !isPinnedByClick {
+                // Clicking a hover-opened island pins it open instead of slamming it shut.
+                isPinnedByClick = true
+                stopHoverExitMonitor()
+                return
+            }
             hidePanel()
         } else {
             showPanel(tab: nil, reason: reason)
+        }
+    }
+
+    private func handleCapsuleHoverChanged(_ hovering: Bool, displayID: UInt32) {
+        isPointerOverCapsule = hovering
+        if hovering {
+            stopHoverExitMonitor()
+            guard !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
+            hoverOpenTask?.cancel()
+            hoverOpenTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled, let self,
+                      self.isPointerOverCapsule,
+                      !self.stateMachine.isExpanded,
+                      !self.isFullscreenHidden,
+                      !self.powerLifecycle.isSuspended else { return }
+                self.expandedDisplayID = displayID
+                self.isPinnedByClick = false
+                self.showPanel(tab: nil, reason: .hover)
+            }
+        } else {
+            hoverOpenTask?.cancel()
+            hoverOpenTask = nil
+            if stateMachine.isExpanded && !isPinnedByClick {
+                startHoverExitMonitor()
+            }
+        }
+    }
+
+    private func startHoverExitMonitor() {
+        guard hoverCloseTimer == nil else { return }
+        hoverOutsideSince = nil
+        hoverCloseTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkHoverExit()
+            }
+        }
+    }
+
+    private func stopHoverExitMonitor() {
+        hoverCloseTimer?.invalidate()
+        hoverCloseTimer = nil
+        hoverOutsideSince = nil
+    }
+
+    private func cancelHoverTimers() {
+        hoverOpenTask?.cancel()
+        hoverOpenTask = nil
+        stopHoverExitMonitor()
+    }
+
+    private func checkHoverExit() {
+        guard stateMachine.isExpanded, !isPinnedByClick else {
+            stopHoverExitMonitor()
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let overCapsule = capsulePanels.values.contains { $0.frame.insetBy(dx: -10, dy: -10).contains(mouse) }
+        let overPanel = expandedPanel?.frame.insetBy(dx: -12, dy: -12).contains(mouse) ?? false
+        if overCapsule || overPanel {
+            hoverOutsideSince = nil
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let since = hoverOutsideSince ?? now
+        hoverOutsideSince = since
+        if now - since >= 0.24 {
+            hidePanel()
         }
     }
 
@@ -205,6 +294,8 @@ final class NotchOverlayHost: ActivityHost {
         if suspended {
             pendingRevealTask?.cancel()
             pendingRevealTask = nil
+            cancelHoverTimers()
+            isPinnedByClick = false
             stopVisualizerTimer()
             liquidSplash.cancel()
             underNotchWave.hide()
@@ -398,6 +489,7 @@ final class NotchOverlayHost: ActivityHost {
             }
         }
         updateFullscreenVisibility()
+        syncUnderNotchWaveform()
     }
 
     private func repositionCapsules() {
@@ -411,6 +503,7 @@ final class NotchOverlayHost: ActivityHost {
                 panel.setFrame(rect, display: true)
             }
         }
+        syncUnderNotchWaveform()
     }
 
     private func updateFullscreenVisibility() {
@@ -461,6 +554,9 @@ final class NotchOverlayHost: ActivityHost {
                 guard let self else { return }
                 self.hidePanel()
                 SettingsWindow.shared.show(self.model)
+            },
+            onHoverChanged: { [weak self] hovering in
+                self?.handleCapsuleHoverChanged(hovering, displayID: display.id)
             }
         )
         panel.contentView = NSHostingView(rootView: view)
@@ -650,6 +746,7 @@ private struct NotchCapsuleView: View {
     let onToggle: () -> Void
     let onDropURLs: ([URL]) -> Void
     let onOpenSettings: () -> Void
+    let onHoverChanged: (Bool) -> Void
 
     @State private var isDropTargeted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -775,6 +872,7 @@ private struct NotchCapsuleView: View {
             }
         )
         .contentShape(Rectangle())
+        .onHover { hovering in onHoverChanged(hovering) }
         .onTapGesture { onToggle() }
         .contextMenu {
             Button("Open Dynamic Pill") { onToggle() }
