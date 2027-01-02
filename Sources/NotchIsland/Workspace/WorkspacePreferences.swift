@@ -255,6 +255,7 @@ public final class WorkspacePreferences: ObservableObject {
         static let liquidGlowStyle = "workspace.liquidGlowStyle"
         static let showInDock = "workspace.showInDock"
         static let underNotchWaveformEnabled = "workspace.underNotchWaveformEnabled"
+        static let trackChangeAlertsEnabled = "workspace.trackChangeAlertsEnabled"
         static let legacyAlwaysShowBattery = "alwaysShowBattery"
         static let legacyLyricsEnabled = "lyricsEnabled"
     }
@@ -295,6 +296,7 @@ public final class WorkspacePreferences: ObservableObject {
     @Published public private(set) var liquidGlowStyle: LiquidGlowStyle
     @Published public private(set) var showInDock: Bool
     @Published public private(set) var underNotchWaveformEnabled: Bool
+    @Published public private(set) var trackChangeAlertsEnabled: Bool
 
     public init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
@@ -498,6 +500,12 @@ public final class WorkspacePreferences: ObservableObject {
             self.underNotchWaveformEnabled = defaults.bool(forKey: Keys.underNotchWaveformEnabled)
         } else {
             self.underNotchWaveformEnabled = true
+        }
+
+        if let defaults, defaults.object(forKey: Keys.trackChangeAlertsEnabled) != nil {
+            self.trackChangeAlertsEnabled = defaults.bool(forKey: Keys.trackChangeAlertsEnabled)
+        } else {
+            self.trackChangeAlertsEnabled = false
         }
     }
 
@@ -834,6 +842,12 @@ public final class WorkspacePreferences: ObservableObject {
         guard underNotchWaveformEnabled != enabled else { return }
         underNotchWaveformEnabled = enabled
         defaults?.set(enabled, forKey: Keys.underNotchWaveformEnabled)
+    }
+
+    public func setTrackChangeAlertsEnabled(_ enabled: Bool) {
+        guard trackChangeAlertsEnabled != enabled else { return }
+        trackChangeAlertsEnabled = enabled
+        defaults?.set(enabled, forKey: Keys.trackChangeAlertsEnabled)
     }
 
     public func resetNotchGeometry(for displayID: UInt32? = nil) {

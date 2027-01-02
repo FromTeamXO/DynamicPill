@@ -208,6 +208,209 @@ enum WorkspaceActionRegistry {
             handler: { host.openTab(.clock) }
         ))
         list.append(WorkspaceAction(
+            id: "tools.open",
+            title: "Open Tools",
+            subtitle: "Focus studio, scratchpad, teleprompter, shortcuts, and lock",
+            keywords: ["tab", "tools", "focus", "notes", "prompter", "shortcuts", "lock"],
+            systemImage: "square.grid.2x2",
+            handler: { host.openTab(.tools) }
+        ))
+        list.append(WorkspaceAction(
+            id: "teleprompter.toggle",
+            title: model.teleprompter.isVisible ? "Hide Teleprompter" : "Toggle Teleprompter",
+            subtitle: "Below-camera scrolling script overlay",
+            keywords: ["teleprompter", "script", "camera", "scroll", "stealth"],
+            systemImage: "text.bubble",
+            handler: { model.teleprompter.toggleVisibility() }
+        ))
+        list.append(WorkspaceAction(
+            id: "focus.start25",
+            title: "Start 25m Focus",
+            subtitle: "Begin a 25-minute Focus Studio session",
+            keywords: ["focus", "pomodoro", "timer", "25m", "deep work"],
+            systemImage: "timer",
+            handler: { model.focusTimer.startPreset(.focus25) }
+        ))
+        list.append(WorkspaceAction(
+            id: "focus.start5",
+            title: "Start 5m Break",
+            subtitle: "Begin a 5-minute short break",
+            keywords: ["focus", "break", "timer", "5m", "rest"],
+            systemImage: "cup.and.saucer",
+            handler: { model.focusTimer.startPreset(.shortBreak5) }
+        ))
+        list.append(WorkspaceAction(
+            id: "focus.toggle",
+            title: model.focusTimer.isRunning ? "Pause Focus Timer" : "Pause / Resume Focus Timer",
+            subtitle: model.focusTimer.isRunning ? "Pause active \(model.focusTimer.mode.title)" : "Resume Focus Studio timer",
+            keywords: ["focus", "timer", "pause", "resume", "toggle"],
+            systemImage: model.focusTimer.isRunning ? "pause.fill" : "play.fill",
+            isEnabled: model.focusTimer.isRunning || model.focusTimer.remainingSeconds > 0,
+            disabledReason: "No active focus timer to resume",
+            handler: { model.focusTimer.togglePlayPause() }
+        ))
+        list.append(WorkspaceAction(
+            id: "scratchpad.open",
+            title: "Open Scratchpad",
+            subtitle: "Quick persistent notes inside Tools",
+            keywords: ["scratchpad", "notes", "memo", "text", "tools"],
+            systemImage: "note.text",
+            handler: { host.openTab(.tools) }
+        ))
+        list.append(WorkspaceAction(
+            id: "shortcuts.refresh",
+            title: "Refresh Apple Shortcuts",
+            subtitle: "Reload available shortcuts from /usr/bin/shortcuts",
+            keywords: ["shortcuts", "automation", "refresh", "reload"],
+            systemImage: "arrow.clockwise",
+            handler: { Task { await model.shortcuts.refresh() } }
+        ))
+        let firstPinnedShortcut = model.shortcuts.pinnedShortcuts.first
+        list.append(WorkspaceAction(
+            id: "shortcuts.runFirstPinned",
+            title: firstPinnedShortcut.map { "Run Pinned Shortcut: \($0)" } ?? "Run Pinned Shortcut",
+            subtitle: firstPinnedShortcut.map { "Execute \"\($0)\" via Apple Shortcuts" } ?? "Pin a shortcut in Tools or Settings",
+            keywords: ["shortcuts", "run", "pinned", "automation"],
+            systemImage: "bolt.fill",
+            isEnabled: firstPinnedShortcut != nil,
+            disabledReason: "No shortcuts pinned",
+            handler: {
+                guard let name = model.shortcuts.pinnedShortcuts.first else { return }
+                Task { await model.shortcuts.run(name) }
+            }
+        ))
+        list.append(WorkspaceAction(
+            id: "lock.start",
+            title: "Start Keyboard Cleaning Lock",
+            subtitle: "Temporarily lock keys for cleaning (\(model.cleaningLock.defaultDuration)s · ⌘⎋ unlocks)",
+            keywords: ["lock", "keyboard", "cleaning", "wipe"],
+            systemImage: "keyboard.badge.ellipsis",
+            handler: { _ = model.cleaningLock.start() }
+        ))
+        list.append(WorkspaceAction(
+            id: "mirror.toggle",
+            title: model.cameraMirror.isOpen ? "Close Camera Mirror" : "Toggle Camera Mirror",
+            subtitle: "Quick mirrored camera check below the notch",
+            keywords: ["camera", "mirror", "webcam", "pre-call", "video"],
+            systemImage: model.cameraMirror.isOpen ? "video.slash" : "video.fill",
+            handler: { model.cameraMirror.toggle() }
+        ))
+        list.append(WorkspaceAction(
+            id: "calendar.refresh",
+            title: "Refresh Upcoming Meetings",
+            subtitle: "Reload next 24h Calendar events",
+            keywords: ["calendar", "meetings", "up next", "refresh"],
+            systemImage: "calendar",
+            isEnabled: model.calendar.isEnabled,
+            disabledReason: "Enable Calendar Up Next in Tools or Settings",
+            handler: { model.calendar.refresh() }
+        ))
+        let nextMeeting = model.calendar.nextEvent
+        let hasMeetingLink = nextMeeting?.meetingURL != nil
+        list.append(WorkspaceAction(
+            id: "calendar.joinNext",
+            title: hasMeetingLink ? "Join Next Meeting: \(nextMeeting?.title ?? "")" : "Join Next Meeting",
+            subtitle: hasMeetingLink ? (nextMeeting?.meetingProvider ?? "Open meeting link") : "No upcoming meeting link",
+            keywords: ["calendar", "meeting", "join", "zoom", "meet", "teams", "facetime"],
+            systemImage: "video.badge.checkmark",
+            isEnabled: hasMeetingLink,
+            disabledReason: "No upcoming meeting link",
+            handler: {
+                guard let event = model.calendar.nextEvent else { return }
+                model.calendar.join(event)
+            }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.left",
+            title: "Snap Window Left Half",
+            subtitle: "Move focused window to left half of display",
+            keywords: ["snap", "window", "tile", "left", "half"],
+            systemImage: WindowSnapZone.leftHalf.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .leftHalf) }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.right",
+            title: "Snap Window Right Half",
+            subtitle: "Move focused window to right half of display",
+            keywords: ["snap", "window", "tile", "right", "half"],
+            systemImage: WindowSnapZone.rightHalf.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .rightHalf) }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.max",
+            title: "Maximize Window",
+            subtitle: "Fill the display visible frame",
+            keywords: ["snap", "window", "maximize", "full"],
+            systemImage: WindowSnapZone.maximize.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .maximize) }
+        ))
+        list.append(WorkspaceAction(
+            id: "snap.center",
+            title: "Center Window (70%)",
+            subtitle: "Center focused window at 70% × 80%",
+            keywords: ["snap", "window", "center", "focus"],
+            systemImage: WindowSnapZone.center70.symbol,
+            handler: { _ = model.windowSnapper.snapFrontmostWindow(to: .center70) }
+        ))
+        list.append(WorkspaceAction(
+            id: "ai.refresh",
+            title: "Refresh AI Usage (Local Logs)",
+            subtitle: "Scan local Claude Code & Codex JSONL logs",
+            keywords: ["ai", "usage", "tokens", "claude", "codex", "cursor", "copilot"],
+            systemImage: "sparkles",
+            handler: { Task { await model.aiUsage.refresh() } }
+        ))
+        list.append(WorkspaceAction(
+            id: "devapi.toggle",
+            title: model.developerAPI.isEnabled ? "Disable Local Developer API" : "Enable Local Developer API",
+            subtitle: "Loopback 127.0.0.1:\(model.developerAPI.port) (off by default)",
+            keywords: ["api", "developer", "localhost", "webhook", "notify", "curl"],
+            systemImage: "chevron.left.forwardslash.chevron.right",
+            handler: { model.developerAPI.setEnabled(!model.developerAPI.isEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "reminders.refresh",
+            title: "Refresh Reminders",
+            subtitle: "Reload due and undated Apple Reminders",
+            keywords: ["reminders", "tasks", "todo", "refresh"],
+            systemImage: "checklist",
+            isEnabled: model.reminders.isEnabled,
+            disabledReason: "Enable Reminders in Tools or Settings",
+            handler: { model.reminders.refresh() }
+        ))
+        list.append(WorkspaceAction(
+            id: "keystrokeHUD.toggle",
+            title: model.keystrokeHUD.isEnabled ? "Disable Keystroke HUD" : "Toggle Keystroke HUD",
+            subtitle: "On-screen keycaps for demos (off by default)",
+            keywords: ["keystroke", "keys", "hud", "demo", "screencast"],
+            systemImage: "keyboard",
+            handler: { model.keystrokeHUD.setEnabled(!model.keystrokeHUD.isEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "terminal.open",
+            title: "Open Notch Terminal",
+            subtitle: "Interactive shell inside Tools",
+            keywords: ["terminal", "shell", "pty", "zsh", "cli", "tools"],
+            systemImage: "terminal",
+            handler: { host.openTab(.tools) }
+        ))
+        list.append(WorkspaceAction(
+            id: "cameraGuard.toggle",
+            title: model.cameraGuard.isEnabled ? "Disable Camera Guard" : "Toggle Camera Guard",
+            subtitle: "Alert and log camera activation events",
+            keywords: ["camera", "guard", "privacy", "webcam", "alert"],
+            systemImage: "video.badge.exclamationmark",
+            handler: { model.cameraGuard.setEnabled(!model.cameraGuard.isEnabled) }
+        ))
+        list.append(WorkspaceAction(
+            id: "idle.reset",
+            title: "Reset Idle Notch Animation",
+            subtitle: "Restore default Calm Dot animation",
+            keywords: ["idle", "animation", "lottie", "reset", "notch"],
+            systemImage: "sparkles",
+            handler: { model.idleAnimation.reset() }
+        ))
+        list.append(WorkspaceAction(
             id: "nav.openBattery",
             title: "Open Battery & Power",
             subtitle: "Inspect battery status and energy mode",

@@ -15,8 +15,33 @@ protocol ActivityHost: AnyObject {
 }
 
 private final class NotchCapsulePanel: NSPanel {
+    var onContextMenu: ((NSEvent) -> Void)?
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        let isRightClick = event.type == .rightMouseDown
+        let isControlLeftClick = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+        if isRightClick || isControlLeftClick {
+            onContextMenu?(event)
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
+@MainActor
+private final class NotchMenuActionTarget: NSObject {
+    private let handler: @MainActor () -> Void
+
+    init(_ handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+        super.init()
+    }
+
+    @objc func invoke() {
+        handler()
+    }
 }
 
 private final class NotchExpandedPanel: NSPanel {
@@ -38,7 +63,11 @@ final class NotchOverlayHost: ActivityHost {
     private let liquidSplash = LiquidSplashOverlayController()
     private let underNotchWave = UnderNotchWaveformController()
     private let bluetoothAlert = BluetoothAlertOverlayController()
+    private let notificationDropdown = NotificationDropdownOverlayController()
     private let appsDock = PinnedAppsSideDockController()
+    private let teleprompterOverlay = TeleprompterOverlayController()
+    private let cameraMirrorOverlay = CameraMirrorOverlayController()
+    private let keystrokeOverlay = KeystrokeHUDOverlayController()
     private let revealState = ExpandedRevealState()
     private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
@@ -54,6 +83,7 @@ final class NotchOverlayHost: ActivityHost {
     private var reportedIdealHeight: CGFloat?
     private var isPinnedByClick = false
     private var isPointerOverCapsule = false
+    private var isContextMenuOpen = false
     private var stateMachine = NotchStateMachine()
     private var outsideClickMonitor: Any?
     private var panelClickMonitor: Any?
@@ -61,6 +91,10 @@ final class NotchOverlayHost: ActivityHost {
     private var hoverCollapseTask: Task<Void, Never>?
     private var isStarted = false
     private var isFullscreenHidden = false
+    private var pendingEventTask: Task<Void, Never>?
+    private var lastEvent: BriefStatus?
+    private var lastNotifiedTrackTitle: String?
+    private var previousActivity: PillState?
 
     init(model: ActivityModel, levels: MusicLevels, powerLifecycle: SystemPowerLifecycle) {
         self.model = model
@@ -74,11 +108,18 @@ final class NotchOverlayHost: ActivityHost {
         bindObservers()
         rebuildCapsules()
         syncVisualizerTimer()
+        syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
     }
 
     func stop() {
         guard isStarted else { return }
         isStarted = false
+        dismissEventPopup()
+        lastEvent = nil
+        lastNotifiedTrackTitle = nil
+        previousActivity = nil
         pendingRevealTask?.cancel()
         pendingRevealTask = nil
         cancelHoverTimers()
@@ -87,7 +128,16 @@ final class NotchOverlayHost: ActivityHost {
         liquidSplash.cancel()
         underNotchWave.hide()
         bluetoothAlert.hide()
+        notificationDropdown.hide()
         appsDock.hide()
+        teleprompterOverlay.hide()
+        cameraMirrorOverlay.hide()
+        keystrokeOverlay.hide()
+        model.cameraMirror.close()
+        model.keystrokeHUD.stop()
+        model.terminal.stop()
+        model.developerAPI.stop()
+        model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
         lastHeadphoneShown = nil
         hidePanel()
@@ -116,6 +166,7 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     func showPanel(tab: ActivityTab?, reason: NotchOpenReason) {
+        dismissEventPopup()
         if let tab {
             model.selectTab(tab)
         }
@@ -135,6 +186,7 @@ final class NotchOverlayHost: ActivityHost {
         }
         underNotchWave.hide()
         bluetoothAlert.hide()
+        notificationDropdown.hide()
 
         let wasClosed = stateMachine.phase == .closed
         let metrics = resolvedMetrics(for: targetDisplay)
@@ -267,7 +319,7 @@ final class NotchOverlayHost: ActivityHost {
         isPointerOverCapsule = hovering
         if hovering {
             stopHoverExitMonitor()
-            guard !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
+            guard !isContextMenuOpen, !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
             hoverOpenTask?.cancel()
             hoverOpenTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(40))
@@ -365,6 +417,7 @@ final class NotchOverlayHost: ActivityHost {
     func handlePowerSuspended(_ suspended: Bool) {
         guard isStarted else { return }
         if suspended {
+            dismissEventPopup()
             pendingRevealTask?.cancel()
             pendingRevealTask = nil
             cancelHoverTimers()
@@ -373,7 +426,16 @@ final class NotchOverlayHost: ActivityHost {
             liquidSplash.cancel()
             underNotchWave.hide()
             bluetoothAlert.hide()
+        notificationDropdown.hide()
             appsDock.hide()
+            teleprompterOverlay.hide()
+            cameraMirrorOverlay.hide()
+            keystrokeOverlay.hide()
+            model.cameraMirror.close()
+            model.keystrokeHUD.stop()
+            model.terminal.stop()
+            model.developerAPI.stop()
+            model.cleaningLock.unlock()
             revealState.isAppsDockOpen = false
             lastHeadphoneShown = nil
             hidePanel()
@@ -383,11 +445,21 @@ final class NotchOverlayHost: ActivityHost {
             syncVisualizerTimer()
             syncUnderNotchWaveform()
             syncBluetoothAlert()
+            syncTeleprompterOverlay()
+            syncCameraMirrorOverlay()
+            syncKeystrokeHUDOverlay()
+            if model.developerAPI.isEnabled {
+                model.developerAPI.start()
+            }
         }
     }
 
     private func bindObservers() {
         let nc = NotificationCenter.default
+        model.$compact
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] state in self?.handleEventPopup(state) }
+            .store(in: &cancellables)
         nc.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.rebuildCapsules() }
@@ -482,6 +554,108 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncVisualizerTimer() }
             .store(in: &cancellables)
+
+        model.teleprompter.$isVisible
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$panelWidth
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$panelHeight
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$stealthFromScreenShare
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+        model.teleprompter.$selectedScriptID
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncTeleprompterOverlay() }
+            .store(in: &cancellables)
+
+        model.cameraMirror.$isOpen
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncCameraMirrorOverlay() }
+            .store(in: &cancellables)
+        model.cameraMirror.$permissionState
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncCameraMirrorOverlay() }
+            .store(in: &cancellables)
+        model.cameraMirror.$errorMessage
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncCameraMirrorOverlay() }
+            .store(in: &cancellables)
+
+        model.keystrokeHUD.$recentKeys
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
+            .store(in: &cancellables)
+        model.keystrokeHUD.$isEnabled
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
+            .store(in: &cancellables)
+        model.keystrokeHUD.$isSecureInputActive
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
+            .store(in: &cancellables)
+    }
+
+    private func syncTeleprompterOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.teleprompter.isVisible,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            teleprompterOverlay.hide()
+            return
+        }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let anchor = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        teleprompterOverlay.update(controller: model.teleprompter, on: screen, capsuleRect: anchor)
+    }
+
+    private func syncCameraMirrorOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.cameraMirror.isOpen,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            cameraMirrorOverlay.hide()
+            return
+        }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let anchor = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        cameraMirrorOverlay.update(controller: model.cameraMirror, on: screen, capsuleRect: anchor)
+    }
+
+    private func syncKeystrokeHUDOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.keystrokeHUD.isEnabled,
+              !model.keystrokeHUD.isSecureInputActive,
+              !model.keystrokeHUD.recentKeys.isEmpty,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            keystrokeOverlay.hide()
+            return
+        }
+        keystrokeOverlay.update(controller: model.keystrokeHUD, on: screen)
     }
 
     private func syncVisualizerTimer() {
@@ -576,7 +750,7 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     private func capsuleSize(for display: DisplayInfo, metrics: ResolvedNotchMetrics? = nil) -> CGSize {
-        let active = WorkspaceActionRegistry.activeModules(for: model)
+        let active = WorkspaceActionRegistry.activeModules(for: model).subtracting([.power])
         let visible = model.workspace.visibleCompactModules(active: active, maxCount: 4)
         let resolved = metrics ?? resolvedMetrics(for: display)
         return DisplayResolver.restingCapsuleSize(for: resolved, extraIndicatorCount: max(0, visible.count - 1))
@@ -600,6 +774,7 @@ final class NotchOverlayHost: ActivityHost {
 
     private func rebuildCapsules() {
         guard isStarted else { return }
+        dismissEventPopup()
         let displays = DisplayResolver.connectedDisplays()
         let targets = DisplayResolver.resolve(
             displays: displays,
@@ -627,6 +802,9 @@ final class NotchOverlayHost: ActivityHost {
         updateFullscreenVisibility()
         syncUnderNotchWaveform()
         syncBluetoothAlert()
+        syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
     }
 
     private func repositionCapsules() {
@@ -642,36 +820,22 @@ final class NotchOverlayHost: ActivityHost {
         }
         syncUnderNotchWaveform()
         syncBluetoothAlert()
+        syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
     }
 
     private func syncBluetoothAlert() {
-        let canShow = isStarted
-            && !isFullscreenHidden
-            && !powerLifecycle.isSuspended
-            && !stateMachine.isExpanded
-        guard canShow,
-              let connection = model.compact.headphone,
-              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID) else {
-            lastHeadphoneShown = nil
-            bluetoothAlert.hide()
-            return
-        }
-        underNotchWave.hide()
-        guard lastHeadphoneShown != connection else { return }
-        lastHeadphoneShown = connection
-        let metrics = resolvedMetrics(for: targetDisplay)
-        let capsuleRect = capsulePanels[targetDisplay.id]?.frame
-            ?? anchorRect(for: targetDisplay, metrics: metrics)
-        bluetoothAlert.show(connection: connection, on: targetDisplay, capsuleRect: capsuleRect) { [weak self] in
-            self?.expandedDisplayID = targetDisplay.id
-            self?.showPanel(tab: .music, reason: .click)
-        }
+        // Legacy floating Bluetooth alert is superseded by the unified notch dropdown.
+        // Do not hide `notificationDropdown` here because `model.objectWillChange` fires frequently.
+        bluetoothAlert.hide()
     }
 
     private func updateFullscreenVisibility() {
         guard isStarted else { return }
         let shouldHide = model.workspace.hideInFullscreen && FullscreenDetector.isMenuBarHiddenForFullscreen()
         isFullscreenHidden = shouldHide
+        if shouldHide { dismissEventPopup() }
         model.isFullscreenHidden = shouldHide
         for panel in capsulePanels.values {
             if shouldHide || powerLifecycle.isSuspended {
@@ -681,6 +845,221 @@ final class NotchOverlayHost: ActivityHost {
             }
         }
         syncVisualizerTimer()
+        syncTeleprompterOverlay()
+        syncCameraMirrorOverlay()
+        syncKeystrokeHUDOverlay()
+    }
+
+    private func handleEventPopup(_ state: PillState) {
+        let previous = previousActivity
+        previousActivity = state
+
+        // Track-change alerts are opt-in so songs don't spam notifications after every track.
+        // Always update `lastNotifiedTrackTitle` when music plays so pause/resume or Bluetooth
+        // banners temporarily clearing `state.title` never cause duplicate alerts for the same track.
+        let isNewTrack: Bool
+        if !state.title.isEmpty {
+            if previous == nil {
+                lastNotifiedTrackTitle = state.title
+                isNewTrack = false
+            } else if state.title != lastNotifiedTrackTitle {
+                lastNotifiedTrackTitle = state.title
+                isNewTrack = model.workspace.trackChangeAlertsEnabled
+            } else {
+                isNewTrack = false
+            }
+        } else {
+            isNewTrack = false
+        }
+
+        // If a track-change notification is currently visible and artwork loaded asynchronously, swap it in.
+        if !state.title.isEmpty,
+           let art = state.art ?? model.media.state.artwork ?? model.media.state.sourceAppIcon {
+            notificationDropdown.updateArtworkIfMatching(
+                id: "track|\(state.title)",
+                artwork: art,
+                accent: state.accent
+            )
+        }
+
+        let event: BriefStatus?
+        let isTrackEvent: Bool
+        if let notice = state.notice {
+            event = notice
+            isTrackEvent = false
+        } else if let banner = state.batteryBanner {
+            event = BriefStatus(symbol: banner.isConnected ? "bolt.fill" : "battery.50",
+                                text: banner.isConnected ? "Charging" : "On Battery",
+                                color: banner.isConnected ? .green : .orange)
+            isTrackEvent = false
+        } else if let headphones = state.headphone {
+            let battery = headphones.battery.map { " · \($0)%" } ?? ""
+            event = BriefStatus(symbol: headphones.symbol, text: headphones.name + battery, color: .cyan)
+            isTrackEvent = false
+        } else if let previous, state.transfer, state.transfer != previous.transfer || state.transferStatus != previous.transferStatus {
+            let label: String
+            switch state.transferStatus {
+            case .active: label = "File transfer started"
+            case .complete: label = "File transfer complete"
+            case .failed: label = "File transfer failed"
+            }
+            event = BriefStatus(symbol: "tray.and.arrow.down", text: label, color: .cyan)
+            isTrackEvent = false
+        } else if isNewTrack {
+            event = BriefStatus(symbol: "music.note", text: state.title, color: state.accent)
+            isTrackEvent = true
+        } else if let previous, state.timer != nil, previous.timer == nil {
+            event = BriefStatus(symbol: "timer", text: state.timer ?? "", color: .orange)
+            isTrackEvent = false
+        } else {
+            event = nil
+            isTrackEvent = false
+        }
+
+        guard event != lastEvent else { return }
+        lastEvent = event
+        guard let event else { return }
+
+        let module: WorkspaceModuleID = state.notice?.symbol == "bolt.fill" ? .power : state.notice != nil ? .systemHUD
+            : state.batteryBanner != nil ? .power
+            : event.symbol == "tray.and.arrow.down" ? .fileTray
+            : event.symbol == "timer" ? .clock : .music
+        guard model.workspace.shouldShowTransientAlert(for: module,
+            isFullscreenHidden: isFullscreenHidden, isDragActive: model.isDragActive,
+            isCommandEntryActive: model.isCommandEntryActive) else { return }
+        guard isStarted, !isFullscreenHidden, !powerLifecycle.isSuspended,
+              !model.isDragActive, !model.isCommandEntryActive, !stateMachine.isExpanded,
+              let display = resolveTargetDisplay(for: expandedDisplayID) else { return }
+
+        pendingEventTask?.cancel()
+        pendingEventTask = nil
+        let anchor = capsulePanels[display.id]?.frame
+            ?? anchorRect(for: display, metrics: resolvedMetrics(for: display))
+        let metrics = resolvedMetrics(for: display)
+        let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard let screen = DisplayResolver.screen(for: display.id) else { return }
+
+        let isLevelNotice = state.notice != nil && (event.symbol.hasPrefix("speaker.") || event.symbol == "sun.max.fill")
+        let levelProgress: Double? = isLevelNotice ? {
+            if event.text == "Muted" { return 0 }
+            let numeric = Double(event.text.replacingOccurrences(of: "%", with: ""))
+            return numeric.map { min(1.0, max(0.0, $0 / 100.0)) }
+        }() : nil
+
+        let batteryPercent: Int? = {
+            if let banner = state.batteryBanner { return banner.percentage }
+            if let headphones = state.headphone { return headphones.battery }
+            return nil
+        }()
+
+        let badgeText: String? = {
+            if isLevelNotice { return event.text }
+            if batteryPercent != nil { return nil }
+            if state.headphone != nil { return "BT" }
+            return nil
+        }()
+
+        let titleText: String = {
+            if isLevelNotice {
+                return event.symbol == "sun.max.fill" ? "Brightness" : "Volume"
+            }
+            if let headphones = state.headphone { return headphones.name }
+            return event.text.isEmpty ? "Notification" : event.text
+        }()
+
+        let subtitleText: String? = {
+            if isTrackEvent {
+                let artist = model.media.state.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                let source = model.media.state.sourceAppName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !artist.isEmpty { return artist }
+                return source.isEmpty ? "Now Playing" : source
+            }
+            if let headphones = state.headphone {
+                var parts: [String] = ["Connected"]
+                if let details = headphones.details {
+                    if let left = details.left { parts.append("L \(left)%") }
+                    if let right = details.right { parts.append("R \(right)%") }
+                    if let enclosure = details.enclosure { parts.append("Case \(enclosure)%") }
+                }
+                return parts.joined(separator: " · ")
+            }
+            return nil
+        }()
+
+        let artwork: NSImage? = isTrackEvent
+            ? (state.art ?? model.media.state.artwork ?? model.media.state.sourceAppIcon)
+            : nil
+
+        let payloadID = isTrackEvent
+            ? "track|\(state.title)"
+            : "\(event.symbol)|\(titleText)|\(subtitleText ?? "")|\(batteryPercent.map(String.init) ?? badgeText ?? "")"
+
+        let payload = NotificationDropdownPayload(
+            id: payloadID,
+            iconName: event.symbol,
+            iconColor: event.color,
+            artwork: artwork,
+            title: titleText,
+            subtitle: subtitleText,
+            badgeText: badgeText,
+            badgeColor: event.color,
+            batteryPercent: batteryPercent,
+            progress: levelProgress
+        )
+
+        let openTab: ActivityTab? = event.symbol == "tray.and.arrow.down" ? .fileTray
+            : event.symbol == "timer" ? .clock
+            : (isTrackEvent || state.headphone != nil) ? .music : nil
+
+        let waveVisible = model.workspace.isEnabled(.music)
+            && model.workspace.underNotchWaveformEnabled
+            && model.media.state.isPlaying
+            && model.media.state.hasMedia
+        let verticalGap: CGFloat = waveVisible ? 19 : 10
+        let duration: TimeInterval = isTrackEvent ? 3.2 : (state.headphone != nil ? 3.0 : (isLevelNotice ? 1.8 : 2.6))
+
+        let showDropdown: @MainActor () -> Void = { [weak self] in
+            guard let self, self.isStarted, !self.isFullscreenHidden,
+                  !self.powerLifecycle.isSuspended, !self.stateMachine.isExpanded else { return }
+            self.notificationDropdown.show(
+                payload: payload,
+                on: screen,
+                capsuleRect: anchor,
+                verticalGap: verticalGap,
+                autoHideAfter: duration,
+                onTap: { [weak self] in
+                    self?.notificationDropdown.hide()
+                    self?.showPanel(tab: openTab, reason: .click)
+                }
+            )
+        }
+
+        if !notificationDropdown.isVisible,
+           !isLevelNotice,
+           model.workspace.liquidRevealEnabled && !reducedMotion,
+           let theme = LiquidGlowTheme.forStyle(model.workspace.liquidGlowStyle) {
+            liquidSplash.play(
+                on: screen,
+                capsuleRect: anchor,
+                cornerRadius: metrics.cornerRadius,
+                theme: theme,
+                reducedMotion: false
+            )
+            pendingEventTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled, let self else { return }
+                self.pendingEventTask = nil
+                showDropdown()
+            }
+        } else {
+            showDropdown()
+        }
+    }
+
+    private func dismissEventPopup() {
+        pendingEventTask?.cancel()
+        pendingEventTask = nil
+        notificationDropdown.hide()
     }
 
     private func makeCapsulePanel(for display: DisplayInfo, metrics: ResolvedNotchMetrics) -> NotchCapsulePanel {
@@ -696,10 +1075,16 @@ final class NotchOverlayHost: ActivityHost {
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 
+        panel.onContextMenu = { [weak self, weak panel] event in
+            guard let self, let panel else { return }
+            self.presentContextMenu(for: display.id, event: event, in: panel)
+        }
+
         let view = NotchCapsuleView(
             model: model,
             workspace: model.workspace,
             levels: levels,
+            idleAnimation: model.idleAnimation,
             display: display,
             onToggle: { [weak self] in
                 guard let self else { return }
@@ -712,10 +1097,10 @@ final class NotchOverlayHost: ActivityHost {
                 self.expandedDisplayID = display.id
                 self.showPanel(tab: .fileTray)
             },
-            onOpenSettings: { [weak self] in
-                guard let self else { return }
-                self.hidePanel()
-                SettingsWindow.shared.show(self.model)
+            onDragEntered: { [weak self] in
+                guard let self, !self.stateMachine.isExpanded else { return }
+                self.expandedDisplayID = display.id
+                self.showPanel(tab: .fileTray, reason: .drag)
             },
             onHoverChanged: { [weak self] hovering in
                 self?.handleCapsuleHoverChanged(hovering, displayID: display.id)
@@ -723,6 +1108,75 @@ final class NotchOverlayHost: ActivityHost {
         )
         panel.contentView = NSHostingView(rootView: view)
         return panel
+    }
+
+    private func presentContextMenu(for displayID: UInt32, event: NSEvent, in panel: NotchCapsulePanel) {
+        guard isStarted, !isContextMenuOpen else { return }
+        isContextMenuOpen = true
+        defer { isContextMenuOpen = false }
+
+        // Dismiss the expanded island (and any pending reveal/hover-open task or popup)
+        // so the AppKit NSMenu always renders unobstructed above everything under the notch.
+        dismissEventPopup()
+        hidePanel()
+
+        let menu = makeContextMenu(for: displayID)
+        let screenPoint = panel.convertPoint(toScreen: event.locationInWindow)
+        let anchorX = min(max(screenPoint.x, panel.frame.minX + 8), panel.frame.maxX - 8)
+        let anchor = NSPoint(x: anchorX, y: panel.frame.minY - 4)
+        menu.popUp(positioning: nil, at: anchor, in: nil)
+    }
+
+    private func makeContextMenu(for displayID: UInt32) -> NSMenu {
+        let menu = NSMenu(title: "Dynamic Pill")
+        menu.autoenablesItems = true
+
+        func addItem(_ title: String, action: @escaping @MainActor () -> Void) {
+            let target = NotchMenuActionTarget(action)
+            let item = NSMenuItem(title: title, action: #selector(NotchMenuActionTarget.invoke), keyEquivalent: "")
+            item.target = target
+            item.representedObject = target
+            menu.addItem(item)
+        }
+
+        addItem("Open Dynamic Pill") { [weak self] in
+            guard let self else { return }
+            self.expandedDisplayID = displayID
+            self.showPanel(tab: nil, reason: .click)
+        }
+        addItem("Settings & Welcome…") { [weak self] in
+            guard let self else { return }
+            self.hidePanel()
+            SettingsWindow.shared.show(self.model)
+        }
+        menu.addItem(.separator())
+        addItem(model.keepAwake.isActive ? "Turn Off Keep Awake" : "Keep Awake") { [weak self] in
+            self?.model.keepAwake.toggle()
+        }
+        addItem(model.workspace.hideNotchEnabled ? "Show Notch Bar" : "Hide Notch Bar") { [weak self] in
+            guard let self else { return }
+            self.model.workspace.setHideNotchEnabled(!self.model.workspace.hideNotchEnabled)
+        }
+        addItem(model.workspace.underNotchWaveformEnabled ? "Hide Music Wave" : "Show Music Wave") { [weak self] in
+            guard let self else { return }
+            self.model.workspace.setUnderNotchWaveformEnabled(!self.model.workspace.underNotchWaveformEnabled)
+        }
+        addItem("Pick Color (#HEX)") { [weak self] in
+            self?.model.pickColor()
+        }
+        addItem(model.meetingKit.isMicMuted ? "Unmute Mic" : "Mute Mic") { [weak self] in
+            _ = self?.model.meetingKit.toggleMicMute()
+        }
+        menu.addItem(.separator())
+        addItem("Quit Dynamic Pill") { [weak self] in
+            guard let self else { return }
+            if let quit = self.model.onRequestQuit {
+                quit()
+            } else {
+                NSApp.terminate(nil)
+            }
+        }
+        return menu
     }
 
     private func updateExpandedPanelFrame(panel: NotchExpandedPanel, on targetDisplay: DisplayInfo, animated: Bool = false) {
@@ -976,10 +1430,11 @@ private struct NotchCapsuleView: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var levels: MusicLevels
+    @ObservedObject var idleAnimation: IdleNotchAnimationStore
     let display: DisplayInfo
     let onToggle: () -> Void
     let onDropURLs: ([URL]) -> Void
-    let onOpenSettings: () -> Void
+    let onDragEntered: () -> Void
     let onHoverChanged: (Bool) -> Void
 
     @State private var isDropTargeted = false
@@ -996,9 +1451,10 @@ private struct NotchCapsuleView: View {
             defaultCornerRadius: workspace.capsuleCornerRadius,
             defaultFloatingTopInset: workspace.floatingTopInset
         )
-        let active = WorkspaceActionRegistry.activeModules(for: model)
-        let visible = workspace.visibleCompactModules(active: active, maxCount: 4)
-        let overflowCount = max(0, workspace.visibleCompactModules(active: active).count - visible.count)
+        let active = WorkspaceActionRegistry.activeModules(for: model).subtracting([.power])
+        let candidates = workspace.visibleCompactModules(active: active).filter { $0 != .power }
+        let visible = Array(candidates.prefix(4))
+        let overflowCount = max(0, candidates.count - visible.count)
 
         let noticeToShow: BriefStatus? = {
             guard let notice = model.compact.notice,
@@ -1013,38 +1469,7 @@ private struct NotchCapsuleView: View {
         let hudStyle = model.workspace.altHUDStyle
 
         HStack(spacing: 8) {
-            if let headphone = model.compact.headphone {
-                Image(systemName: headphone.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.cyan)
-                Text(headphone.name)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if let battery = headphone.battery {
-                    Text("\(battery)%")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(battery <= 20 ? .red : .green)
-                }
-            } else if let banner = model.compact.batteryBanner {
-                Image(systemName: banner.isConnected ? "bolt.fill" : "battery.50")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(banner.isConnected ? .green : .orange)
-                Text("\(banner.percentage)%")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-            } else if let notice = noticeToShow, hudStyle == .notchCapsule {
-                Image(systemName: notice.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(notice.color)
-                if !notice.text.isEmpty {
-                    Text(notice.text)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-            } else if let notice = noticeToShow, hudStyle == .circularGauge {
+            if let notice = noticeToShow, hudStyle == .circularGauge {
                 let fraction = hudFraction(from: notice.text)
                 ZStack {
                     Circle().stroke(.white.opacity(0.22), lineWidth: 2)
@@ -1067,9 +1492,17 @@ private struct NotchCapsuleView: View {
                 }
             } else if visible.isEmpty {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(.white.opacity(isDropTargeted ? 0.95 : 0.36))
-                        .frame(width: 5, height: 5)
+                    if isDropTargeted {
+                        Circle()
+                            .fill(.white.opacity(0.95))
+                            .frame(width: 5, height: 5)
+                    } else {
+                        IdleNotchAnimationView(
+                            spec: idleAnimation.spec,
+                            isActive: !model.isFullscreenHidden && !isDropTargeted,
+                            size: 16
+                        )
+                    }
                     Image(systemName: "tray.and.arrow.down")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.white.opacity(isDropTargeted ? 0.95 : 0.42))
@@ -1152,34 +1585,6 @@ private struct NotchCapsuleView: View {
         .contentShape(Rectangle())
         .onHover { hovering in onHoverChanged(hovering) }
         .onTapGesture { onToggle() }
-        .contextMenu {
-            Button("Open Dynamic Pill") { onToggle() }
-            Button("Settings & Welcome…") { onOpenSettings() }
-            Divider()
-            Button(model.keepAwake.isActive ? "Turn Off Keep Awake" : "Keep Awake") {
-                model.keepAwake.toggle()
-            }
-            Button(workspace.hideNotchEnabled ? "Show Notch Bar" : "Hide Notch Bar") {
-                workspace.setHideNotchEnabled(!workspace.hideNotchEnabled)
-            }
-            Button(workspace.underNotchWaveformEnabled ? "Hide Music Wave" : "Show Music Wave") {
-                workspace.setUnderNotchWaveformEnabled(!workspace.underNotchWaveformEnabled)
-            }
-            Button("Pick Color (#HEX)") {
-                model.pickColor()
-            }
-            Button(model.meetingKit.isMicMuted ? "Unmute Mic" : "Mute Mic") {
-                _ = model.meetingKit.toggleMicMute()
-            }
-            Divider()
-            Button("Quit Dynamic Pill") {
-                if let quit = model.onRequestQuit {
-                    quit()
-                } else {
-                    NSApp.terminate(nil)
-                }
-            }
-        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             model.isDragActive = true
             guard !providers.isEmpty else {
@@ -1209,6 +1614,7 @@ private struct NotchCapsuleView: View {
         }
         .onChange(of: isDropTargeted) { _, targeted in
             model.isDragActive = targeted
+            if targeted { onDragEntered() }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(visible.isEmpty ? "Dynamic Pill" : visible.map(\.title).joined(separator: ", "))

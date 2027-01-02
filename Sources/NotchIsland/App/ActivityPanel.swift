@@ -6,70 +6,14 @@ import UniformTypeIdentifiers
 private struct FrostedSurface: View {
     var tint: Color? = nil
     var cornerRadius: CGFloat = 28
-    @Environment(\.accessibilityReduceTransparency) private var reduce
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let rim = LinearGradient(
-            colors: [.white.opacity(0.36), .white.opacity(0.14), .white.opacity(0.06), .white.opacity(0.16)],
-            startPoint: .top,
-            endPoint: .bottom
+        ObsidianTitaniumSurface(
+            tint: tint,
+            tintStrength: 0.18,
+            cornerRadius: cornerRadius,
+            lineWidth: 0.65
         )
-        if reduce {
-            shape.fill(Color(white: 0.12))
-                .overlay {
-                    if let tint {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [tint.opacity(0.26), Color.black.opacity(0.18)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                    }
-                }
-                .overlay(shape.strokeBorder(rim, lineWidth: 1.0))
-        } else {
-            shape.fill(.ultraThinMaterial)
-                // Liquid Glass luminous backdrop with crisp top specular highlight.
-                .overlay(
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(tint == nil ? 0.08 : 0.09),
-                                Color(red: 0.05, green: 0.09, blue: 0.14).opacity(tint == nil ? 0.22 : 0.26),
-                                Color.black.opacity(tint == nil ? 0.28 : 0.34),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                )
-                .overlay(
-                    shape.fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.16), Color.clear],
-                            startPoint: .top,
-                            endPoint: UnitPoint(x: 0.5, y: 0.18)
-                        )
-                    )
-                )
-                .overlay {
-                    if let tint {
-                        shape.fill(
-                            RadialGradient(
-                                colors: [tint.opacity(0.30), tint.opacity(0.12), .clear],
-                                center: UnitPoint(x: 0.24, y: 0.08),
-                                startRadius: 8,
-                                endRadius: 400
-                            )
-                        )
-                    }
-                }
-                .overlay(
-                    shape.strokeBorder(rim, lineWidth: 0.95)
-                )
-                .shadow(color: .black.opacity(0.34), radius: 18, x: 0, y: 10)
-        }
     }
 }
 
@@ -127,6 +71,12 @@ struct ActivityPanel: View {
     @ObservedObject var keepAwake: KeepAwakeController
     @ObservedObject var volumes: VolumeMountMonitor
     @ObservedObject var meetingKit: MeetingSurvivalController
+    @ObservedObject var focusTimer: FocusTimerController
+    @ObservedObject var cleaningLock: KeyboardCleaningLock
+    @ObservedObject var teleprompter: TeleprompterController
+    @ObservedObject var cameraMirror: CameraMirrorController
+    @ObservedObject var terminal: NotchTerminalController
+    @ObservedObject var keystrokeHUD: KeystrokeHUDController
     @State private var targeted = false
     @State private var tabSlideForward = true
     @State private var tabDragPosition: CGFloat?
@@ -171,6 +121,12 @@ struct ActivityPanel: View {
         keepAwake = model.keepAwake
         volumes = model.volumes
         meetingKit = model.meetingKit
+        focusTimer = model.focusTimer
+        cleaningLock = model.cleaningLock
+        teleprompter = model.teleprompter
+        cameraMirror = model.cameraMirror
+        terminal = model.terminal
+        keystrokeHUD = model.keystrokeHUD
     }
 
     private var showingLyrics: Bool {
@@ -235,12 +191,13 @@ struct ActivityPanel: View {
                 HStack(spacing: 4) {
                 Text(model.showBattery ? "Battery" : "Dynamic Pill")
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PremiumPalette.inkPrimary)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 2)
                 HeaderIconButton(
                     symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
-                    baseTint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .white.opacity(0.82)),
-                    hoverTint: meetingKit.isMicMuted ? .red : (meetingKit.isMicActive ? .orange : .mint),
+                    baseTint: meetingKit.isMicMuted ? PremiumPalette.rose : (meetingKit.isMicActive ? PremiumPalette.amber : PremiumPalette.inkPrimary.opacity(0.84)),
+                    hoverTint: meetingKit.isMicMuted ? PremiumPalette.rose : (meetingKit.isMicActive ? PremiumPalette.amber : PremiumPalette.pearl),
                     isActive: meetingKit.isMicMuted || meetingKit.isMicActive,
                     rotateOnHover: false,
                     help: meetingKit.isMicMuted ? "Unmute Microphones" : "Mute All Microphones"
@@ -250,8 +207,8 @@ struct ActivityPanel: View {
                 }
                 HeaderIconButton(
                     symbol: meetingKit.isCameraActive ? "video.fill" : "video.slash",
-                    baseTint: meetingKit.isCameraActive ? .green : .white.opacity(0.75),
-                    hoverTint: meetingKit.isCameraActive ? .green : .cyan,
+                    baseTint: meetingKit.isCameraActive ? PremiumPalette.sage : PremiumPalette.inkSecondary,
+                    hoverTint: meetingKit.isCameraActive ? PremiumPalette.sage : PremiumPalette.pearl,
                     isActive: meetingKit.isCameraActive,
                     rotateOnHover: false,
                     help: meetingKit.cameraStatusTooltip
@@ -261,8 +218,8 @@ struct ActivityPanel: View {
                 if let onToggleAppsDock {
                     HeaderIconButton(
                         symbol: "square.grid.2x2.fill",
-                        baseTint: isAppsDockOpen ? .cyan : .white.opacity(0.82),
-                        hoverTint: .cyan,
+                        baseTint: isAppsDockOpen ? PremiumPalette.slateBlue : PremiumPalette.inkPrimary.opacity(0.84),
+                        hoverTint: PremiumPalette.slateBlue,
                         isActive: isAppsDockOpen,
                         rotateOnHover: false,
                         help: isAppsDockOpen ? "Close Pinned Apps Dock" : "Open Pinned Apps Dock"
@@ -273,8 +230,8 @@ struct ActivityPanel: View {
                 }
                 HeaderIconButton(
                     symbol: "magnifyingglass",
-                    baseTint: .white.opacity(0.82),
-                    hoverTint: .indigo,
+                    baseTint: PremiumPalette.inkPrimary.opacity(0.84),
+                    hoverTint: PremiumPalette.pearl,
                     isActive: false,
                     rotateOnHover: false,
                     help: "Quick Actions (⌃⌥K)"
@@ -285,10 +242,10 @@ struct ActivityPanel: View {
                 }
                 HeaderIconButton(
                     symbol: model.showBattery ? "xmark" : "ellipsis",
-                    baseTint: .white.opacity(0.82),
-                    hoverTint: .purple,
+                    baseTint: PremiumPalette.inkPrimary.opacity(0.84),
+                    hoverTint: PremiumPalette.pearl,
                     isActive: model.hasAvailableUpdate && !model.showBattery,
-                    badgeColor: (model.hasAvailableUpdate && !model.showBattery) ? .mint : nil,
+                    badgeColor: (model.hasAvailableUpdate && !model.showBattery) ? PremiumPalette.sage : nil,
                     rotateOnHover: !model.showBattery,
                     help: model.showBattery ? "Back to Live Activities" : "Open Settings"
                 ) {
@@ -304,8 +261,8 @@ struct ActivityPanel: View {
                 }
                 HeaderIconButton(
                     symbol: "power",
-                    baseTint: .white.opacity(0.75),
-                    hoverTint: .red,
+                    baseTint: PremiumPalette.inkSecondary,
+                    hoverTint: PremiumPalette.rose,
                     isActive: false,
                     rotateOnHover: false,
                     help: "Quit Dynamic Pill"
@@ -404,6 +361,13 @@ struct ActivityPanel: View {
                                 .background { tabCardBackground }
                                 .id("tab-clock")
                                 .transition(tabTransition)
+
+                        case .tools:
+                            ToolsTabView(model: model)
+                                .padding(10)
+                                .background { tabCardBackground }
+                                .id("tab-tools")
+                                .transition(tabTransition)
                         }
                     }
                     .clipped()
@@ -445,7 +409,7 @@ struct ActivityPanel: View {
         .overlay {
             if targeted {
                 RoundedRectangle(cornerRadius: panelCornerRadius, style: .continuous)
-                    .strokeBorder(.cyan.opacity(0.8), lineWidth: 2).allowsHitTesting(false)
+                    .strokeBorder(PremiumPalette.pearl.opacity(0.65), lineWidth: 1.25).allowsHitTesting(false)
             }
         }
         .onAppear { ensureValidSelectedTab() }
@@ -507,7 +471,9 @@ struct ActivityPanel: View {
                 host: model.media.activeHosts[other.sourceBundleID]
             )
             let label = otherTheme?.displayName ?? appName
-            let chipColor: Color = other.isPlaying ? (otherTheme?.primaryColor ?? .mint) : .secondary
+            let chipColor: Color = other.isPlaying
+                ? (otherTheme.map { PremiumPalette.calmAccent(from: $0.primaryColor) } ?? PremiumPalette.sage)
+                : PremiumPalette.inkTertiary
             chips.append(LiveActivityChip(
                 id: "other.\(other.sourceBundleID)",
                 symbol: otherTheme?.symbol ?? (other.isPlaying ? "play.circle.fill" : "pause.circle"),
@@ -526,7 +492,7 @@ struct ActivityPanel: View {
                 id: "clock.live",
                 symbol: "timer",
                 title: timer.text,
-                color: .orange,
+                color: PremiumPalette.amber,
                 isSelected: model.selectedTab == .clock,
                 action: { switchTab(to: .clock) }
             ))
@@ -538,7 +504,7 @@ struct ActivityPanel: View {
                 id: "tray.live",
                 symbol: "tray.and.arrow.down.fill",
                 title: title,
-                color: .cyan,
+                color: PremiumPalette.slateBlue,
                 isSelected: model.selectedTab == .fileTray,
                 action: { switchTab(to: .fileTray) }
             ))
@@ -549,7 +515,7 @@ struct ActivityPanel: View {
                 id: "volume.eject",
                 symbol: "eject.fill",
                 title: "Eject \(vol.name)",
-                color: .cyan,
+                color: PremiumPalette.slateBlue,
                 isSelected: false,
                 action: { volumes.eject(vol) }
             ))
@@ -560,7 +526,7 @@ struct ActivityPanel: View {
                 id: "download.reveal",
                 symbol: "arrow.down.circle.fill",
                 title: download.lastPathComponent,
-                color: .green,
+                color: PremiumPalette.sage,
                 isSelected: false,
                 action: { receipts.revealLatestDownload() }
             ))
@@ -571,7 +537,7 @@ struct ActivityPanel: View {
                 id: "meeting.mic",
                 symbol: meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
                 title: meetingKit.isMicMuted ? "Muted" : "Mic Live",
-                color: meetingKit.isMicMuted ? .red : .orange,
+                color: meetingKit.isMicMuted ? PremiumPalette.rose : PremiumPalette.amber,
                 isSelected: meetingKit.isMicMuted,
                 action: { _ = meetingKit.toggleMicMute() }
             ))
@@ -609,15 +575,15 @@ struct ActivityPanel: View {
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.78))
+            .foregroundStyle(active ? PremiumPalette.pearl : PremiumPalette.inkPrimary.opacity(0.76))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
             .background(
                 Capsule(style: .continuous)
-                    .fill(active ? Color.cyan.opacity(0.16) : Color.white.opacity(0.065))
+                    .fill(active ? PremiumPalette.cardElevated : PremiumPalette.cardRecessed)
                     .overlay(
                         Capsule(style: .continuous)
-                            .strokeBorder(active ? Color.cyan.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 0.6)
+                            .strokeBorder(active ? PremiumPalette.pearl.opacity(0.32) : PremiumPalette.cardStroke, lineWidth: 0.55)
                     )
             )
         }
@@ -639,7 +605,7 @@ struct ActivityPanel: View {
                                 .foregroundStyle(chip.color)
                             Text(chip.title)
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(chip.isSelected ? 0.98 : 0.82))
+                                .foregroundStyle(chip.isSelected ? PremiumPalette.inkPrimary : PremiumPalette.inkPrimary.opacity(0.82))
                                 .lineLimit(1)
                                 .frame(maxWidth: 112, alignment: .leading)
                         }
@@ -647,10 +613,10 @@ struct ActivityPanel: View {
                         .padding(.vertical, 5)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(chip.isSelected ? chip.color.opacity(0.20) : Color.white.opacity(0.08))
+                                .fill(chip.isSelected ? chip.color.opacity(0.16) : PremiumPalette.cardRecessed)
                                 .overlay(
                                     Capsule(style: .continuous)
-                                        .strokeBorder(chip.isSelected ? chip.color.opacity(0.55) : Color.white.opacity(0.14), lineWidth: 0.7)
+                                        .strokeBorder(chip.isSelected ? chip.color.opacity(0.42) : PremiumPalette.cardStroke, lineWidth: 0.55)
                                 )
                         )
                     }
@@ -663,17 +629,20 @@ struct ActivityPanel: View {
     }
 
     private var tabCardBackground: some View {
-        let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        return cardShape
-            .fill(Color.white.opacity(0.065))
-            .overlay(cardShape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6))
+        ObsidianCardSurface(cornerRadius: 22)
     }
 
     private var availableTabs: [ActivityTab] {
-        let configured = model.workspace.orderedEnabledTabModules()
+        var configured = model.workspace.orderedEnabledTabModules()
             .compactMap { ActivityTab(moduleID: $0) }
             .filter { $0 != .clock || model.clock.current != nil }
-        return configured.isEmpty ? [.music, .fileTray] : configured
+        if configured.isEmpty {
+            configured = [.music, .fileTray]
+        }
+        if !configured.contains(.tools) {
+            configured.append(.tools)
+        }
+        return configured
     }
 
     private var tabBar: some View {
@@ -700,19 +669,18 @@ struct ActivityPanel: View {
             }()
 
             ZStack(alignment: .leading) {
-                // Sliding frosted glass pill thumb.
+                // Elevated pearl-glass titanium active thumb.
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(tabDragPosition != nil ? 0.22 : 0.16))
+                    .fill(tabDragPosition != nil ? Color.white.opacity(0.115) : PremiumPalette.cardElevated)
                     .overlay(
                         Capsule(style: .continuous)
-                            .strokeBorder(.white.opacity(tabDragPosition != nil ? 0.34 : 0.24), lineWidth: 0.7)
+                            .strokeBorder(Color.white.opacity(tabDragPosition != nil ? 0.24 : 0.16), lineWidth: 0.6)
                     )
-                    .shadow(color: .black.opacity(0.18), radius: tabDragPosition != nil ? 6 : 2, y: 1)
                     .frame(width: segmentWidth, height: max(geo.size.height - inset * 2, 1))
                     .offset(x: thumbX)
-                    .scaleEffect(x: tabDragPosition != nil ? 1.03 : 1.0, y: tabDragPosition != nil ? 1.04 : 1.0)
+                    .scaleEffect(x: tabDragPosition != nil ? 1.02 : 1.0, y: tabDragPosition != nil ? 1.03 : 1.0)
                     .animation(tabDragPosition == nil ? tabSlideAnimation : nil, value: restingX)
-                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.75), value: tabDragPosition != nil)
+                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.78), value: tabDragPosition != nil)
 
                 HStack(spacing: 0) {
                     ForEach(tabs) { tab in
@@ -720,20 +688,20 @@ struct ActivityPanel: View {
                         Button {
                             switchTab(to: tab)
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: tabs.count > 3 ? 3.5 : 5) {
                                 Image(systemName: tab.symbol)
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: tabs.count > 3 ? 10 : 10.5, weight: .semibold))
                                 Text(tab == .music ? media.activeTabLabel : tab.title)
-                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .font(.system(size: tabs.count > 3 ? 10.5 : 11.5, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
+                                    .minimumScaleFactor(0.75)
                                 if let dotColor = tabIndicatorColor(for: tab), !isSelected {
                                     Circle()
                                         .fill(dotColor)
-                                        .frame(width: 5, height: 5)
+                                        .frame(width: 4.5, height: 4.5)
                                 }
                             }
-                            .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.62))
+                            .foregroundStyle(isSelected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
                             .frame(width: segmentWidth, height: geo.size.height)
                             .contentShape(Capsule(style: .continuous))
                         }
@@ -771,10 +739,10 @@ struct ActivityPanel: View {
         .frame(height: 28)
         .background {
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(PremiumPalette.cardRecessed)
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(.white.opacity(0.12), lineWidth: 0.6)
+                        .strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55)
                 )
         }
     }
@@ -782,16 +750,24 @@ struct ActivityPanel: View {
     private func tabIndicatorColor(for tab: ActivityTab) -> Color? {
         switch tab {
         case .music:
-            return media.state.isPlaying && media.state.hasMedia ? media.state.accentColor : nil
+            return media.state.isPlaying && media.state.hasMedia
+                ? PremiumPalette.calmAccent(from: media.state.accentColor)
+                : nil
         case .fileTray:
-            return (!tray.items.isEmpty || airDrop.status != nil) ? .cyan : nil
+            return (!tray.items.isEmpty || airDrop.status != nil) ? PremiumPalette.slateBlue : nil
         case .clock:
-            return model.clock.current != nil ? .orange : nil
+            return model.clock.current != nil ? PremiumPalette.amber : nil
+        case .tools:
+            if cleaningLock.isLocked { return PremiumPalette.rose }
+            if cameraMirror.isOpen { return PremiumPalette.sage }
+            if focusTimer.isRunning { return PremiumPalette.amber }
+            if teleprompter.isVisible || terminal.isRunning || keystrokeHUD.isEnabled { return PremiumPalette.slateBlue }
+            return nil
         }
     }
 
     private var separator: some View {
-        Rectangle().fill(.white.opacity(0.11)).frame(height: 0.7).padding(.vertical, 14)
+        Rectangle().fill(PremiumPalette.cardStroke).frame(height: 0.6).padding(.vertical, 14)
     }
 }
 
@@ -805,9 +781,10 @@ private struct UpdateBannerSection: View {
             case .available(let release):
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down.circle.fill")
-                        .foregroundStyle(.mint)
+                        .foregroundStyle(PremiumPalette.sage)
                     Text("Update available: v\(release.version.description)")
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
                     Spacer()
                     if !release.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button(showNotes ? "Hide Notes" : "Notes") {
@@ -817,14 +794,14 @@ private struct UpdateBannerSection: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                     }
                 }
                 if showNotes {
                     ScrollView {
                         Text(release.releaseNotes)
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.82))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 90)
@@ -835,7 +812,7 @@ private struct UpdateBannerSection: View {
                             updater.downloadAndInstall(release)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.mint)
+                        .tint(PremiumPalette.sage)
                         .controlSize(.small)
                     }
                     Button("GitHub") {
@@ -848,26 +825,28 @@ private struct UpdateBannerSection: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PremiumPalette.inkSecondary)
                 }
 
             case .downloading(let release, let progress):
                 HStack(spacing: 8) {
                     Text("Downloading v\(release.version.description)…")
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
                     Spacer()
                     Text("\(Int((progress * 100).rounded()))%")
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                 }
                 ProgressView(value: progress)
-                    .tint(.mint)
+                    .tint(PremiumPalette.sage)
 
             case .verifying(let release):
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Verifying v\(release.version.description)…")
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
                 }
 
             case .installing(let release):
@@ -875,14 +854,16 @@ private struct UpdateBannerSection: View {
                     ProgressView().controlSize(.small)
                     Text("Installing v\(release.version.description)…")
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
                 }
 
             case .readyInFinder(let release, let url):
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.mint)
+                        .foregroundStyle(PremiumPalette.sage)
                     Text("v\(release.version.description) verified & saved")
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
                     Spacer()
                 }
                 HStack(spacing: 8) {
@@ -890,7 +871,7 @@ private struct UpdateBannerSection: View {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.mint)
+                    .tint(PremiumPalette.sage)
                     .controlSize(.small)
                     Spacer()
                     Button("Dismiss") {
@@ -898,7 +879,7 @@ private struct UpdateBannerSection: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PremiumPalette.inkSecondary)
                 }
 
             case .idle, .checking, .upToDate, .error:
@@ -906,7 +887,7 @@ private struct UpdateBannerSection: View {
             }
         }
         .padding(10)
-        .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background { ObsidianCardSurface(cornerRadius: 14) }
     }
 }
 
@@ -936,14 +917,14 @@ private struct BatteryControlSection: View {
                 Text(battery.chargeStatusLabel)
             }
             .font(.system(size: 11.5))
-            .foregroundStyle(.white.opacity(0.68))
+            .foregroundStyle(PremiumPalette.inkSecondary)
 
-            Divider().overlay(.white.opacity(0.1))
+            Divider().overlay(PremiumPalette.cardStroke)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Energy Mode")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(PremiumPalette.inkSecondary)
 
                 ForEach(visibleModes, id: \.self) { mode in
                     let active = battery.energyMode == mode
@@ -953,17 +934,18 @@ private struct BatteryControlSection: View {
                         HStack(spacing: 9) {
                             Image(systemName: mode.symbol)
                                 .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(active ? PremiumPalette.obsidianBottom : PremiumPalette.inkPrimary)
                                 .frame(width: 24, height: 24)
-                                .background(active ? Color.accentColor : Color.white.opacity(0.14), in: Circle())
+                                .background(active ? PremiumPalette.pearl : PremiumPalette.cardElevated, in: Circle())
+                                .overlay(Circle().strokeBorder(active ? Color.clear : PremiumPalette.cardStroke, lineWidth: 0.55))
                             Text(mode.title)
                                 .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                                .foregroundStyle(.white.opacity(active ? 0.98 : 0.82))
+                                .foregroundStyle(active ? PremiumPalette.inkPrimary : PremiumPalette.inkPrimary.opacity(0.80))
                             Spacer()
                             if active {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(PremiumPalette.pearl)
                             }
                         }
                         .padding(.vertical, 2)
@@ -977,28 +959,28 @@ private struct BatteryControlSection: View {
             if let error = battery.energyModeError {
                 Text(error)
                     .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(PremiumPalette.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Divider().overlay(.white.opacity(0.1))
+            Divider().overlay(PremiumPalette.cardStroke)
 
             if battery.significantEnergyApps.isEmpty {
                 Text("No Apps Using Significant Energy")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .foregroundStyle(PremiumPalette.inkTertiary)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Using Significant Energy")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                     ForEach(battery.significantEnergyApps) { app in
                         HStack {
                             Text(app.name).lineLimit(1)
                             Spacer()
                             Text("\(Int(app.cpuPercent.rounded()))% CPU")
                                 .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.62))
+                                .foregroundStyle(PremiumPalette.inkSecondary)
                         }
                         .font(.system(size: 11.5))
                     }
@@ -1013,17 +995,17 @@ private struct BatteryControlSection: View {
                     Spacer()
                     Image(systemName: "arrow.up.forward")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
                 }
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.9))
                 .padding(.top, 2)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
         }
         .padding(12)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background { ObsidianCardSurface(cornerRadius: 18) }
     }
 }
 
@@ -1104,7 +1086,13 @@ private struct PlayerSection: View {
                         }
                         .buttonStyle(PressStyle())
                         .padding(.top, 14).padding(.bottom, 3)
-                        .background(Color(red: 0.24, green: 0.31, blue: 0.37), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .background {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                    .fill(PremiumPalette.obsidianTop.opacity(0.94))
+                                ObsidianCardSurface(cornerRadius: 19)
+                            }
+                        }
                         .padding(.horizontal, player.sourceBundleID == mediaController.otherPlayers.first?.sourceBundleID ? 0 : 8)
                         .zIndex(player.sourceBundleID == mediaController.otherPlayers.first?.sourceBundleID ? 2 : 1)
                         .help("Bring " + player.sourceAppName + " to the front")
@@ -1136,29 +1124,35 @@ private struct PlayerSection: View {
                 Button { mediaController.openMusicApp() } label: {
                     HStack(spacing: 10) {
                         if let platform = mediaController.currentPlatformTheme {
+                            let calmPrimary = PremiumPalette.calmAccent(from: platform.primaryColor)
+                            let calmSecondary = PremiumPalette.calmAccent(from: platform.secondaryColor)
                             ZStack {
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(
                                         LinearGradient(
-                                            colors: [platform.primaryColor, platform.secondaryColor],
+                                            colors: [calmPrimary.opacity(0.85), calmSecondary.opacity(0.72)],
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
                                         )
                                     )
                                 Image(systemName: platform.symbol)
                                     .font(.system(size: 20, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                                    .foregroundStyle(PremiumPalette.inkPrimary)
                             }
                             .frame(width: 46, height: 46)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
+                                    .strokeBorder(PremiumPalette.pearl.opacity(0.24), lineWidth: 0.55)
                             )
                         } else {
                             PlayerCover(animator: mediaController.cover)
                                 .scaleEffect(46.0 / 55.0)
                                 .frame(width: 46, height: 46)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12.5, style: .continuous)
+                                        .strokeBorder(PremiumPalette.pearl.opacity(0.18), lineWidth: 0.55)
+                                        .allowsHitTesting(false)
+                                )
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
@@ -1168,29 +1162,34 @@ private struct PlayerSection: View {
                                     reduceMotion: reduceMotion
                                 )
                                 if let platform = mediaController.currentPlatformTheme {
+                                    let calmPrimary = PremiumPalette.calmAccent(from: platform.primaryColor)
+                                    let calmSecondary = PremiumPalette.calmAccent(from: platform.secondaryColor)
                                     HStack(spacing: 3) {
                                         Image(systemName: platform.symbol)
                                             .font(.system(size: 8.5, weight: .bold))
                                         Text(platform.displayName)
                                             .font(.system(size: 9, weight: .bold))
                                     }
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(PremiumPalette.inkPrimary)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(
                                         LinearGradient(
-                                            colors: [platform.primaryColor.opacity(0.92), platform.secondaryColor.opacity(0.85)],
+                                            colors: [calmPrimary.opacity(0.45), calmSecondary.opacity(0.32)],
                                             startPoint: .leading,
                                             endPoint: .trailing
                                         ),
                                         in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(calmPrimary.opacity(0.45), lineWidth: 0.55)
                                     )
                                     .fixedSize()
                                 }
                             }
                             if !(mediaController.musicAccessDenied && !state.hasMedia) {
                                 Text(mediaSubtitle)
-                                    .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                                    .font(.system(size: 11.5)).foregroundStyle(PremiumPalette.inkSecondary).lineLimit(1)
                             }
                         }
                         Spacer(minLength: 0)
@@ -1230,14 +1229,15 @@ private struct PlayerSection: View {
                         scrubberBar
                         Text("−" + formatTime(displayedRemaining)).fixedSize()
                     }
-                    .foregroundStyle(.white.opacity(0.7))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(PremiumPalette.inkSecondary)
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                 }
                 if let platform = mediaController.currentPlatformTheme {
+                    let calmPrimary = PremiumPalette.calmAccent(from: platform.primaryColor)
                     HStack(spacing: 4) {
                         Text("Speed")
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(PremiumPalette.inkTertiary)
                             .fixedSize()
                         Spacer(minLength: 4)
                         ForEach(MediaPlatformTheme.supportedSpeeds, id: \.self) { rate in
@@ -1258,12 +1258,16 @@ private struct PlayerSection: View {
                                     .font(.system(size: 10.5, weight: selected ? .bold : .medium, design: .rounded))
                                     .lineLimit(1)
                                     .fixedSize()
-                                    .foregroundStyle(selected ? .white : .white.opacity(0.72))
+                                    .foregroundStyle(selected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
                                     .padding(.horizontal, 6.5)
                                     .padding(.vertical, 3)
                                     .background(
                                         Capsule(style: .continuous)
-                                            .fill(selected ? platform.primaryColor.opacity(0.88) : Color.white.opacity(0.08))
+                                            .fill(selected ? calmPrimary.opacity(0.32) : PremiumPalette.cardRecessed)
+                                            .overlay(
+                                                Capsule(style: .continuous)
+                                                    .strokeBorder(selected ? calmPrimary.opacity(0.55) : PremiumPalette.cardStroke, lineWidth: 0.55)
+                                            )
                                     )
                             }
                             .buttonStyle(PressStyle())
@@ -1275,19 +1279,19 @@ private struct PlayerSection: View {
                 ZStack {
                     // Keep the 5 transport buttons dead-centered inside the card.
                     HStack(spacing: preview ? 36 : (lyricsEnabled && mediaController.currentPlatformTheme == nil ? 10 : 16)) {
-                        controlButton(systemName: "backward.fill", size: preview ? 21 : 15) {
+                        controlButton(systemName: "backward.fill", size: preview ? 21 : 13.5) {
                             mediaController.previousTrack()
                         }.help("Previous track")
                         if !preview {
-                            controlButton(systemName: "gobackward.10", size: 15.5) { mediaController.skipBackward(10) }
+                            controlButton(systemName: "gobackward.10", size: 13.5) { mediaController.skipBackward(10) }
                         }
-                        controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 22) {
+                        controlButton(systemName: state.isPlaying ? "pause.fill" : "play.fill", size: 16.5, isPrimary: true) {
                             mediaController.togglePlayPause()
                         }.accessibilityLabel(state.isPlaying ? "Pause" : "Play")
                         if !preview {
-                            controlButton(systemName: "goforward.10", size: 15.5) { mediaController.skipForward(10) }
+                            controlButton(systemName: "goforward.10", size: 13.5) { mediaController.skipForward(10) }
                         }
-                        controlButton(systemName: "forward.fill", size: preview ? 21 : 15) {
+                        controlButton(systemName: "forward.fill", size: preview ? 21 : 13.5) {
                             mediaController.nextTrack()
                         }.help("Next track")
                     }
@@ -1323,29 +1327,19 @@ private struct PlayerSection: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: state.isPlaying)
         .padding(preview ? 16 : 12)
         .background {
-            let cardShape = RoundedRectangle(cornerRadius: preview ? 26 : 22, style: .continuous)
+            let radius: CGFloat = preview ? 26 : 22
+            let cardTint = mediaController.currentPlatformTheme?.primaryColor ?? (state.artwork != nil ? state.accentColor : nil)
             ZStack {
-                cardShape
-                    .fill(mediaController.otherPlayers.isEmpty
-                          ? Color.white.opacity(preview ? 0.04 : 0.075)
-                          : Color(red: 0.15, green: 0.19, blue: 0.23).opacity(0.88))
-                if let platform = mediaController.currentPlatformTheme {
-                    cardShape
-                        .fill(
-                            LinearGradient(
-                                colors: [platform.primaryColor.opacity(0.22), platform.secondaryColor.opacity(0.10), .clear],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                if !mediaController.otherPlayers.isEmpty {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(PremiumPalette.obsidianTop.opacity(0.95))
                 }
-            }
-            .overlay(
-                cardShape.strokeBorder(
-                    mediaController.currentPlatformTheme?.primaryColor.opacity(0.32) ?? .white.opacity(0.11),
-                    lineWidth: 0.7
+                ObsidianCardSurface(
+                    tint: cardTint,
+                    elevated: !mediaController.otherPlayers.isEmpty,
+                    cornerRadius: radius
                 )
-            )
+            }
         }
         .onChange(of: state.sourceBundleID) { _, _ in
             dragProgress = nil
@@ -1364,10 +1358,12 @@ private struct PlayerSection: View {
                     Image(systemName: "music.note")
                 }
                 Text(name).font(.system(size: 12, weight: .semibold))
-                Image(systemName: "arrow.up.right").font(.system(size: 9)).foregroundStyle(.secondary)
+                Image(systemName: "arrow.up.right").font(.system(size: 9)).foregroundStyle(PremiumPalette.inkTertiary)
             }
+            .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.90))
             .frame(maxWidth: .infinity).frame(height: 34)
-            .background(.white.opacity(0.09), in: Capsule())
+            .background(PremiumPalette.cardRecessed, in: Capsule())
+            .overlay(Capsule().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
             .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
@@ -1393,7 +1389,7 @@ private struct PlayerSection: View {
                         remaining.addLine(to: CGPoint(x: width, y: midY))
                         context.stroke(
                             remaining,
-                            with: .color(.white.opacity(0.22)),
+                            with: .color(.white.opacity(0.16)),
                             style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
                         )
                     }
@@ -1417,15 +1413,15 @@ private struct PlayerSection: View {
                             let y = midY + amplitude * CGFloat(sin((Double(splitX) / wavelength) * 2.0 * .pi - wavePhase))
                             wave.addLine(to: CGPoint(x: splitX, y: y))
                         }
-                        let strokeColor = state.accentColor == .clear ? Color.white : state.accentColor
+                        let strokeColor = state.accentColor == .clear ? PremiumPalette.pearl : PremiumPalette.calmAccent(from: state.accentColor)
                         context.stroke(
                             wave,
-                            with: .color(strokeColor.opacity(0.95)),
+                            with: .color(strokeColor.opacity(0.92)),
                             style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
                         )
                     }
 
-                    // Smooth glowing thumb dot at splitX.
+                    // Crisp pearl thumb dot at splitX.
                     let thumbY = midY + amplitude * CGFloat(sin((Double(splitX) / 16.0) * 2.0 * .pi - wavePhase))
                     let dotRect = CGRect(
                         x: splitX - thumbRadius,
@@ -1433,7 +1429,7 @@ private struct PlayerSection: View {
                         width: thumbRadius * 2,
                         height: thumbRadius * 2
                     )
-                    context.fill(Path(ellipseIn: dotRect), with: .color(.white))
+                    context.fill(Path(ellipseIn: dotRect), with: .color(PremiumPalette.pearl))
                 }
                 .contentShape(Rectangle())
                 .onHover { hovering in
@@ -1470,16 +1466,26 @@ private struct PlayerSection: View {
         }
     }
 
-    private func controlButton(systemName: String, size: CGFloat, action: @escaping () -> Void) -> some View {
-        Button {
+    private func controlButton(systemName: String, size: CGFloat, isPrimary: Bool = false, action: @escaping () -> Void) -> some View {
+        let side: CGFloat = isPrimary ? 34 : (preview ? 36 : 30)
+        return Button {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
             action()
         } label: {
             Image(systemName: systemName)
-                .font(.system(size: size, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
+                .font(.system(size: size, weight: isPrimary ? .semibold : .medium))
+                .foregroundStyle(isPrimary ? PremiumPalette.obsidianBottom : PremiumPalette.inkPrimary.opacity(0.88))
+                .frame(width: side, height: side)
+                .background {
+                    if isPrimary {
+                        Circle().fill(PremiumPalette.pearl)
+                    } else {
+                        Circle()
+                            .fill(PremiumPalette.cardRecessed)
+                            .overlay(Circle().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
+                    }
+                }
+                .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
     }
@@ -1600,14 +1606,14 @@ struct TimerDial: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(.orange.opacity(0.18), lineWidth: 3)
+            Circle().stroke(PremiumPalette.amber.opacity(0.18), lineWidth: 3)
             Circle().trim(from: 0, to: fraction)
-                .stroke(.orange, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .stroke(PremiumPalette.amber, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(reduceMotion ? nil : .linear(duration: 0.9), value: fraction)
             Image(systemName: "timer")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(PremiumPalette.amber)
         }
         .frame(width: 40, height: 40)
         .padding(2) // Keep the entire 3-point stroke inside the compositing layer.
@@ -1635,15 +1641,15 @@ private struct FileSection: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            // Cyber-glass sub-switcher header: Files (N) | Clipboard (N) + Paste + AirDrop
+            // Titanium sub-switcher header: Files (N) | Clipboard (N) + Paste + AirDrop
             HStack(spacing: 6) {
                 HStack(spacing: 2) {
                     subTabButton(.files, label: "Files", count: trayManager.items.count)
                     subTabButton(.clipboard, label: "Clipboard", count: clipboard.entries.count)
                 }
                 .padding(2)
-                .background(Color.white.opacity(0.06), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.6))
+                .background(PremiumPalette.cardRecessed, in: Capsule())
+                .overlay(Capsule().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
 
                 Spacer(minLength: 2)
 
@@ -1656,11 +1662,11 @@ private struct FileSection: View {
                             .font(.system(size: 10, weight: .semibold))
                         Text("Paste")
                     }
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.88))
                     .padding(.horizontal, 8)
                     .frame(height: 24)
-                    .background(Color.white.opacity(0.09), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
+                    .background(PremiumPalette.cardRecessed, in: Capsule())
+                    .overlay(Capsule().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
                 }
                 .help("Paste file, image, or text from clipboard")
 
@@ -1677,11 +1683,11 @@ private struct FileSection: View {
                         }
                         Text(trayManager.items.count > 1 ? "Send All" : "AirDrop")
                     }
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(PremiumPalette.slateBlue)
                     .padding(.horizontal, 9)
                     .frame(height: 24)
-                    .background(Color.cyan.opacity(0.16), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.36), lineWidth: 0.7))
+                    .background(PremiumPalette.slateBlue.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().strokeBorder(PremiumPalette.slateBlue.opacity(0.32), lineWidth: 0.55))
                 }
                 .disabled(airDrop.isPresenting || trayManager.importing)
             }
@@ -1699,15 +1705,15 @@ private struct FileSection: View {
             if let convertStatus {
                 Text(convertStatus)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(PremiumPalette.slateBlue)
             } else if trayManager.importing {
                 Text("Adding files…")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PremiumPalette.inkSecondary)
             } else if let message = trayManager.notice {
                 Text(message)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PremiumPalette.inkSecondary)
             } else if let url = receipts.latest {
                 Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
                     HStack(spacing: 6) {
@@ -1721,10 +1727,11 @@ private struct FileSection: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5))
+                .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.9))
             } else if let message = airDrop.message {
                 Text(message)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PremiumPalette.inkSecondary)
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: activeSubTab)
@@ -1746,19 +1753,23 @@ private struct FileSection: View {
                 if count > 0 {
                     Text("\(count)")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(selected ? .black : .cyan)
+                        .foregroundStyle(selected ? PremiumPalette.obsidianBottom : PremiumPalette.slateBlue)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
-                        .background(selected ? Color.cyan : Color.cyan.opacity(0.18), in: Capsule())
+                        .background(selected ? PremiumPalette.pearl : PremiumPalette.slateBlue.opacity(0.16), in: Capsule())
                 }
             }
             .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected ? .white : .white.opacity(0.65))
+            .foregroundStyle(selected ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
                 Capsule(style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.14) : Color.clear)
+                    .fill(selected ? PremiumPalette.cardElevated : Color.clear)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(selected ? Color.white.opacity(0.14) : Color.clear, lineWidth: 0.55)
+                    )
             )
             .contentShape(Capsule())
         }
@@ -1772,32 +1783,32 @@ private struct FileSection: View {
             VStack(spacing: 5) {
                 Image(systemName: "tray.and.arrow.down.fill")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.65))
-                    .scaleEffect(targeted && !reduceMotion ? 1.18 : 1.0)
+                    .foregroundStyle(targeted ? PremiumPalette.pearl : PremiumPalette.inkSecondary)
+                    .scaleEffect(targeted && !reduceMotion ? 1.14 : 1.0)
                 Text(targeted ? "Release to stage files" : "Drop files here or on the notch")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(targeted ? Color.cyan : .white.opacity(0.86))
+                    .foregroundStyle(targeted ? PremiumPalette.pearl : PremiumPalette.inkPrimary.opacity(0.86))
                 Text("Right-click any file to convert, zip, or create GIF")
                     .font(.system(size: 9.5))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(PremiumPalette.inkTertiary)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 74)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(targeted ? Color.cyan.opacity(0.11) : Color.white.opacity(0.035))
+                    .fill(targeted ? PremiumPalette.slateBlue.opacity(0.10) : PremiumPalette.cardRecessed.opacity(0.65))
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
                             colors: targeted
-                                ? [Color(red: 0.0, green: 0.94, blue: 1.0), Color(red: 0.55, green: 0.36, blue: 0.96)]
-                                : [Color.white.opacity(0.20), Color.white.opacity(0.10)],
+                                ? [PremiumPalette.pearl.opacity(0.68), PremiumPalette.slateBlue.opacity(0.55)]
+                                : [Color.white.opacity(0.16), Color.white.opacity(0.08)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        style: StrokeStyle(lineWidth: targeted ? 1.5 : 1.0, dash: [5, 4])
+                        style: StrokeStyle(lineWidth: targeted ? 1.25 : 0.9, dash: [5, 4])
                     )
             }
         } else {
@@ -1827,7 +1838,7 @@ private struct FileSection: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.cyan.opacity(0.85))
+                    .foregroundStyle(PremiumPalette.inkSecondary)
                 TextField("Search text, file, or OCR text…", text: $clipboard.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
@@ -1835,31 +1846,31 @@ private struct FileSection: View {
                     Button { clipboard.searchQuery = "" } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(PremiumPalette.inkTertiary)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6.5)
-            .background(Color.white.opacity(0.07), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
+            .background(PremiumPalette.cardRecessed, in: Capsule())
+            .overlay(Capsule().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
 
             HStack {
                 HStack(spacing: 4) {
                     Image(systemName: "lock.shield.fill")
                         .font(.system(size: 9))
-                        .foregroundStyle(.mint)
+                        .foregroundStyle(PremiumPalette.sage)
                     Text("Password-manager safe · RAM-only")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                 }
                 Spacer()
                 if !clipboard.entries.isEmpty {
                     Button("Clear All") { clipboard.clearAll() }
                         .buttonStyle(.plain)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.red.opacity(0.85))
+                        .foregroundStyle(PremiumPalette.rose.opacity(0.9))
                 }
             }
 
@@ -1868,10 +1879,10 @@ private struct FileSection: View {
                 VStack(spacing: 4) {
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
                     Text(clipboard.searchQuery.isEmpty ? "Copy text, images, or files to capture." : "No matching clipboard entries.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
@@ -1881,29 +1892,29 @@ private struct FileSection: View {
                         HStack(spacing: 8) {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.cyan.opacity(0.14))
+                                    .fill(PremiumPalette.slateBlue.opacity(0.13))
                                 Image(systemName: entry.kind == .image ? "photo" : (entry.kind == .file ? "doc.fill" : "text.alignleft"))
                                     .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.cyan)
+                                    .foregroundStyle(PremiumPalette.slateBlue)
                             }
                             .frame(width: 26, height: 26)
 
                             VStack(alignment: .leading, spacing: 1.5) {
                                 Text(entry.displayTitle)
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.92))
+                                    .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.92))
                                     .lineLimit(1)
                                 if let ocr = entry.ocrText, !ocr.isEmpty {
                                     HStack(spacing: 4) {
                                         Text("OCR")
                                             .font(.system(size: 8.5, weight: .bold))
-                                            .foregroundStyle(.mint)
+                                            .foregroundStyle(PremiumPalette.sage)
                                             .padding(.horizontal, 4)
                                             .padding(.vertical, 0.5)
-                                            .background(Color.mint.opacity(0.16), in: Capsule())
+                                            .background(PremiumPalette.sage.opacity(0.14), in: Capsule())
                                         Text(ocr)
                                             .font(.system(size: 9.5))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(PremiumPalette.inkSecondary)
                                             .lineLimit(1)
                                     }
                                 }
@@ -1923,21 +1934,14 @@ private struct FileSection: View {
                             Button { clipboard.remove(entry) } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.55))
+                                    .foregroundStyle(PremiumPalette.inkSecondary)
                             }
                             .buttonStyle(.plain)
                             .help("Delete entry")
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.white.opacity(0.055))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(.white.opacity(0.09), lineWidth: 0.6)
-                        )
+                        .background { ObsidianCardSurface(cornerRadius: 10) }
                     }
                 }
             }
@@ -1957,17 +1961,17 @@ private struct FileSection: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 28, height: 28)
                 .padding(3)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(PremiumPalette.cardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.fileName)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(formattedFileSize(for: item.url))
                     .font(.system(size: 9.5))
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(PremiumPalette.inkSecondary)
             }
 
             Spacer(minLength: 4)
@@ -1976,9 +1980,10 @@ private struct FileSection: View {
                 Button { airDrop.present([item.url]) } label: {
                     AirDropMark()
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(PremiumPalette.slateBlue)
                         .frame(width: 22, height: 22)
-                        .background(Color.cyan.opacity(0.12), in: Circle())
+                        .background(PremiumPalette.slateBlue.opacity(0.13), in: Circle())
+                        .overlay(Circle().strokeBorder(PremiumPalette.slateBlue.opacity(0.28), lineWidth: 0.55))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(airDrop.isPresenting)
@@ -1987,9 +1992,10 @@ private struct FileSection: View {
                 Button { trayManager.reveal(item) } label: {
                     Image(systemName: "folder")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.80))
+                        .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.80))
                         .frame(width: 22, height: 22)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                        .background(PremiumPalette.cardRecessed, in: Circle())
+                        .overlay(Circle().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
                 }
                 .buttonStyle(PressStyle())
                 .help("Reveal in Finder")
@@ -1997,9 +2003,10 @@ private struct FileSection: View {
                 Button { trayManager.remove(item) } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                         .frame(width: 22, height: 22)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                        .background(PremiumPalette.cardRecessed, in: Circle())
+                        .overlay(Circle().strokeBorder(PremiumPalette.cardStroke, lineWidth: 0.55))
                 }
                 .buttonStyle(PressStyle())
                 .help("Remove from tray")
@@ -2007,14 +2014,7 @@ private struct FileSection: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.10), lineWidth: 0.6)
-        )
+        .background { ObsidianCardSurface(cornerRadius: 12) }
         .onTapGesture(count: 2) {
             trayManager.open(item)
         }
@@ -2103,7 +2103,7 @@ private struct FileSection: View {
                 Button { airDrop.present([item.url]) } label: {
                     AirDropMark()
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(PremiumPalette.slateBlue)
                 }
                 .buttonStyle(PressStyle())
                 .disabled(airDrop.isPresenting)
@@ -2117,7 +2117,7 @@ private struct FileSection: View {
                 } label: {
                     Image(systemName: "folder")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                 }
                 .buttonStyle(PressStyle())
 
@@ -2126,15 +2126,14 @@ private struct FileSection: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(PremiumPalette.inkTertiary)
                 }
                 .buttonStyle(PressStyle())
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color.white.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background { ObsidianCardSurface(cornerRadius: 14) }
         .onTapGesture(count: 2) {
             trayManager.open(item)
         }
@@ -2201,17 +2200,33 @@ private struct HeaderIconButton: View {
 
     var body: some View {
         let tint = hovering ? hoverTint : baseTint
-        let bgAlpha: Double = hovering ? 0.24 : (isActive ? 0.18 : 0.10)
-        let borderAlpha: Double = hovering ? 0.65 : (isActive ? 0.35 : 0.08)
+        let bgFill: Color = {
+            if isActive {
+                return baseTint.opacity(hovering ? 0.22 : 0.14)
+            }
+            if hovering {
+                return hoverTint == PremiumPalette.pearl ? PremiumPalette.cardElevated : hoverTint.opacity(0.18)
+            }
+            return PremiumPalette.cardRecessed
+        }()
+        let borderColor: Color = {
+            if isActive {
+                return baseTint.opacity(hovering ? 0.45 : 0.34)
+            }
+            if hovering {
+                return hoverTint.opacity(0.42)
+            }
+            return PremiumPalette.cardStroke
+        }()
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(tint)
                 .rotationEffect(.degrees(rotateOnHover && hovering && !reduceMotion ? 90 : 0))
                 .frame(width: 26, height: 26)
-                .background((hovering ? hoverTint : (isActive ? baseTint : Color.white)).opacity(bgAlpha), in: Circle())
+                .background(bgFill, in: Circle())
                 .overlay(
-                    Circle().strokeBorder((hovering ? hoverTint : baseTint).opacity(borderAlpha), lineWidth: 0.7)
+                    Circle().strokeBorder(borderColor, lineWidth: 0.55)
                 )
                 .overlay(alignment: .topTrailing) {
                     if let badgeColor {
@@ -2221,12 +2236,12 @@ private struct HeaderIconButton: View {
                             .offset(x: 1, y: -1)
                     }
                 }
-                .scaleEffect(hovering && !reduceMotion ? 1.13 : 1.0)
+                .scaleEffect(hovering && !reduceMotion ? 1.07 : 1.0)
         }
         .buttonStyle(PressStyle())
         .focusEffectDisabled()
         .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68), value: hovering)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.78), value: hovering)
         .help(help)
         .accessibilityLabel(help)
     }
@@ -2246,21 +2261,28 @@ private struct FavoriteTrackButton: View {
         } label: {
             Image(systemName: isFavorited ? "heart.fill" : "heart")
                 .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(isFavorited || hovering ? Color.pink : Color.white.opacity(0.75))
+                .foregroundStyle(isFavorited || hovering ? PremiumPalette.rose : PremiumPalette.inkSecondary)
                 .frame(width: 28, height: 28)
                 .background(
-                    Circle().fill((isFavorited || hovering ? Color.pink : Color.white).opacity(isFavorited ? 0.20 : (hovering ? 0.16 : 0.08)))
+                    Circle().fill(
+                        isFavorited
+                            ? PremiumPalette.rose.opacity(0.16)
+                            : (hovering ? PremiumPalette.rose.opacity(0.12) : PremiumPalette.cardRecessed)
+                    )
                 )
                 .overlay(
-                    Circle().strokeBorder(isFavorited || hovering ? Color.pink.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.7)
+                    Circle().strokeBorder(
+                        isFavorited || hovering ? PremiumPalette.rose.opacity(0.42) : PremiumPalette.cardStroke,
+                        lineWidth: 0.55
+                    )
                 )
-                .scaleEffect(hovering && !reduceMotion ? 1.12 : 1.0)
+                .scaleEffect(hovering && !reduceMotion ? 1.08 : 1.0)
         }
         .buttonStyle(PressStyle())
         .focusEffectDisabled()
         .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.68), value: hovering)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62), value: isFavorited)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.74), value: hovering)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.68), value: isFavorited)
         .help(isFavorited ? "Remove from Favorites" : (sourceName.isEmpty ? "Favorite Track" : "Favorite in \(sourceName)"))
         .accessibilityLabel(isFavorited ? "Remove Favorite" : "Favorite Track")
     }
@@ -2272,21 +2294,22 @@ private struct LyricsToggleButton: View {
     let onToggle: (() -> Void)?
 
     var body: some View {
+        let calmAccent = PremiumPalette.calmAccent(from: accentColor)
         Button {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
             onToggle?()
         } label: {
             Image(systemName: lyrics.isPanelOpen ? "quote.bubble.fill" : "quote.bubble")
-                .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(lyrics.isPanelOpen ? .white : .white.opacity(0.84))
-                .frame(width: 30, height: 30)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(lyrics.isPanelOpen ? PremiumPalette.inkPrimary : PremiumPalette.inkSecondary)
+                .frame(width: 28, height: 28)
                 .background {
                     Circle()
-                        .fill(lyrics.isPanelOpen ? accentColor.opacity(0.55) : Color.white.opacity(0.08))
+                        .fill(lyrics.isPanelOpen ? calmAccent.opacity(0.28) : PremiumPalette.cardRecessed)
                         .overlay(
                             Circle().strokeBorder(
-                                lyrics.isPanelOpen ? .white.opacity(0.35) : .white.opacity(0.12),
-                                lineWidth: 0.7
+                                lyrics.isPanelOpen ? calmAccent.opacity(0.48) : PremiumPalette.cardStroke,
+                                lineWidth: 0.55
                             )
                         )
                 }
@@ -2364,14 +2387,14 @@ private struct ClockSection: View {
             HStack(spacing: 10) {
                 Image(systemName: clock.current?.stopwatch == true ? "stopwatch.fill" : "timer")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(PremiumPalette.amber)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(clock.current?.text ?? "No active timer")
                         .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(PremiumPalette.inkPrimary)
                     Text(statusSubtitle)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PremiumPalette.inkSecondary)
                 }
                 Spacer()
                 if let current = clock.current, !current.stopwatch {
@@ -2379,7 +2402,7 @@ private struct ClockSection: View {
                         controls.perform(current.paused ? .resume : .pause, clock: clock)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.orange)
+                    .tint(PremiumPalette.amber)
                     .controlSize(.small)
                     .disabled(controls.busy)
 
@@ -2413,7 +2436,7 @@ private struct ClockSection: View {
             if let message = controls.message, !message.isEmpty {
                 Text(message)
                     .font(.system(size: 11))
-                    .foregroundStyle(.orange.opacity(0.9))
+                    .foregroundStyle(PremiumPalette.amber.opacity(0.9))
             }
             if controls.needsAccessibility {
                 Button("Allow Accessibility for Clock controls…") {
@@ -2480,6 +2503,10 @@ struct DetachedTabContent: View {
                 ClockSection(clock: model.clock, controls: model.clockControls)
                     .padding(14)
                     .background(cardBackground)
+            case .tools:
+                ToolsTabView(model: model)
+                    .padding(12)
+                    .background(cardBackground)
             }
         }
         .padding(.horizontal, 16)
@@ -2514,9 +2541,6 @@ struct DetachedTabContent: View {
     }
 
     private var cardBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return shape
-            .fill(Color.white.opacity(0.065))
-            .overlay(shape.strokeBorder(.white.opacity(0.11), lineWidth: 0.6))
+        ObsidianCardSurface(cornerRadius: 20)
     }
 }

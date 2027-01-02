@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import SwiftUI
 
 // MARK: - Modules
@@ -371,6 +372,13 @@ struct SettingsPowerAudioPane: View {
                     .font(.caption)
                     .foregroundStyle(Color.white.opacity(0.54))
             } else {
+                AudioOutputDefaultRow(
+                    detail: audioOutputs.recommendedDefaultDetail,
+                    isActive: audioOutputs.isUsingRecommendedDefault
+                ) {
+                    _ = audioOutputs.selectDefault()
+                }
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
                 ForEach(audioOutputs.devices) { device in
                     audioDeviceRow(device)
                 }
@@ -480,9 +488,14 @@ struct SettingsPowerAudioPane: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(device.isDefault ? CyberPalette.neonMint.opacity(0.10) : Color.white.opacity(0.03))
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(device.isDefault ? CyberPalette.neonMint.opacity(0.30) : Color.clear, lineWidth: 0.75)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(device.isDefault ? .isSelected : [])
     }
 
     private func peripheralRow(_ device: PeripheralBattery) -> some View {
@@ -515,6 +528,68 @@ struct SettingsPowerAudioPane: View {
     }
 }
 
+private struct AudioOutputDefaultRow: View {
+    let detail: String
+    let isActive: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let accent: Color = isActive ? CyberPalette.neonMint : CyberPalette.auroraCyan
+        let fillOpacity: Double = isActive ? (isHovered ? 0.14 : 0.10) : (isHovered ? 0.12 : 0.06)
+        let borderOpacity: Double = isActive ? (isHovered ? 0.50 : 0.34) : (isHovered ? 0.45 : 0.24)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+
+        return Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accent.opacity(isHovered ? 0.24 : 0.16))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(accent.opacity(isHovered ? 0.58 : 0.38), lineWidth: 0.75)
+                    Image(systemName: isActive ? "speaker.wave.2.circle.fill" : "arrow.counterclockwise.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .frame(width: 26, height: 26)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("System Default")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(isActive ? 0.96 : 0.92))
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(isActive ? 0.62 : 0.56))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 8)
+
+                if isActive {
+                    CyberStatusChip(text: "ACTIVE", color: CyberPalette.neonMint, icon: "checkmark")
+                } else {
+                    CyberStatusChip(text: "DEFAULT", color: CyberPalette.auroraCyan)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(shape.fill(accent.opacity(fillOpacity)))
+            .overlay(shape.strokeBorder(accent.opacity(borderOpacity), lineWidth: 0.8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("System Default, \(detail)")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
+    }
+}
+
 // MARK: - Utilities
 
 struct SettingsUtilitiesPane: View {
@@ -522,16 +597,45 @@ struct SettingsUtilitiesPane: View {
     @ObservedObject var m3: WorkspaceM3Settings
     @ObservedObject var meetingKit: MeetingSurvivalController
     @ObservedObject var snippets: SnippetsAndLauncherStore
+    @ObservedObject var teleprompter: TeleprompterController
+    @ObservedObject var focusTimer: FocusTimerController
+    @ObservedObject var shortcuts: ShortcutsRunner
+    @ObservedObject var cleaningLock: KeyboardCleaningLock
+    @ObservedObject var calendar: CalendarUpcomingController
+    @ObservedObject var cameraMirror: CameraMirrorController
+    @ObservedObject var windowSnapper: WindowSnapper
+    @ObservedObject var aiUsage: AIUsageTracker
+    @ObservedObject var developerAPI: LocalDeveloperAPI
+    @ObservedObject var reminders: RemindersController
+    @ObservedObject var keystrokeHUD: KeystrokeHUDController
+    @ObservedObject var terminal: NotchTerminalController
+    @ObservedObject var cameraGuard: CameraGuardController
+    @ObservedObject var idleAnimation: IdleNotchAnimationStore
 
     @State private var newTitle = ""
     @State private var newTrigger = ""
     @State private var newBody = ""
+    @State private var copiedDevAPIItem: String?
 
     init(model: ActivityModel) {
         self.model = model
         self.m3 = model.m3
         self.meetingKit = model.meetingKit
         self.snippets = model.snippets
+        self.teleprompter = model.teleprompter
+        self.focusTimer = model.focusTimer
+        self.shortcuts = model.shortcuts
+        self.cleaningLock = model.cleaningLock
+        self.calendar = model.calendar
+        self.cameraMirror = model.cameraMirror
+        self.windowSnapper = model.windowSnapper
+        self.aiUsage = model.aiUsage
+        self.developerAPI = model.developerAPI
+        self.reminders = model.reminders
+        self.keystrokeHUD = model.keystrokeHUD
+        self.terminal = model.terminal
+        self.cameraGuard = model.cameraGuard
+        self.idleAnimation = model.idleAnimation
     }
 
     var body: some View {
@@ -702,6 +806,995 @@ struct SettingsUtilitiesPane: View {
                         _ = snippets.addApp(url: url)
                     }
                 }
+            }
+        }
+
+        teleprompterCard
+        focusStudioCard
+        shortcutsCard
+        cleaningLockCard
+        calendarCard
+        cameraMirrorCard
+        windowSnappingCard
+        aiUsageCard
+        developerAPICard
+        remindersCard
+        keystrokeHUDCard
+        terminalCard
+        cameraGuardCard
+        idleAnimationCard
+    }
+
+    private var teleprompterCard: some View {
+        CyberGlassCard(
+            title: "Teleprompter",
+            subtitle: "Below-camera scrolling script overlay with screen-share stealth.",
+            icon: "text.viewfinder",
+            accent: CyberPalette.neonSky,
+            badge: teleprompter.isVisible ? "OPEN" : nil
+        ) {
+            utilityStepperRow(
+                label: "Speed",
+                valueText: "\(Int(teleprompter.speedWPM.rounded())) WPM",
+                accent: CyberPalette.neonSky,
+                canDecrement: teleprompter.speedWPM > TeleprompterController.speedRange.lowerBound,
+                canIncrement: teleprompter.speedWPM < TeleprompterController.speedRange.upperBound,
+                onDecrement: {
+                    teleprompter.speedWPM = TeleprompterController.clampedSpeed(teleprompter.speedWPM - 15)
+                },
+                onIncrement: {
+                    teleprompter.speedWPM = TeleprompterController.clampedSpeed(teleprompter.speedWPM + 15)
+                }
+            )
+
+            utilityStepperRow(
+                label: "Font size",
+                valueText: "\(Int(teleprompter.fontSize.rounded())) pt",
+                accent: CyberPalette.neonSky,
+                canDecrement: teleprompter.fontSize > TeleprompterController.fontSizeRange.lowerBound,
+                canIncrement: teleprompter.fontSize < TeleprompterController.fontSizeRange.upperBound,
+                onDecrement: {
+                    teleprompter.fontSize = TeleprompterController.clampedFontSize(teleprompter.fontSize - 2)
+                },
+                onIncrement: {
+                    teleprompter.fontSize = TeleprompterController.clampedFontSize(teleprompter.fontSize + 2)
+                }
+            )
+
+            HStack(spacing: 12) {
+                Text("Opacity")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.white.opacity(0.90))
+                    .frame(width: 140, alignment: .leading)
+                Slider(
+                    value: Binding(
+                        get: { teleprompter.opacity },
+                        set: { teleprompter.opacity = TeleprompterController.clampedOpacity($0) }
+                    ),
+                    in: TeleprompterController.opacityRange,
+                    step: 0.01
+                )
+                .tint(CyberPalette.neonSky)
+                CyberStatusChip(
+                    text: "\(Int((teleprompter.opacity * 100).rounded()))%",
+                    color: CyberPalette.neonSky
+                )
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "eye.slash.fill",
+                title: "Hide from screen share",
+                subtitle: "Sets window sharingType to none during calls and recordings.",
+                accent: CyberPalette.auroraViolet,
+                isOn: $teleprompter.stealthFromScreenShare
+            )
+
+            HStack {
+                CyberPillButton(
+                    teleprompter.isVisible ? "Hide Teleprompter" : "Open Teleprompter",
+                    icon: teleprompter.isVisible ? "eye.slash.fill" : "play.rectangle.fill",
+                    accent: CyberPalette.neonSky,
+                    style: teleprompter.isVisible ? .glass : .primary
+                ) {
+                    teleprompter.toggleVisibility()
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var focusStudioCard: some View {
+        CyberGlassCard(
+            title: "Focus Studio",
+            subtitle: "Pomodoro cadence, audio cues, and daily focus streak.",
+            icon: "timer",
+            accent: CyberPalette.neonAmber
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(
+                    text: "\(focusTimer.todayFocusMinutes)m today",
+                    color: CyberPalette.neonAmber,
+                    icon: "clock.fill"
+                )
+                CyberStatusChip(
+                    text: "\(focusTimer.currentStreakDays)d streak",
+                    color: CyberPalette.neonMint,
+                    icon: "flame.fill"
+                )
+                Spacer()
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "arrow.triangle.2.circlepath",
+                title: "Auto-cycle breaks",
+                subtitle: "Advances to short or long break after focus sessions complete.",
+                accent: CyberPalette.neonAmber,
+                isOn: $focusTimer.autoCycle
+            )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "speaker.wave.2.fill",
+                title: "Completion sound",
+                subtitle: "Plays a subtle chime when a focus or break countdown ends.",
+                accent: CyberPalette.neonMint,
+                isOn: $focusTimer.playCompletionSound
+            )
+        }
+    }
+
+    private var shortcutsCard: some View {
+        let pinnedList = shortcuts.availableShortcuts.filter { shortcuts.isPinned($0) }
+        let unpinnedList = shortcuts.availableShortcuts.filter { !shortcuts.isPinned($0) }
+        let ordered = pinnedList + unpinnedList
+
+        return CyberGlassCard(
+            title: "Apple Shortcuts",
+            subtitle: "On-demand discovery and 1-tap runner — zero background polling.",
+            icon: "bolt.square.fill",
+            accent: CyberPalette.neonMint,
+            badge: shortcuts.runningShortcut != nil ? "RUNNING" : nil
+        ) {
+            HStack(spacing: 10) {
+                CyberPillButton(
+                    shortcuts.isRefreshing ? "Refreshing…" : "Refresh Shortcuts",
+                    icon: "arrow.clockwise",
+                    accent: CyberPalette.neonMint,
+                    style: .glass
+                ) {
+                    Task { await shortcuts.refresh() }
+                }
+                .disabled(shortcuts.isRefreshing)
+                .opacity(shortcuts.isRefreshing ? 0.6 : 1.0)
+
+                if shortcuts.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Spacer()
+            }
+
+            if let error = shortcuts.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+
+            if ordered.isEmpty {
+                Text("Click Refresh Shortcuts to discover your macOS Shortcuts.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.54))
+            } else {
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+                ForEach(ordered, id: \.self) { name in
+                    shortcutRow(name)
+                }
+            }
+        }
+    }
+
+    private func shortcutRow(_ name: String) -> some View {
+        let pinned = shortcuts.isPinned(name)
+        let isRunningThis = shortcuts.runningShortcut == name
+        let busy = shortcuts.runningShortcut != nil
+
+        return HStack(spacing: 8) {
+            Image(systemName: pinned ? "pin.fill" : "bolt.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(pinned ? CyberPalette.neonAmber : CyberPalette.neonMint.opacity(0.80))
+                .frame(width: 18)
+
+            Text(name)
+                .font(.system(size: 12.5, weight: pinned ? .semibold : .regular))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 6)
+
+            CyberPillButton(
+                pinned ? "Unpin" : "Pin",
+                icon: pinned ? "pin.slash" : "pin",
+                accent: pinned ? CyberPalette.neonAmber : CyberPalette.neonSky
+            ) {
+                shortcuts.togglePin(name)
+            }
+
+            CyberPillButton(
+                isRunningThis ? "Running…" : "Run",
+                icon: isRunningThis ? nil : "play.fill",
+                accent: CyberPalette.neonMint,
+                style: pinned ? .primary : .glass
+            ) {
+                Task { _ = await shortcuts.run(name) }
+            }
+            .disabled(busy)
+            .opacity(busy && !isRunningThis ? 0.50 : 1.0)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var cleaningLockCard: some View {
+        let trusted = AXIsProcessTrusted() && !cleaningLock.permissionDenied
+        let statusText = trusted
+            ? "ACCESSIBILITY READY"
+            : (cleaningLock.permissionDenied ? "PERMISSION DENIED" : "ACCESSIBILITY NEEDED")
+        let statusColor = trusted ? CyberPalette.neonMint : CyberPalette.neonCoral
+
+        return CyberGlassCard(
+            title: "Keyboard Cleaning Lock",
+            subtitle: "Temporarily blocks keystrokes while keeping your trackpad active.",
+            icon: "keyboard.badge.eye",
+            accent: CyberPalette.auroraViolet,
+            badge: cleaningLock.isLocked ? "LOCKED" : nil
+        ) {
+            HStack(spacing: 10) {
+                CyberStatusChip(
+                    text: statusText,
+                    color: statusColor,
+                    icon: trusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+                )
+                Spacer()
+                if !trusted {
+                    CyberPillButton(
+                        "Open Accessibility Settings",
+                        icon: "gear",
+                        accent: CyberPalette.neonAmber
+                    ) {
+                        cleaningLock.openAccessibilitySettings()
+                    }
+                }
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            utilityStepperRow(
+                label: "Default duration",
+                valueText: "\(cleaningLock.defaultDuration)s",
+                accent: CyberPalette.auroraViolet,
+                canDecrement: cleaningLock.defaultDuration > KeyboardCleaningLock.minDurationSeconds,
+                canIncrement: cleaningLock.defaultDuration < KeyboardCleaningLock.maxDurationSeconds,
+                onDecrement: {
+                    cleaningLock.defaultDuration = KeyboardCleaningLock.clampedDuration(cleaningLock.defaultDuration - 15)
+                },
+                onIncrement: {
+                    cleaningLock.defaultDuration = KeyboardCleaningLock.clampedDuration(cleaningLock.defaultDuration + 15)
+                }
+            )
+
+            HStack(spacing: 10) {
+                if cleaningLock.isLocked {
+                    CyberPillButton(
+                        "Unlock Now",
+                        icon: "lock.open.fill",
+                        accent: CyberPalette.neonMint,
+                        style: .primary
+                    ) {
+                        cleaningLock.unlock()
+                    }
+                } else {
+                    CyberPillButton(
+                        "Lock Now",
+                        icon: "lock.fill",
+                        accent: CyberPalette.auroraViolet,
+                        style: .primary
+                    ) {
+                        _ = cleaningLock.start()
+                    }
+                }
+                Text("Press ⌘⎋ anytime to unlock immediately.")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.54))
+                Spacer()
+            }
+        }
+    }
+
+    private func utilityStepperRow(
+        label: String,
+        valueText: String,
+        accent: Color,
+        canDecrement: Bool,
+        canIncrement: Bool,
+        onDecrement: @escaping () -> Void,
+        onIncrement: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color.white.opacity(0.90))
+                .frame(width: 140, alignment: .leading)
+
+            Spacer()
+
+            Button(action: onDecrement) {
+                Image(systemName: "minus")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(canDecrement ? Color.white.opacity(0.90) : Color.white.opacity(0.30))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(canDecrement ? 0.08 : 0.03), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(canDecrement ? 0.16 : 0.07), lineWidth: 0.7))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canDecrement)
+            .accessibilityLabel("Decrease \(label)")
+
+            CyberStatusChip(text: valueText, color: accent)
+                .frame(minWidth: 68)
+
+            Button(action: onIncrement) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(canIncrement ? Color.white.opacity(0.90) : Color.white.opacity(0.30))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(canIncrement ? 0.08 : 0.03), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(canIncrement ? 0.16 : 0.07), lineWidth: 0.7))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canIncrement)
+            .accessibilityLabel("Increase \(label)")
+        }
+    }
+
+    private var calendarCard: some View {
+        let statusText: String
+        let statusColor: Color
+        switch calendar.accessState {
+        case .authorized:
+            statusText = "AUTHORIZED"
+            statusColor = CyberPalette.neonMint
+        case .denied:
+            statusText = "ACCESS DENIED"
+            statusColor = CyberPalette.neonCoral
+        case .notDetermined:
+            statusText = "ON DEMAND"
+            statusColor = CyberPalette.neonSky
+        }
+
+        return CyberGlassCard(
+            title: "Calendar Up Next",
+            subtitle: "Read-only EventKit preview with one-tap meeting join.",
+            icon: "calendar",
+            accent: CyberPalette.neonSky,
+            badge: (calendar.isEnabled && calendar.accessState == .authorized) ? "LIVE" : nil
+        ) {
+            CyberToggleRow(
+                icon: "calendar.badge.clock",
+                title: "Enable Calendar Up Next",
+                subtitle: "Requests access only when toggled on; zero polling when off.",
+                accent: CyberPalette.neonSky,
+                isOn: Binding(
+                    get: { calendar.isEnabled },
+                    set: { calendar.setEnabled($0) }
+                )
+            )
+
+            HStack(spacing: 8) {
+                CyberStatusChip(text: statusText, color: statusColor)
+                Spacer()
+                if calendar.accessState == .denied {
+                    CyberPillButton("Open Calendar Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        calendar.openCalendarSettings()
+                    }
+                } else if calendar.isEnabled && calendar.accessState == .authorized {
+                    CyberPillButton("Refresh", icon: "arrow.clockwise", accent: CyberPalette.neonSky) {
+                        calendar.refresh()
+                    }
+                }
+            }
+
+            if let error = calendar.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+
+            if let next = calendar.nextEvent {
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(next.title)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.94))
+                            .lineLimit(1)
+                        Text(next.relativeLabel(now: Date()))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.white.opacity(0.56))
+                    }
+                    Spacer(minLength: 8)
+                    if next.meetingURL != nil {
+                        CyberPillButton(
+                            next.meetingProvider ?? "Join",
+                            icon: "video.fill",
+                            accent: CyberPalette.neonMint,
+                            style: .primary
+                        ) {
+                            calendar.join(next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var cameraMirrorCard: some View {
+        let statusText: String
+        let statusColor: Color
+        switch cameraMirror.permissionState {
+        case .authorized:
+            statusText = "AUTHORIZED"
+            statusColor = CyberPalette.neonMint
+        case .denied:
+            statusText = "PERMISSION DENIED"
+            statusColor = CyberPalette.neonCoral
+        case .notDetermined:
+            statusText = "ON DEMAND"
+            statusColor = CyberPalette.neonSky
+        }
+
+        return CyberGlassCard(
+            title: "Camera Mirror",
+            subtitle: "Pre-call mirrored preview below the notch; closes LED immediately.",
+            icon: "camera.fill",
+            accent: CyberPalette.auroraCyan,
+            badge: cameraMirror.isOpen ? "OPEN" : nil
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(text: statusText, color: statusColor)
+                Spacer()
+                if cameraMirror.permissionState == .denied {
+                    CyberPillButton("Open Camera Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        cameraMirror.openCameraSettings()
+                    }
+                }
+            }
+
+            if let error = cameraMirror.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+
+            HStack {
+                CyberPillButton(
+                    cameraMirror.isOpen ? "Close Mirror" : "Open Mirror",
+                    icon: cameraMirror.isOpen ? "video.slash.fill" : "camera.fill",
+                    accent: CyberPalette.auroraCyan,
+                    style: cameraMirror.isOpen ? .glass : .primary
+                ) {
+                    cameraMirror.toggle()
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var windowSnappingCard: some View {
+        let trusted = AXIsProcessTrusted() && !windowSnapper.permissionDenied
+        let statusText = trusted
+            ? "ACCESSIBILITY READY"
+            : (windowSnapper.permissionDenied ? "PERMISSION DENIED" : "ACCESSIBILITY NEEDED")
+        let statusColor = trusted ? CyberPalette.neonMint : CyberPalette.neonCoral
+
+        return CyberGlassCard(
+            title: "Window Snapping",
+            subtitle: "Snap the frontmost window via Accessibility — zero polling.",
+            icon: "uiwindow.split.2x1",
+            accent: CyberPalette.auroraViolet
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(
+                    text: statusText,
+                    color: statusColor,
+                    icon: trusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+                )
+                Spacer()
+                if !trusted {
+                    CyberPillButton("Open Accessibility Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        windowSnapper.openAccessibilitySettings()
+                    }
+                }
+            }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8)
+                ],
+                spacing: 8
+            ) {
+                ForEach(WindowSnapZone.allCases) { zone in
+                    Button {
+                        _ = windowSnapper.snapFrontmostWindow(to: zone)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: zone.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(zone.title)
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Color.white.opacity(0.90))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .padding(.horizontal, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(CyberPalette.auroraViolet.opacity(0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(CyberPalette.auroraViolet.opacity(0.28), lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let error = windowSnapper.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var aiUsageCard: some View {
+        CyberGlassCard(
+            title: "AI Usage (Local Only)",
+            subtitle: "Scans local logs on demand — zero network calls or invented quotas.",
+            icon: "sparkles",
+            accent: CyberPalette.neonAmber
+        ) {
+            HStack(spacing: 10) {
+                CyberPillButton(
+                    aiUsage.isRefreshing ? "Scanning…" : "Refresh Local Logs",
+                    icon: "arrow.clockwise",
+                    accent: CyberPalette.neonAmber
+                ) {
+                    Task { await aiUsage.refresh() }
+                }
+                .disabled(aiUsage.isRefreshing)
+                .opacity(aiUsage.isRefreshing ? 0.6 : 1.0)
+
+                if aiUsage.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Spacer()
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            ForEach(aiUsage.providers) { provider in
+                aiProviderRow(provider)
+            }
+        }
+    }
+
+    private func aiProviderRow(_ provider: AIProviderUsage) -> some View {
+        let chipText: String
+        let chipColor: Color
+        let detailText: String
+        switch provider.status {
+        case .observedLocal(let input, let output, let cacheRead, let sessions, let estCost):
+            let total = input + output + cacheRead
+            chipText = "\(Self.compactTokenString(total)) tok"
+            chipColor = CyberPalette.neonMint
+            let costPart = estCost.map { String(format: " · est. $%.2f", $0) } ?? ""
+            detailText = "\(sessions) sessions\(costPart) · \(provider.detailNote)"
+        case .detectedNoLogs:
+            chipText = "NO LOGS"
+            chipColor = CyberPalette.neonSky
+            detailText = provider.detailNote
+        case .notDetected:
+            chipText = "NOT DETECTED"
+            chipColor = Color.white.opacity(0.48)
+            detailText = provider.detailNote
+        }
+
+        return HStack(spacing: 10) {
+            Image(systemName: provider.id.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(chipColor)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(provider.id.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                Text(detailText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.white.opacity(0.54))
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            CyberStatusChip(text: chipText, color: chipColor)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private static func compactTokenString(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.1fM", Double(count) / 1_000_000.0)
+        }
+        if count >= 1_000 {
+            return String(format: "%.1fk", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+
+    private var developerAPICard: some View {
+        let badge = developerAPI.isRunning ? "127.0.0.1:\(developerAPI.port)" : "OFF"
+        return CyberGlassCard(
+            title: "Local Developer API",
+            subtitle: "Loopback-only HTTP notifications. Disabled by default.",
+            icon: "chevron.left.forwardslash.chevron.right",
+            accent: CyberPalette.neonMint,
+            badge: badge
+        ) {
+            CyberToggleRow(
+                icon: "network",
+                title: "Enable Local Developer API",
+                subtitle: "Binds strictly to 127.0.0.1 and requires a Bearer token.",
+                accent: CyberPalette.neonMint,
+                isOn: Binding(
+                    get: { developerAPI.isEnabled },
+                    set: { developerAPI.setEnabled($0) }
+                )
+            )
+
+            utilityStepperRow(
+                label: "Port",
+                valueText: "\(developerAPI.port)",
+                accent: CyberPalette.neonMint,
+                canDecrement: developerAPI.port > LocalDeveloperAPI.minPort,
+                canIncrement: developerAPI.port < LocalDeveloperAPI.maxPort,
+                onDecrement: {
+                    if developerAPI.port > LocalDeveloperAPI.minPort {
+                        developerAPI.port = LocalDeveloperAPI.clampedPort(developerAPI.port - 1)
+                    }
+                },
+                onIncrement: {
+                    if developerAPI.port < LocalDeveloperAPI.maxPort {
+                        developerAPI.port = LocalDeveloperAPI.clampedPort(developerAPI.port + 1)
+                    }
+                }
+            )
+
+            HStack(spacing: 8) {
+                CyberStatusChip(
+                    text: "127.0.0.1:\(developerAPI.port)",
+                    color: developerAPI.isRunning ? CyberPalette.neonMint : CyberPalette.neonSky
+                )
+                CyberStatusChip(
+                    text: "\(developerAPI.requestCount) reqs",
+                    color: CyberPalette.auroraCyan
+                )
+                if let copied = copiedDevAPIItem {
+                    CyberStatusChip(text: "Copied \(copied)", color: CyberPalette.neonMint, icon: "checkmark")
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                CyberPillButton("Copy Token", icon: "key.fill", accent: CyberPalette.neonSky) {
+                    copyDevAPIValue(developerAPI.bearerToken, label: "token")
+                }
+                CyberPillButton("Copy curl Example", icon: "terminal.fill", accent: CyberPalette.auroraCyan) {
+                    let curl = """
+                    curl -sS -X POST http://127.0.0.1:\(developerAPI.port)/v1/notify -H "Authorization: Bearer \(developerAPI.bearerToken)" -H "Content-Type: application/json" -d '{"title":"Build finished","subtitle":"All tests passed","symbol":"checkmark.circle.fill"}'
+                    """
+                    copyDevAPIValue(curl, label: "curl")
+                }
+                CyberPillButton("Regenerate Token", icon: "arrow.triangle.2.circlepath", accent: CyberPalette.neonAmber) {
+                    developerAPI.regenerateToken()
+                }
+                Spacer()
+            }
+
+            if let error = developerAPI.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private func copyDevAPIValue(_ value: String, label: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(value, forType: .string)
+        copiedDevAPIItem = label
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            if copiedDevAPIItem == label {
+                copiedDevAPIItem = nil
+            }
+        }
+    }
+
+    private var remindersCard: some View {
+        let statusText: String
+        let statusColor: Color
+        switch reminders.accessState {
+        case .authorized:
+            statusText = "AUTHORIZED"
+            statusColor = CyberPalette.neonMint
+        case .denied:
+            statusText = "ACCESS DENIED"
+            statusColor = CyberPalette.neonCoral
+        case .notDetermined:
+            statusText = "ON DEMAND"
+            statusColor = CyberPalette.neonSky
+        }
+
+        return CyberGlassCard(
+            title: "Apple Reminders",
+            subtitle: "Opt-in EventKit due list and quick capture — zero polling.",
+            icon: "checklist",
+            accent: CyberPalette.neonSky,
+            badge: (reminders.isEnabled && reminders.accessState == .authorized) ? "LIVE" : nil
+        ) {
+            CyberToggleRow(
+                icon: "list.bullet.circle.fill",
+                title: "Enable Apple Reminders",
+                subtitle: "Requests permission only when toggled on.",
+                accent: CyberPalette.neonSky,
+                isOn: Binding(
+                    get: { reminders.isEnabled },
+                    set: { reminders.setEnabled($0) }
+                )
+            )
+
+            HStack(spacing: 8) {
+                CyberStatusChip(text: statusText, color: statusColor)
+                CyberStatusChip(
+                    text: "\(reminders.reminders.count) due",
+                    color: CyberPalette.auroraCyan
+                )
+                Spacer()
+                if reminders.accessState == .denied {
+                    CyberPillButton("Open Reminders Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        reminders.openRemindersSettings()
+                    }
+                } else if reminders.isEnabled && reminders.accessState == .authorized {
+                    CyberPillButton(
+                        reminders.isRefreshing ? "Refreshing…" : "Refresh",
+                        icon: "arrow.clockwise",
+                        accent: CyberPalette.neonSky
+                    ) {
+                        reminders.refresh()
+                    }
+                    .disabled(reminders.isRefreshing)
+                }
+            }
+
+            if let error = reminders.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var keystrokeHUDCard: some View {
+        let trusted = AXIsProcessTrusted() && !keystrokeHUD.permissionDenied
+        let statusText = trusted
+            ? "ACCESSIBILITY READY"
+            : (keystrokeHUD.permissionDenied ? "PERMISSION DENIED" : "ACCESSIBILITY NEEDED")
+        let statusColor = trusted ? CyberPalette.neonMint : CyberPalette.neonCoral
+
+        return CyberGlassCard(
+            title: "Keystroke HUD",
+            subtitle: "Floating keycap display for demos — automatically hides in password fields.",
+            icon: "keyboard.fill",
+            accent: CyberPalette.auroraViolet,
+            badge: keystrokeHUD.isEnabled ? "ON" : "OFF"
+        ) {
+            CyberToggleRow(
+                icon: "command.square.fill",
+                title: "Enable Keystroke HUD",
+                subtitle: "Off by default; pauses immediately when Secure Input is active.",
+                accent: CyberPalette.auroraViolet,
+                isOn: Binding(
+                    get: { keystrokeHUD.isEnabled },
+                    set: { keystrokeHUD.setEnabled($0) }
+                )
+            )
+
+            CyberToggleRow(
+                icon: "character.cursor.ibeam",
+                title: "Show plain characters",
+                subtitle: "Off keeps only shortcut chords and special keys visible.",
+                accent: CyberPalette.neonSky,
+                isOn: $keystrokeHUD.showPlainCharacters
+            )
+
+            HStack(spacing: 8) {
+                CyberStatusChip(
+                    text: statusText,
+                    color: statusColor,
+                    icon: trusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+                )
+                if keystrokeHUD.isSecureInputActive {
+                    CyberStatusChip(
+                        text: "SECURE INPUT ACTIVE",
+                        color: CyberPalette.neonAmber,
+                        icon: "lock.shield.fill"
+                    )
+                }
+                Spacer()
+                if !trusted {
+                    CyberPillButton("Open Accessibility Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        keystrokeHUD.openAccessibilitySettings()
+                    }
+                }
+            }
+        }
+    }
+
+    private var terminalCard: some View {
+        let shellName = URL(fileURLWithPath: terminal.currentShell).lastPathComponent
+        return CyberGlassCard(
+            title: "Notch Terminal",
+            subtitle: "On-demand interactive PTY shell — never spawns until started.",
+            icon: "terminal.fill",
+            accent: CyberPalette.neonMint,
+            badge: terminal.isRunning ? "RUNNING" : "IDLE"
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(text: shellName, color: CyberPalette.auroraCyan, icon: "terminal")
+                CyberStatusChip(
+                    text: terminal.isRunning ? "RUNNING" : "STOPPED",
+                    color: terminal.isRunning ? CyberPalette.neonMint : Color.white.opacity(0.55)
+                )
+                Spacer()
+                CyberPillButton(
+                    terminal.isRunning ? "Stop Shell" : "Start Shell",
+                    icon: terminal.isRunning ? "stop.fill" : "play.fill",
+                    accent: terminal.isRunning ? CyberPalette.neonCoral : CyberPalette.neonMint,
+                    style: terminal.isRunning ? .destructive : .primary
+                ) {
+                    if terminal.isRunning {
+                        terminal.stop()
+                    } else {
+                        terminal.start()
+                    }
+                }
+            }
+
+            if let error = terminal.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var cameraGuardCard: some View {
+        CyberGlassCard(
+            title: "Camera Guard",
+            subtitle: "Logs camera activation events using public macOS sensor notifications.",
+            icon: "video.badge.checkmark",
+            accent: CyberPalette.neonAmber,
+            badge: cameraGuard.isCameraInUse ? "ACTIVE" : (cameraGuard.isEnabled ? "WATCHING" : "OFF")
+        ) {
+            CyberToggleRow(
+                icon: "eye.trianglebadge.exclamationmark",
+                title: "Enable Camera Guard alerts",
+                subtitle: "Alerts only when toggled on; never accesses camera video frames.",
+                accent: CyberPalette.neonAmber,
+                isOn: Binding(
+                    get: { cameraGuard.isEnabled },
+                    set: { cameraGuard.setEnabled($0) }
+                )
+            )
+
+            Text(cameraGuard.capabilityNote)
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.54))
+
+            HStack(spacing: 8) {
+                CyberStatusChip(
+                    text: cameraGuard.isCameraInUse ? "CAMERA ACTIVE" : "IDLE",
+                    color: cameraGuard.isCameraInUse ? CyberPalette.neonMint : Color.white.opacity(0.55)
+                )
+                CyberStatusChip(
+                    text: "\(cameraGuard.events.count) events",
+                    color: CyberPalette.neonSky
+                )
+                Spacer()
+                CyberPillButton("Clear Log", icon: "trash", accent: CyberPalette.neonCoral) {
+                    cameraGuard.clearLog()
+                }
+                .disabled(cameraGuard.events.isEmpty)
+                .opacity(cameraGuard.events.isEmpty ? 0.5 : 1.0)
+                CyberPillButton("Open Privacy Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                    cameraGuard.openCameraPrivacySettings()
+                }
+            }
+        }
+    }
+
+    private var idleAnimationCard: some View {
+        CyberGlassCard(
+            title: "Closed-Notch Idle Animation",
+            subtitle: "Calm vector animation or safe JSON / Lottie spec fallback.",
+            icon: "sparkles.tv",
+            accent: CyberPalette.auroraPink
+        ) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Capsule()
+                        .fill(Color.black)
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
+                    IdleNotchAnimationView(spec: idleAnimation.spec, isActive: true, size: 16)
+                }
+                .frame(width: 72, height: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(idleAnimation.spec.name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.94))
+                    CyberStatusChip(text: idleAnimation.spec.style.rawValue.uppercased(), color: CyberPalette.auroraPink)
+                }
+
+                Spacer()
+
+                CyberPillButton("Import JSON / Lottie…", icon: "square.and.arrow.down", accent: CyberPalette.auroraPink, style: .primary) {
+                    let panel = NSOpenPanel()
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    panel.canChooseFiles = true
+                    panel.allowedContentTypes = [.json]
+                    if panel.runModal() == .OK, let url = panel.url {
+                        _ = idleAnimation.importFile(url: url)
+                    }
+                }
+
+                CyberPillButton("Reset", icon: "arrow.counterclockwise", accent: CyberPalette.neonSky) {
+                    idleAnimation.reset()
+                }
+            }
+
+            if let error = idleAnimation.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
             }
         }
     }
