@@ -206,6 +206,7 @@ struct LocalizationWave6ATests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
+            .deletingLastPathComponent()
             .appendingPathComponent("Sources/NotchIsland/Resources/Localizable.xcstrings")
 
         let data = try Data(contentsOf: url)
