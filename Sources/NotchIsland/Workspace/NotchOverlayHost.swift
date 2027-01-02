@@ -328,12 +328,13 @@ final class NotchOverlayHost: ActivityHost {
         isPointerOverCapsule = hovering
         if hovering {
             stopHoverExitMonitor()
-            guard !isContextMenuOpen, !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
+            guard !isContextMenuOpen, !model.windowDragSnap.isDraggingNearNotch, !stateMachine.isExpanded, !isFullscreenHidden, !powerLifecycle.isSuspended else { return }
             hoverOpenTask?.cancel()
             hoverOpenTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(40))
                 guard !Task.isCancelled, let self,
                       self.isPointerOverCapsule,
+                      !self.model.windowDragSnap.isDraggingNearNotch,
                       !self.stateMachine.isExpanded,
                       !self.isFullscreenHidden,
                       !self.powerLifecycle.isSuspended else { return }
@@ -711,6 +712,11 @@ final class NotchOverlayHost: ActivityHost {
         let metrics = resolvedMetrics(for: targetDisplay)
         let anchor = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
+        hoverOpenTask?.cancel()
+        hoverOpenTask = nil
+        if stateMachine.isExpanded || expandedPanel?.isVisible == true {
+            hidePanel()
+        }
         snapZoneOverlay.update(monitor: model.windowDragSnap, on: screen, capsuleRect: anchor)
     }
 

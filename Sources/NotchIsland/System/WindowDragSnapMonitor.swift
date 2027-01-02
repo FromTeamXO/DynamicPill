@@ -59,6 +59,11 @@ final class WindowDragSnapMonitor: ObservableObject {
         monitorBox.removeAll()
     }
 
+    /// Returns the effective top-edge trigger height accounting for notched menu bars.
+    nonisolated static func effectiveTriggerHeight(for safeAreaTop: CGFloat) -> CGFloat {
+        max(28, safeAreaTop + 10)
+    }
+
     /// Returns `true` when `point` (AppKit screen coordinates) sits inside the top-edge trigger band.
     nonisolated static func isInNotchTriggerBand(
         point: CGPoint,
@@ -159,9 +164,9 @@ final class WindowDragSnapMonitor: ObservableObject {
     }
 
     /// Deterministic drag-step entry point for unit tests.
-    func simulateDragPoint(_ point: CGPoint, screenFrame: CGRect, overlayRect: CGRect) {
+    func simulateDragPoint(_ point: CGPoint, screenFrame: CGRect, overlayRect: CGRect, triggerHeight: CGFloat = WindowDragSnapMonitor.triggerHeight) {
         guard isEnabled else { return }
-        processDragPoint(point, screenFrame: screenFrame, overlayRect: overlayRect)
+        processDragPoint(point, screenFrame: screenFrame, overlayRect: overlayRect, triggerHeight: triggerHeight)
     }
 
     /// Deterministic mouse-up entry point for unit tests.
@@ -177,8 +182,17 @@ final class WindowDragSnapMonitor: ObservableObject {
         }
     }
 
-    private func processDragPoint(_ point: CGPoint, screenFrame: CGRect, overlayRect: CGRect) {
-        let inTrigger = Self.isInNotchTriggerBand(point: point, screenFrame: screenFrame)
+    private func processDragPoint(
+        _ point: CGPoint,
+        screenFrame: CGRect,
+        overlayRect: CGRect,
+        triggerHeight: CGFloat = WindowDragSnapMonitor.triggerHeight
+    ) {
+        let inTrigger = Self.isInNotchTriggerBand(
+            point: point,
+            screenFrame: screenFrame,
+            triggerHeight: triggerHeight
+        )
         let zoneHit = Self.zone(for: point, in: overlayRect)
         let shouldShow = inTrigger || (isDraggingNearNotch && zoneHit != nil)
 
@@ -186,7 +200,18 @@ final class WindowDragSnapMonitor: ObservableObject {
             isDraggingNearNotch = shouldShow
         }
 
-        let nextZone: WindowSnapZone? = shouldShow ? zoneHit : nil
+        let nextZone: WindowSnapZone?
+        if let zoneHit, shouldShow {
+            nextZone = zoneHit
+        } else if inTrigger && point.x >= overlayRect.minX - 48 && point.x <= overlayRect.maxX + 48 {
+            // Releasing directly over the notch/menu-bar trigger band maps cleanly to a zone by clamped X.
+            let clampedX = min(max(point.x, overlayRect.minX + 1), max(overlayRect.minX + 1, overlayRect.maxX - 1))
+            let mappedPoint = CGPoint(x: clampedX, y: overlayRect.midY)
+            nextZone = Self.zone(for: mappedPoint, in: overlayRect)
+        } else {
+            nextZone = nil
+        }
+
         if nextZone != hoveredZone {
             hoveredZone = nextZone
             onHoverZoneChanged?(nextZone)
@@ -253,7 +278,7 @@ final class WindowDragSnapMonitor: ObservableObject {
         }
         let appKitTopY = primaryMaxY - axOrigin.y
         let withinX = point.x >= axOrigin.x - 24 && point.x <= axOrigin.x + axSize.width + 24
-        let nearTopBar = abs(point.y - appKitTopY) <= 56
+        let nearTopBar = abs(point.y - appKitTopY) <= 78
         return withinX && nearTopBar
     }
 
@@ -272,7 +297,12 @@ final class WindowDragSnapMonitor: ObservableObject {
                 let capsuleRect = self.capsuleRectProvider?()
                     ?? CGRect(x: screen.frame.midX - 100, y: screen.frame.maxY - 32, width: 200, height: 32)
                 let strip = Self.overlayFrame(for: capsuleRect, in: screen.visibleFrame)
-                let inTrigger = Self.isInNotchTriggerBand(point: point, screenFrame: screen.frame)
+                let effectiveHeight = Self.effectiveTriggerHeight(for: screen.safeAreaInsets.top)
+                let inTrigger = Self.isInNotchTriggerBand(
+                    point: point,
+                    screenFrame: screen.frame,
+                    triggerHeight: effectiveHeight
+                )
                 if !self.isDraggingNearNotch {
                     if inTrigger {
                         guard self.isLikelyWindowDrag(at: point, screenFrame: screen.frame) else {
@@ -289,7 +319,7 @@ final class WindowDragSnapMonitor: ObservableObject {
                     self.resetDragState()
                     return
                 }
-                self.processDragPoint(point, screenFrame: screen.frame, overlayRect: strip)
+                self.processDragPoint(point, screenFrame: screen.frame, overlayRect: strip, triggerHeight: effectiveHeight)
             }
         }
         let upMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in

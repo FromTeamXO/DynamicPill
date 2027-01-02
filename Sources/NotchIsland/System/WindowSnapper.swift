@@ -46,6 +46,8 @@ final class WindowSnapper: ObservableObject {
 
     private let trustCheck: () -> Bool
     private let applyHandler: ((WindowSnapZone) -> Bool)?
+    private var lastExternalAppPID: pid_t?
+    nonisolated(unsafe) private var activationObserver: (any NSObjectProtocol)?
 
     init(
         trustCheck: @escaping () -> Bool = { AXIsProcessTrusted() },
@@ -53,6 +55,40 @@ final class WindowSnapper: ObservableObject {
     ) {
         self.trustCheck = trustCheck
         self.applyHandler = applyHandler
+        if applyHandler == nil {
+            if let current = NSWorkspace.shared.frontmostApplication,
+               current.bundleIdentifier != Bundle.main.bundleIdentifier,
+               current.activationPolicy == .regular {
+                self.lastExternalAppPID = current.processIdentifier
+            }
+            self.activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                    return
+                }
+                let pid = app.processIdentifier
+                let bundleID = app.bundleIdentifier
+                let isRegular = app.activationPolicy == .regular
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          isRegular,
+                          bundleID != Bundle.main.bundleIdentifier else {
+                        return
+                    }
+                    self.lastExternalAppPID = pid
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let observer = activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            activationObserver = nil
+        }
     }
 
     /// Computes the target window frame in AppKit bottom-left origin coordinates.
@@ -127,12 +163,26 @@ final class WindowSnapper: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    private func applyAXSnap(to zone: WindowSnapZone) -> Bool {
-        guard let app = NSWorkspace.shared.frontmostApplication else {
-            lastError = "No active application"
-            return false
+    private func resolveTargetApplication() -> NSRunningApplication? {
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
+            if frontmost.activationPolicy == .regular {
+                lastExternalAppPID = frontmost.processIdentifier
+            }
+            return frontmost
         }
-        guard app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+        if let pid = lastExternalAppPID,
+           let previous = NSRunningApplication(processIdentifier: pid),
+           !previous.isTerminated,
+           previous.activationPolicy == .regular,
+           previous.bundleIdentifier != Bundle.main.bundleIdentifier {
+            return previous
+        }
+        return nil
+    }
+
+    private func applyAXSnap(to zone: WindowSnapZone) -> Bool {
+        guard let app = resolveTargetApplication() else {
             lastError = "Focus another app window to snap"
             return false
         }
