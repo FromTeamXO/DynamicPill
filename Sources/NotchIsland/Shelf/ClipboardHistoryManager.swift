@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -19,6 +20,7 @@ struct ClipboardEntry: Identifiable, Equatable, Sendable {
     let imagePreviewData: Data?
     let fileURL: URL?
     let createdAt: Date
+    var isPinned: Bool
 
     init(
         id: UUID = UUID(),
@@ -27,7 +29,8 @@ struct ClipboardEntry: Identifiable, Equatable, Sendable {
         ocrText: String? = nil,
         imagePreviewData: Data? = nil,
         fileURL: URL? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        isPinned: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -36,6 +39,7 @@ struct ClipboardEntry: Identifiable, Equatable, Sendable {
         self.imagePreviewData = imagePreviewData
         self.fileURL = fileURL
         self.createdAt = createdAt
+        self.isPinned = isPinned
     }
 
     var displayTitle: String {
@@ -138,7 +142,7 @@ final class ClipboardHistoryManager: ObservableObject {
         // 1. File URL
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            let first = urls.first, first.isFileURL {
-            if let head = entries.first, head.kind == .file, head.fileURL == first {
+            if let head = entries.first(where: { !$0.isPinned }), head.kind == .file, head.fileURL == first {
                 return
             }
             let entry = ClipboardEntry(kind: .file, text: first.lastPathComponent, fileURL: first)
@@ -148,7 +152,7 @@ final class ClipboardHistoryManager: ObservableObject {
 
         // 2. Image (with strict byte/dimension/pixel cap before decoding + on-device Vision OCR)
         if let imageData = readSafeImageData(from: pasteboard) {
-            if let head = entries.first, head.kind == .image, head.imagePreviewData == imageData {
+            if let head = entries.first(where: { !$0.isPinned }), head.kind == .image, head.imagePreviewData == imageData {
                 return
             }
             let preview = imageData.count <= Self.maxPreviewBytes ? imageData : makeThumbnailData(from: imageData)
@@ -158,12 +162,12 @@ final class ClipboardHistoryManager: ObservableObject {
             return
         }
 
-        // 3. Text (capped at 512 KB, deduplicated against most recent entry)
+        // 3. Text (capped at 512 KB, deduplicated against most recent unpinned entry)
         if let rawText = pasteboard.string(forType: .string) {
             let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
             let bounded = boundUTF8(rawText, maxBytes: Self.maxTextBytes)
-            if let head = entries.first, head.kind == .text, head.text == bounded {
+            if let head = entries.first(where: { !$0.isPinned }), head.kind == .text, head.text == bounded {
                 return
             }
             let entry = ClipboardEntry(kind: .text, text: bounded)
@@ -199,6 +203,80 @@ final class ClipboardHistoryManager: ObservableObject {
         lastChangeCount = pasteboard.changeCount
     }
 
+    func togglePin(id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].isPinned.toggle()
+        sortEntriesPinnedFirst()
+    }
+
+    /// Writes plain UTF-8 text stripping rich formatting; for images copies OCR text if available.
+    @discardableResult
+    func copyPlainText(id: UUID, pasteboard: NSPasteboard = .general) -> Bool {
+        guard let entry = entries.first(where: { $0.id == id }) else { return false }
+        let plainText: String?
+        switch entry.kind {
+        case .text:
+            plainText = entry.text.isEmpty ? nil : entry.text
+        case .image:
+            if let ocr = entry.ocrText, !ocr.isEmpty {
+                plainText = ocr
+            } else {
+                plainText = nil
+            }
+        case .file:
+            let fallback = entry.fileURL?.path ?? entry.text
+            plainText = fallback.isEmpty ? nil : fallback
+        }
+        guard let plainText else { return false }
+        pasteboard.clearContents()
+        let wrote = pasteboard.setString(plainText, forType: .string)
+        lastChangeCount = pasteboard.changeCount
+        return wrote
+    }
+
+    func clearUnpinned() {
+        let removed = entries.filter { !$0.isPinned }
+        for entry in removed {
+            ocrTasks[entry.id]?.cancel()
+            ocrTasks.removeValue(forKey: entry.id)
+        }
+        entries.removeAll { !$0.isPinned }
+    }
+
+    /// Explicit user-triggered export of a single entry to a `0600` file inside a `0700` directory.
+    /// Clipboard history itself remains strictly memory-only.
+    func exportEntryToFileURL(id: UUID, in directory: URL) -> URL? {
+        guard let entry = entries.first(where: { $0.id == id }) else { return nil }
+        let payload: (data: Data, fileName: String)?
+        switch entry.kind {
+        case .text:
+            guard let data = entry.text.data(using: .utf8), !data.isEmpty else { return nil }
+            payload = (data, "Clipboard-\(entry.id.uuidString.prefix(8)).txt")
+        case .image:
+            if let imageData = entry.imagePreviewData, !imageData.isEmpty {
+                payload = (imageData, "Clipboard-\(entry.id.uuidString.prefix(8)).png")
+            } else if let ocr = entry.ocrText, let data = ocr.data(using: .utf8), !data.isEmpty {
+                payload = (data, "Clipboard-\(entry.id.uuidString.prefix(8)).txt")
+            } else {
+                return nil
+            }
+        case .file:
+            let text = entry.fileURL?.path ?? entry.text
+            guard let data = text.data(using: .utf8), !data.isEmpty else { return nil }
+            payload = (data, "Clipboard-\(entry.id.uuidString.prefix(8)).txt")
+        }
+        guard let payload else { return nil }
+        return Self.writeSecureFile(data: payload.data, preferredName: payload.fileName, in: directory)
+    }
+
+    @discardableResult
+    func sendToFileTray(id: UUID, tray: DropTrayManager, directory: URL? = nil) -> Task<Void, Never>? {
+        let targetDir = directory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("NotchIsland-ClipboardExport", isDirectory: true)
+        guard let url = exportEntryToFileURL(id: id, in: targetDir) else { return nil }
+        return tray.addFiles(urls: [url])
+    }
+
     func remove(_ entry: ClipboardEntry) {
         ocrTasks[entry.id]?.cancel()
         ocrTasks.removeValue(forKey: entry.id)
@@ -215,14 +293,93 @@ final class ClipboardHistoryManager: ObservableObject {
 
     private func insert(_ entry: ClipboardEntry) {
         entries.insert(entry, at: 0)
-        if entries.count > Self.maxEntries {
-            let overflow = Array(entries[Self.maxEntries...])
-            entries.removeLast(entries.count - Self.maxEntries)
-            for removed in overflow {
-                ocrTasks[removed.id]?.cancel()
-                ocrTasks.removeValue(forKey: removed.id)
+        sortEntriesPinnedFirst()
+        trimOverflowProtectingPinned()
+    }
+
+    private func sortEntriesPinnedFirst() {
+        entries.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned {
+                return lhs.isPinned
             }
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt > rhs.createdAt
+            }
+            return lhs.id.uuidString < rhs.id.uuidString
         }
+    }
+
+    private func trimOverflowProtectingPinned() {
+        while entries.count > Self.maxEntries {
+            // Evict oldest unpinned entry first; only evict oldest pinned if every entry is pinned.
+            let victimIndex = entries.lastIndex(where: { !$0.isPinned }) ?? (entries.count - 1)
+            let removed = entries.remove(at: victimIndex)
+            ocrTasks[removed.id]?.cancel()
+            ocrTasks.removeValue(forKey: removed.id)
+        }
+    }
+
+    nonisolated private static func writeSecureFile(data: Data, preferredName: String, in directory: URL) -> URL? {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        } catch {
+            return nil
+        }
+
+        let canonicalDir = directory.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = canonicalDir.path.hasSuffix("/") ? canonicalDir.path : canonicalDir.path + "/"
+        let baseURL = URL(fileURLWithPath: preferredName)
+        let stem = baseURL.deletingPathExtension().lastPathComponent
+        let ext = baseURL.pathExtension
+
+        for attempt in 0..<12 {
+            let name: String
+            if attempt == 0 {
+                name = preferredName
+            } else {
+                let suffix = UUID().uuidString.prefix(6)
+                name = ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
+            }
+            let candidate = canonicalDir.appendingPathComponent(name, isDirectory: false)
+            let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
+            guard resolved.path.hasPrefix(prefix) else { continue }
+
+            let fd = Darwin.open(resolved.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            if fd < 0 {
+                if errno == EEXIST { continue }
+                return nil
+            }
+
+            let wrote: Bool = data.withUnsafeBytes { rawBuffer in
+                guard let base = rawBuffer.baseAddress else { return true }
+                var remaining = rawBuffer.count
+                var offset = 0
+                while remaining > 0 {
+                    let written = Darwin.write(fd, base.advanced(by: offset), remaining)
+                    if written > 0 {
+                        offset += written
+                        remaining -= written
+                    } else if written < 0 && errno == EINTR {
+                        continue
+                    } else {
+                        return false
+                    }
+                }
+                return true
+            }
+            Darwin.close(fd)
+            if wrote {
+                return resolved
+            }
+            Darwin.unlink(resolved.path)
+            return nil
+        }
+        return nil
     }
 
     private func readSafeImageData(from pasteboard: NSPasteboard) -> Data? {
@@ -289,7 +446,8 @@ final class ClipboardHistoryManager: ObservableObject {
                 ocrText: text,
                 imagePreviewData: existing.imagePreviewData,
                 fileURL: existing.fileURL,
-                createdAt: existing.createdAt
+                createdAt: existing.createdAt,
+                isPinned: existing.isPinned
             )
         }
     }

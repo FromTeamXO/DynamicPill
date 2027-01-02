@@ -85,6 +85,15 @@ final class ActivityModel: ObservableObject {
     let terminal: NotchTerminalController
     let cameraGuard: CameraGuardController
     let idleAnimation: IdleNotchAnimationStore
+    let menuBarSeparator: MenuBarSeparatorController
+    let systemPulse: SystemPulseController
+    let screenCapture: ScreenCaptureController
+    let quietHours: FocusQuietHoursController
+    let windowDragSnap: WindowDragSnapMonitor
+    let haptics: HapticFeedbackManager
+    let localization: LocalizationSettings
+    let settingsTheme: SettingsThemeStore
+    let globalAudioOutput: GlobalAudioOutputMonitor
     var isAnyToolPresented: Bool {
         teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen || terminal.isRunning || keystrokeHUD.isEnabled
     }
@@ -136,13 +145,22 @@ final class ActivityModel: ObservableObject {
             self.calendar = CalendarUpcomingController(defaults: nil, autoReadSystemStatus: false)
             self.cameraMirror = CameraMirrorController(startHardware: false)
             self.windowSnapper = WindowSnapper()
-            self.aiUsage = AIUsageTracker(homeDirectory: testDir.appendingPathComponent("home", isDirectory: true))
+            self.aiUsage = AIUsageTracker(homeDirectory: testDir.appendingPathComponent("home", isDirectory: true), defaults: nil)
             self.developerAPI = LocalDeveloperAPI(defaults: nil)
             self.reminders = RemindersController(defaults: nil, autoReadSystemStatus: false)
             self.keystrokeHUD = KeystrokeHUDController(defaults: nil, installMonitors: false)
             self.terminal = NotchTerminalController()
             self.cameraGuard = CameraGuardController(defaults: nil)
             self.idleAnimation = IdleNotchAnimationStore(defaults: nil)
+            self.menuBarSeparator = MenuBarSeparatorController(defaults: nil, installStatusItems: false)
+            self.systemPulse = SystemPulseController()
+            self.screenCapture = ScreenCaptureController(outputDirectory: testDir.appendingPathComponent("captures", isDirectory: true))
+            self.quietHours = FocusQuietHoursController(defaults: nil)
+            self.windowDragSnap = WindowDragSnapMonitor(defaults: nil, installMonitors: false)
+            self.haptics = HapticFeedbackManager(defaults: nil)
+            self.localization = LocalizationSettings(defaults: nil)
+            self.settingsTheme = SettingsThemeStore(defaults: nil)
+            self.globalAudioOutput = GlobalAudioOutputMonitor(observeSystem: false)
         } else {
             self.teleprompter = TeleprompterController()
             self.focusTimer = FocusTimerController()
@@ -159,6 +177,15 @@ final class ActivityModel: ObservableObject {
             self.terminal = NotchTerminalController()
             self.cameraGuard = CameraGuardController(defaults: defaults)
             self.idleAnimation = IdleNotchAnimationStore(defaults: defaults)
+            self.menuBarSeparator = MenuBarSeparatorController(defaults: defaults)
+            self.systemPulse = SystemPulseController()
+            self.screenCapture = ScreenCaptureController()
+            self.quietHours = FocusQuietHoursController(defaults: defaults)
+            self.windowDragSnap = WindowDragSnapMonitor(defaults: defaults)
+            self.haptics = HapticFeedbackManager(defaults: defaults)
+            self.localization = LocalizationSettings(defaults: defaults)
+            self.settingsTheme = SettingsThemeStore(defaults: defaults)
+            self.globalAudioOutput = GlobalAudioOutputMonitor(observeSystem: true)
         }
         let trayRef = self.tray
         var screenshotNotifier: (@MainActor (URL) -> Void)?
@@ -296,6 +323,9 @@ final class ActivityModel: ObservableObject {
                 seconds: notif.duration
             )
         }
+        if defaults != nil {
+            globalAudioOutput.start()
+        }
         if defaults != nil && developerAPI.isEnabled {
             developerAPI.start()
         }
@@ -313,6 +343,22 @@ final class ActivityModel: ObservableObject {
                 color: PremiumPalette.sage,
                 seconds: 3.0
             )
+        }
+        screenCapture.onStatus = { [weak self] message, isError in
+            self?.showBriefNotice(
+                message,
+                symbol: isError ? "exclamationmark.triangle.fill" : "camera.viewfinder",
+                color: isError ? PremiumPalette.rose : PremiumPalette.sage,
+                seconds: 2.5
+            )
+        }
+        windowDragSnap.onHoverZoneChanged = { [weak self] zone in
+            if zone != nil {
+                self?.haptics.perform(.alignment)
+            }
+        }
+        windowDragSnap.onSnapRequested = { [weak self] zone in
+            _ = self?.windowSnapper.snapFrontmostWindow(to: zone)
         }
         syncWorkspaceSettings()
         syncM3Settings()
@@ -365,6 +411,10 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        globalAudioOutput.stop()
+        windowDragSnap.stop()
+        menuBarSeparator.stop()
+        systemPulse.stop()
         keystrokeHUD.stop()
         terminal.stop()
         cameraMirror.close()

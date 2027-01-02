@@ -156,10 +156,17 @@ struct SettingsModulesPane: View {
 struct SettingsControlsPane: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var hud: SystemHUDMonitor
     @AppStorage(GesturePreferences.tracksKey) private var tracks = true
     @AppStorage(GesturePreferences.volumeKey) private var volume = true
     @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
     @AppStorage(GesturePreferences.reverseVolumeKey) private var reverseVolume = false
+
+    init(model: ActivityModel, workspace: WorkspacePreferences) {
+        self.model = model
+        self.workspace = workspace
+        self.hud = model.hud
+    }
 
     var body: some View {
         CyberHeroBanner(
@@ -242,6 +249,54 @@ struct SettingsControlsPane: View {
                     set: { workspace.setCapsLockHUDEnabled($0) }
                 )
             )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "speaker.slash.circle.fill",
+                title: "Replace macOS Native Volume & Brightness HUD",
+                subtitle: "Swallows media keys via Accessibility so only Dynamic Pill's notch HUD appears (zero duplicate HUD).",
+                accent: CyberPalette.neonMint,
+                isOn: Binding(
+                    get: { hud.replaceNativeHUD },
+                    set: { hud.setReplaceNativeHUD($0) }
+                )
+            )
+
+            if hud.replaceNativeHUD {
+                HStack(spacing: 8) {
+                    if hud.mediaKeyTapActive {
+                        CyberStatusChip(
+                            text: "ACTIVE",
+                            color: CyberPalette.neonMint,
+                            icon: "checkmark.shield.fill"
+                        )
+                        Text("Intercepting media keys")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.white.opacity(0.58))
+                    } else {
+                        CyberStatusChip(
+                            text: "NEEDS ACCESSIBILITY",
+                            color: CyberPalette.neonAmber,
+                            icon: "exclamationmark.shield.fill"
+                        )
+                        CyberPillButton("Open Accessibility Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                            hud.openAccessibilitySettings()
+                        }
+                        CyberPillButton("Recheck", icon: "arrow.clockwise", accent: CyberPalette.neonSky) {
+                            hud.refreshMediaKeyTapStatus()
+                        }
+                    }
+                    Spacer()
+                }
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            Text("Third-party Notification Center banners (WhatsApp, Mail, Slack) cannot be redirected via public macOS APIs — use the Local Developer API (POST 127.0.0.1:41920/v1/notify) for custom app alerts into the notch.")
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.52))
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         CyberGlassCard(
@@ -611,11 +666,25 @@ struct SettingsUtilitiesPane: View {
     @ObservedObject var terminal: NotchTerminalController
     @ObservedObject var cameraGuard: CameraGuardController
     @ObservedObject var idleAnimation: IdleNotchAnimationStore
+    @ObservedObject var menuBarSeparator: MenuBarSeparatorController
+    @ObservedObject var systemPulse: SystemPulseController
+    @ObservedObject var screenCapture: ScreenCaptureController
+    @ObservedObject var quietHours: FocusQuietHoursController
+    @ObservedObject var windowDragSnap: WindowDragSnapMonitor
+    @ObservedObject var haptics: HapticFeedbackManager
 
     @State private var newTitle = ""
     @State private var newTrigger = ""
     @State private var newBody = ""
     @State private var copiedDevAPIItem: String?
+    @State private var showAIProviderForm = false
+    @State private var editingAIProviderID: UUID?
+    @State private var aiFormName = ""
+    @State private var aiFormSymbol = "cpu.fill"
+    @State private var aiFormLogFolder = ""
+    @State private var aiFormManualInput = ""
+    @State private var aiFormManualOutput = ""
+    @State private var aiFormManualNote = ""
 
     init(model: ActivityModel) {
         self.model = model
@@ -636,6 +705,12 @@ struct SettingsUtilitiesPane: View {
         self.terminal = model.terminal
         self.cameraGuard = model.cameraGuard
         self.idleAnimation = model.idleAnimation
+        self.menuBarSeparator = model.menuBarSeparator
+        self.systemPulse = model.systemPulse
+        self.screenCapture = model.screenCapture
+        self.quietHours = model.quietHours
+        self.windowDragSnap = model.windowDragSnap
+        self.haptics = model.haptics
     }
 
     var body: some View {
@@ -823,6 +898,11 @@ struct SettingsUtilitiesPane: View {
         terminalCard
         cameraGuardCard
         idleAnimationCard
+        menuBarHideCard
+        systemPulseCard
+        screenCaptureCard
+        quietHoursCard
+        hapticsAndAlertsCard
     }
 
     private var teleprompterCard: some View {
@@ -1366,6 +1446,28 @@ struct SettingsUtilitiesPane: View {
                     .foregroundStyle(CyberPalette.neonCoral)
                     .lineLimit(2)
             }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "arrow.up.to.line.compact",
+                title: "Drag window to top notch to snap",
+                subtitle: "Opt-in passive drag monitor reveals the 6-zone Obsidian Titanium strip.",
+                accent: CyberPalette.auroraViolet,
+                isOn: Binding(
+                    get: { windowDragSnap.isEnabled },
+                    set: { windowDragSnap.setEnabled($0) }
+                )
+            )
+            if windowDragSnap.permissionDenied {
+                HStack {
+                    CyberStatusChip(text: "PERMISSION DENIED", color: CyberPalette.neonCoral, icon: "exclamationmark.shield.fill")
+                    Spacer()
+                    CyberPillButton("Open Accessibility Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                        windowDragSnap.openAccessibilitySettings()
+                    }
+                }
+            }
         }
     }
 
@@ -1391,7 +1493,32 @@ struct SettingsUtilitiesPane: View {
                     ProgressView()
                         .controlSize(.small)
                 }
+
                 Spacer()
+
+                CyberPillButton(
+                    showAIProviderForm ? "Close Form" : "+ Add Provider",
+                    icon: showAIProviderForm ? "xmark" : "plus",
+                    accent: CyberPalette.auroraCyan,
+                    style: showAIProviderForm ? .glass : .primary
+                ) {
+                    if showAIProviderForm {
+                        resetAIProviderForm()
+                    } else {
+                        editingAIProviderID = nil
+                        aiFormName = ""
+                        aiFormSymbol = "cpu.fill"
+                        aiFormLogFolder = ""
+                        aiFormManualInput = ""
+                        aiFormManualOutput = ""
+                        aiFormManualNote = ""
+                        showAIProviderForm = true
+                    }
+                }
+            }
+
+            if showAIProviderForm {
+                aiCustomProviderForm
             }
 
             Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
@@ -1400,6 +1527,146 @@ struct SettingsUtilitiesPane: View {
                 aiProviderRow(provider)
             }
         }
+    }
+
+    private var aiCustomProviderForm: some View {
+        let canSave = AIUsageTracker.sanitizedCustomName(aiFormName) != nil
+        return VStack(alignment: .leading, spacing: 9) {
+            Text(editingAIProviderID == nil ? "Add Custom AI Provider" : "Edit Custom AI Provider")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.92))
+
+            TextField("Provider name (e.g. Gemini CLI, Ollama, Windsurf)", text: $aiFormName)
+                .textFieldStyle(.roundedBorder)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(AIUsageTracker.allowedCustomSymbols, id: \.self) { symbol in
+                        let selected = aiFormSymbol == symbol
+                        Button {
+                            aiFormSymbol = symbol
+                        } label: {
+                            Image(systemName: symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(selected ? CyberPalette.obsidian : Color.white.opacity(0.84))
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    selected ? CyberPalette.auroraCyan : Color.white.opacity(0.07),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(selected ? CyberPalette.auroraCyan : Color.white.opacity(0.14), lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Icon \(symbol)")
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Local JSONL log folder (optional)", text: $aiFormLogFolder)
+                    .textFieldStyle(.roundedBorder)
+                CyberPillButton("Choose…", icon: "folder", accent: CyberPalette.neonSky) {
+                    let panel = NSOpenPanel()
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        aiFormLogFolder = url.path
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Manual input tokens", text: $aiFormManualInput)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Manual output tokens", text: $aiFormManualOutput)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            TextField("Note (optional)", text: $aiFormManualNote)
+                .textFieldStyle(.roundedBorder)
+
+            HStack(spacing: 8) {
+                Spacer()
+                CyberPillButton("Cancel", accent: Color.white.opacity(0.75)) {
+                    resetAIProviderForm()
+                }
+                CyberPillButton("Save", icon: "checkmark", accent: CyberPalette.neonMint, style: canSave ? .primary : .glass) {
+                    saveAIProviderForm()
+                }
+                .disabled(!canSave)
+                .opacity(canSave ? 1.0 : 0.45)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(CyberPalette.auroraCyan.opacity(0.24), lineWidth: 0.75)
+        )
+    }
+
+    private func beginEditingAIProvider(id: UUID) {
+        guard let config = aiUsage.customProviderConfig(for: id) else { return }
+        editingAIProviderID = config.id
+        aiFormName = config.name
+        aiFormSymbol = config.symbol
+        aiFormLogFolder = config.logFolderPath ?? ""
+        aiFormManualInput = config.manualInputTokens > 0 ? "\(config.manualInputTokens)" : ""
+        aiFormManualOutput = config.manualOutputTokens > 0 ? "\(config.manualOutputTokens)" : ""
+        aiFormManualNote = config.manualNote ?? ""
+        showAIProviderForm = true
+    }
+
+    private func resetAIProviderForm() {
+        showAIProviderForm = false
+        editingAIProviderID = nil
+        aiFormName = ""
+        aiFormSymbol = "cpu.fill"
+        aiFormLogFolder = ""
+        aiFormManualInput = ""
+        aiFormManualOutput = ""
+        aiFormManualNote = ""
+    }
+
+    private func saveAIProviderForm() {
+        guard let cleanName = AIUsageTracker.sanitizedCustomName(aiFormName) else { return }
+        let trimmedFolder = aiFormLogFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folder: String? = trimmedFolder.isEmpty ? nil : trimmedFolder
+        let inTokens = max(0, Int(aiFormManualInput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+        let outTokens = max(0, Int(aiFormManualOutput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+        let trimmedNote = aiFormManualNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note: String? = trimmedNote.isEmpty ? nil : trimmedNote
+
+        if let editID = editingAIProviderID {
+            let updated = CustomAIProviderConfig(
+                id: editID,
+                name: cleanName,
+                symbol: aiFormSymbol,
+                logFolderPath: folder,
+                manualInputTokens: inTokens,
+                manualOutputTokens: outTokens,
+                manualNote: note
+            )
+            aiUsage.updateCustomProvider(updated)
+        } else {
+            _ = aiUsage.addCustomProvider(
+                name: cleanName,
+                symbol: aiFormSymbol,
+                logFolderPath: folder,
+                manualInputTokens: inTokens,
+                manualOutputTokens: outTokens,
+                manualNote: note
+            )
+        }
+        resetAIProviderForm()
+        Task { await aiUsage.refresh() }
     }
 
     private func aiProviderRow(_ provider: AIProviderUsage) -> some View {
@@ -1424,14 +1691,19 @@ struct SettingsUtilitiesPane: View {
         }
 
         return HStack(spacing: 10) {
-            Image(systemName: provider.id.symbol)
+            Image(systemName: provider.symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(chipColor)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
-                Text(provider.id.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                HStack(spacing: 6) {
+                    Text(provider.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.92))
+                    if provider.isCustom {
+                        CyberStatusChip(text: "CUSTOM", color: CyberPalette.auroraCyan)
+                    }
+                }
                 Text(detailText)
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.white.opacity(0.54))
@@ -1439,6 +1711,32 @@ struct SettingsUtilitiesPane: View {
             }
             Spacer(minLength: 8)
             CyberStatusChip(text: chipText, color: chipColor)
+            if provider.isCustom, let customID = provider.customConfigID {
+                Button {
+                    beginEditingAIProvider(id: customID)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CyberPalette.neonSky.opacity(0.85))
+                .accessibilityLabel("Edit \(provider.title)")
+
+                Button {
+                    if editingAIProviderID == customID {
+                        resetAIProviderForm()
+                    }
+                    aiUsage.removeCustomProvider(id: customID)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CyberPalette.neonCoral.opacity(0.80))
+                .accessibilityLabel("Remove \(provider.title)")
+            }
         }
         .padding(.vertical, 2)
     }
@@ -1795,6 +2093,264 @@ struct SettingsUtilitiesPane: View {
                     .font(.caption)
                     .foregroundStyle(CyberPalette.neonCoral)
                     .lineLimit(2)
+            }
+        }
+    }
+
+    private var menuBarHideCard: some View {
+        CyberGlassCard(
+            title: "Menu-Bar Icon Hiding",
+            subtitle: "Bartender-style chevron & collapsible separator using public NSStatusItem APIs.",
+            icon: "menubar.rectangle",
+            accent: CyberPalette.auroraCyan,
+            badge: menuBarSeparator.isEnabled ? (menuBarSeparator.iconsHidden ? "HIDDEN" : "SHOWN") : "OFF"
+        ) {
+            CyberToggleRow(
+                icon: "eye.slash",
+                title: "Enable Menu-Bar Separator",
+                subtitle: "Off by default; removes both status items cleanly when turned off.",
+                accent: CyberPalette.auroraCyan,
+                isOn: Binding(
+                    get: { menuBarSeparator.isEnabled },
+                    set: { menuBarSeparator.setEnabled($0) }
+                )
+            )
+
+            if menuBarSeparator.isEnabled {
+                CyberToggleRow(
+                    icon: "chevron.left.to.line",
+                    title: "Hide left icons",
+                    subtitle: "⌘-drag menu-bar icons left of the | separator to collapse them.",
+                    accent: CyberPalette.neonSky,
+                    isOn: Binding(
+                        get: { menuBarSeparator.iconsHidden },
+                        set: { menuBarSeparator.setHidden($0) }
+                    )
+                )
+            } else {
+                Text("Enable to place a | separator and chevron in the menu bar, then ⌘-drag icons left of | to hide them.")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.54))
+            }
+        }
+    }
+
+    private var systemPulseCard: some View {
+        let latest = systemPulse.latest
+        let cpuText = latest.map { "\($0.cpuPercent)%" } ?? "—"
+        let memText = latest.map { "\($0.memoryPercent)%" } ?? "—"
+        let rxText = latest.map { SystemPulseController.formatThroughput(bytesPerSec: $0.rxBytesPerSec) } ?? "0 B/s"
+        let txText = latest.map { SystemPulseController.formatThroughput(bytesPerSec: $0.txBytesPerSec) } ?? "0 B/s"
+
+        return CyberGlassCard(
+            title: "System Pulse",
+            subtitle: "Live CPU, memory, and network stats via Mach & getifaddrs.",
+            icon: "waveform.path.ecg",
+            accent: CyberPalette.neonMint
+        ) {
+            HStack(spacing: 8) {
+                CyberStatusChip(text: "CPU \(cpuText)", color: CyberPalette.neonMint, icon: "cpu")
+                CyberStatusChip(text: "RAM \(memText)", color: CyberPalette.neonSky, icon: "memorychip")
+                CyberStatusChip(text: "Rx \(rxText)", color: CyberPalette.auroraCyan, icon: "arrow.down")
+                CyberStatusChip(text: "Tx \(txText)", color: CyberPalette.neonAmber, icon: "arrow.up")
+                Spacer()
+            }
+
+            HStack {
+                CyberPillButton("Sample Now", icon: "arrow.clockwise", accent: CyberPalette.neonMint, style: .primary) {
+                    systemPulse.sampleNow()
+                }
+                Text("Continuous polling runs only while Tools → Pulse is open.")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.54))
+                Spacer()
+            }
+        }
+    }
+
+    private var screenCaptureCard: some View {
+        CyberGlassCard(
+            title: "One-Tap Screen Capture",
+            subtitle: "Captures directly to clipboard and File Shelf via /usr/sbin/screencapture.",
+            icon: "camera.viewfinder",
+            accent: CyberPalette.neonSky,
+            badge: screenCapture.isCapturing ? "CAPTURING" : nil
+        ) {
+            HStack(spacing: 8) {
+                ForEach(ScreenCaptureMode.allCases) { mode in
+                    CyberPillButton(
+                        mode.title,
+                        icon: mode.symbol,
+                        accent: CyberPalette.neonSky,
+                        style: mode == .selection ? .primary : .glass
+                    ) {
+                        Task { _ = await screenCapture.capture(mode: mode, tray: model.tray) }
+                    }
+                    .disabled(screenCapture.isCapturing)
+                    .opacity(screenCapture.isCapturing ? 0.55 : 1.0)
+                }
+                if screenCapture.isCapturing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Spacer()
+            }
+
+            if let error = screenCapture.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(CyberPalette.neonCoral)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var quietHoursCard: some View {
+        let schedule = quietHours.schedule
+        let startText = String(format: "%02d:%02d", schedule.startHour, schedule.startMinute)
+        let endText = String(format: "%02d:%02d", schedule.endHour, schedule.endMinute)
+        let isQuiet = quietHours.shouldSuppressAlert(priority: .normal)
+
+        return CyberGlassCard(
+            title: "Quiet Hours & FaceTime",
+            subtitle: "Suppress non-critical notch alerts on schedule or manually.",
+            icon: "moon.fill",
+            accent: CyberPalette.auroraViolet,
+            badge: isQuiet ? "QUIET" : nil
+        ) {
+            CyberToggleRow(
+                icon: "bell.slash.fill",
+                title: "Manual quiet mute",
+                subtitle: "Suppresses normal alerts immediately.",
+                accent: CyberPalette.auroraViolet,
+                isOn: Binding(
+                    get: { quietHours.manualQuietMode },
+                    set: { quietHours.setManualQuietMode($0) }
+                )
+            )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "clock.badge.moon",
+                title: "Scheduled quiet hours",
+                subtitle: "Supports overnight (22:00 → 07:00) and same-day windows.",
+                accent: CyberPalette.neonSky,
+                isOn: Binding(
+                    get: { schedule.isEnabled },
+                    set: { enabled in
+                        var updated = schedule
+                        updated.isEnabled = enabled
+                        quietHours.updateSchedule(updated)
+                    }
+                )
+            )
+
+            utilityStepperRow(
+                label: "Start hour",
+                valueText: startText,
+                accent: CyberPalette.neonSky,
+                canDecrement: true,
+                canIncrement: true,
+                onDecrement: {
+                    var updated = schedule
+                    updated.startHour = (schedule.startHour + 23) % 24
+                    quietHours.updateSchedule(updated)
+                },
+                onIncrement: {
+                    var updated = schedule
+                    updated.startHour = (schedule.startHour + 1) % 24
+                    quietHours.updateSchedule(updated)
+                }
+            )
+
+            utilityStepperRow(
+                label: "End hour",
+                valueText: endText,
+                accent: CyberPalette.neonSky,
+                canDecrement: true,
+                canIncrement: true,
+                onDecrement: {
+                    var updated = schedule
+                    updated.endHour = (schedule.endHour + 23) % 24
+                    quietHours.updateSchedule(updated)
+                },
+                onIncrement: {
+                    var updated = schedule
+                    updated.endHour = (schedule.endHour + 1) % 24
+                    quietHours.updateSchedule(updated)
+                }
+            )
+
+            CyberToggleRow(
+                icon: "exclamationmark.triangle.fill",
+                title: "Allow critical alerts only",
+                subtitle: "Lets low-battery alerts break through quiet hours.",
+                accent: CyberPalette.neonAmber,
+                isOn: Binding(
+                    get: { schedule.allowCriticalOnly },
+                    set: { allow in
+                        var updated = schedule
+                        updated.allowCriticalOnly = allow
+                        quietHours.updateSchedule(updated)
+                    }
+                )
+            )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            Text(quietHours.callIslandNote)
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.54))
+
+            HStack {
+                CyberPillButton("Open FaceTime", icon: "video.fill", accent: CyberPalette.neonMint) {
+                    quietHours.openFaceTime()
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var hapticsAndAlertsCard: some View {
+        CyberGlassCard(
+            title: "Haptics & Alert Categories",
+            subtitle: "Control trackpad haptic ticks and choose which notch alerts appear.",
+            icon: "bell.badge.fill",
+            accent: CyberPalette.neonMint
+        ) {
+            CyberToggleRow(
+                icon: "hand.tap.fill",
+                title: "Trackpad haptics",
+                subtitle: "Subtle alignment and level-change ticks for notch interactions.",
+                accent: CyberPalette.neonMint,
+                isOn: Binding(
+                    get: { haptics.hapticsEnabled },
+                    set: { haptics.setHapticsEnabled($0) }
+                )
+            )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            ForEach(AlertCategory.allCases) { category in
+                CyberToggleRow(
+                    icon: category.symbol,
+                    title: category.title,
+                    accent: category == .trackChange ? CyberPalette.auroraPink : CyberPalette.neonSky,
+                    isOn: Binding(
+                        get: { haptics.isAlertEnabled(category) },
+                        set: { haptics.setAlertEnabled($0, for: category) }
+                    )
+                )
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            HStack {
+                Spacer()
+                CyberPillButton("Reset Defaults", icon: "arrow.counterclockwise", accent: CyberPalette.neonSky) {
+                    haptics.resetDefaults()
+                }
             }
         }
     }

@@ -1,5 +1,54 @@
 import SwiftUI
 
+enum SettingsAppearance: String, CaseIterable, Identifiable, Sendable {
+    case obsidianTitanium
+    case cyberAurora
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .obsidianTitanium: "Obsidian Titanium"
+        case .cyberAurora: "Cyber Aurora"
+        }
+    }
+}
+
+private struct SettingsAppearanceEnvironmentKey: EnvironmentKey {
+    static let defaultValue: SettingsAppearance = .obsidianTitanium
+}
+
+extension EnvironmentValues {
+    var settingsAppearance: SettingsAppearance {
+        get { self[SettingsAppearanceEnvironmentKey.self] }
+        set { self[SettingsAppearanceEnvironmentKey.self] = newValue }
+    }
+}
+
+@MainActor
+final class SettingsThemeStore: ObservableObject {
+    nonisolated static let defaultsKey = "settings.appearance"
+
+    @Published private(set) var appearance: SettingsAppearance
+
+    private let defaults: UserDefaults?
+
+    init(defaults: UserDefaults? = .standard) {
+        self.defaults = defaults
+        if let raw = defaults?.string(forKey: Self.defaultsKey),
+           let parsed = SettingsAppearance(rawValue: raw) {
+            self.appearance = parsed
+        } else {
+            self.appearance = .obsidianTitanium
+        }
+    }
+
+    func setAppearance(_ newAppearance: SettingsAppearance) {
+        appearance = newAppearance
+        defaults?.set(newAppearance.rawValue, forKey: Self.defaultsKey)
+    }
+}
+
 enum CyberPalette {
     static let obsidian = Color(red: 0.027, green: 0.031, blue: 0.059)       // #07080F
     static let cardFill = Color.white.opacity(0.055)
@@ -12,39 +61,60 @@ enum CyberPalette {
     static let neonCoral = Color(red: 1.0, green: 0.302, blue: 0.427)        // #FF4D6D
 }
 
-/// Deep obsidian canvas with 3 gently drifting radial gradient pools (zero `.blur()`, zero `CIFilter`).
+/// Deep obsidian canvas supporting calm Obsidian Titanium (default) and drifting Cyber Aurora
+/// (zero `.blur()`, zero `CIFilter`, zero `.shadow(radius:)`, zero `.mask`).
 struct CyberAuroraBackdrop: View {
+    var appearanceOverride: SettingsAppearance? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.settingsAppearance) private var envAppearance
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion)) { context in
-            let t = reduceMotion ? 0.0 : context.date.timeIntervalSinceReferenceDate
-            let c1 = UnitPoint(x: 0.14 + 0.06 * sin(t * 0.24), y: 0.12 + 0.05 * cos(t * 0.19))
-            let c2 = UnitPoint(x: 0.88 + 0.05 * cos(t * 0.21), y: 0.40 + 0.07 * sin(t * 0.17))
-            let c3 = UnitPoint(x: 0.52 + 0.07 * sin(t * 0.18 + 1.4), y: 0.94 + 0.04 * cos(t * 0.23))
-
+        let active = appearanceOverride ?? envAppearance
+        if active == .obsidianTitanium {
             ZStack {
-                CyberPalette.obsidian
-                RadialGradient(
-                    colors: [CyberPalette.auroraCyan.opacity(0.14), Color.clear],
-                    center: c1,
-                    startRadius: 20,
-                    endRadius: 420
+                LinearGradient(
+                    colors: [PremiumPalette.obsidianTop, PremiumPalette.obsidianBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
                 RadialGradient(
-                    colors: [CyberPalette.auroraViolet.opacity(0.15), Color.clear],
-                    center: c2,
-                    startRadius: 30,
-                    endRadius: 460
-                )
-                RadialGradient(
-                    colors: [CyberPalette.auroraPink.opacity(0.11), Color.clear],
-                    center: c3,
+                    colors: [PremiumPalette.pearl.opacity(0.055), Color.clear],
+                    center: UnitPoint(x: 0.22, y: 0.08),
                     startRadius: 20,
-                    endRadius: 440
+                    endRadius: 520
                 )
             }
             .ignoresSafeArea()
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion)) { context in
+                let t = reduceMotion ? 0.0 : context.date.timeIntervalSinceReferenceDate
+                let c1 = UnitPoint(x: 0.14 + 0.06 * sin(t * 0.24), y: 0.12 + 0.05 * cos(t * 0.19))
+                let c2 = UnitPoint(x: 0.88 + 0.05 * cos(t * 0.21), y: 0.40 + 0.07 * sin(t * 0.17))
+                let c3 = UnitPoint(x: 0.52 + 0.07 * sin(t * 0.18 + 1.4), y: 0.94 + 0.04 * cos(t * 0.23))
+
+                ZStack {
+                    CyberPalette.obsidian
+                    RadialGradient(
+                        colors: [CyberPalette.auroraCyan.opacity(0.14), Color.clear],
+                        center: c1,
+                        startRadius: 20,
+                        endRadius: 420
+                    )
+                    RadialGradient(
+                        colors: [CyberPalette.auroraViolet.opacity(0.15), Color.clear],
+                        center: c2,
+                        startRadius: 30,
+                        endRadius: 460
+                    )
+                    RadialGradient(
+                        colors: [CyberPalette.auroraPink.opacity(0.11), Color.clear],
+                        center: c3,
+                        startRadius: 20,
+                        endRadius: 440
+                    )
+                }
+                .ignoresSafeArea()
+            }
         }
     }
 }
@@ -79,12 +149,14 @@ struct CyberGlassCard<Content: View>: View {
     let accent: Color
     let badge: String?
     let interactiveTilt: Bool
+    let appearanceOverride: SettingsAppearance?
     @ViewBuilder let content: () -> Content
 
     @State private var isHovered = false
     @State private var tiltX: Double = 0
     @State private var tiltY: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.settingsAppearance) private var envAppearance
 
     init(
         title: String? = nil,
@@ -93,6 +165,7 @@ struct CyberGlassCard<Content: View>: View {
         accent: Color = CyberPalette.auroraCyan,
         badge: String? = nil,
         interactiveTilt: Bool = false,
+        appearance: SettingsAppearance? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
@@ -101,14 +174,29 @@ struct CyberGlassCard<Content: View>: View {
         self.accent = accent
         self.badge = badge
         self.interactiveTilt = interactiveTilt
+        self.appearanceOverride = appearance
         self.content = content
+    }
+
+    private var isObsidian: Bool {
+        (appearanceOverride ?? envAppearance) == .obsidianTitanium
+    }
+
+    private var effectiveAccent: Color {
+        isObsidian ? PremiumPalette.calmAccent(from: accent) : accent
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let rimTop = accent.opacity(isHovered ? 0.55 : 0.22)
-        let rimMid = Color.white.opacity(isHovered ? 0.14 : 0.08)
-        let rimBottom = Color.white.opacity(0.06)
+        let rimTop = isObsidian
+            ? (isHovered ? Color.white.opacity(0.22) : PremiumPalette.rimTop)
+            : accent.opacity(isHovered ? 0.55 : 0.22)
+        let rimMid = isObsidian
+            ? (isHovered ? Color.white.opacity(0.08) : PremiumPalette.rimMid)
+            : Color.white.opacity(isHovered ? 0.14 : 0.08)
+        let rimBottom = isObsidian
+            ? (isHovered ? Color.white.opacity(0.13) : PremiumPalette.rimBottom)
+            : Color.white.opacity(0.06)
         let rimGrad = LinearGradient(colors: [rimTop, rimMid, rimBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
         let activeTilt = interactiveTilt && !reduceMotion
 
@@ -121,10 +209,18 @@ struct CyberGlassCard<Content: View>: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            ZStack {
-                shape.fill(CyberPalette.obsidian.opacity(0.55))
-                shape.fill(CyberPalette.cardFill)
-                shape.strokeBorder(rimGrad, lineWidth: 0.9)
+            if isObsidian {
+                ZStack {
+                    shape.fill(PremiumPalette.obsidianTop.opacity(0.72))
+                    shape.fill(PremiumPalette.cardRecessed)
+                    shape.strokeBorder(rimGrad, lineWidth: 0.65)
+                }
+            } else {
+                ZStack {
+                    shape.fill(CyberPalette.obsidian.opacity(0.55))
+                    shape.fill(CyberPalette.cardFill)
+                    shape.strokeBorder(rimGrad, lineWidth: 0.9)
+                }
             }
         }
         .clipShape(shape)
@@ -156,16 +252,17 @@ struct CyberGlassCard<Content: View>: View {
     }
 
     private var headerRow: some View {
-        HStack(spacing: 10) {
+        let badgeAccent = effectiveAccent
+        return HStack(spacing: 10) {
             if let icon {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(accent.opacity(0.18))
+                        .fill(isObsidian ? PremiumPalette.cardElevated : badgeAccent.opacity(0.18))
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(accent.opacity(0.45), lineWidth: 0.7)
+                        .strokeBorder(isObsidian ? PremiumPalette.cardStroke : badgeAccent.opacity(0.45), lineWidth: 0.7)
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(badgeAccent)
                 }
                 .frame(width: 26, height: 26)
             }
@@ -173,18 +270,18 @@ struct CyberGlassCard<Content: View>: View {
                 if let title {
                     Text(title)
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color.white.opacity(0.95))
+                        .foregroundStyle(isObsidian ? PremiumPalette.inkPrimary : Color.white.opacity(0.95))
                 }
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.55))
+                        .foregroundStyle(isObsidian ? PremiumPalette.inkSecondary : Color.white.opacity(0.55))
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
             if let badge {
-                CyberStatusChip(text: badge, color: accent)
+                CyberStatusChip(text: badge, color: badgeAccent)
             }
         }
     }

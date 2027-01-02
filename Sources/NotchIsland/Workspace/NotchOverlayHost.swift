@@ -68,6 +68,7 @@ final class NotchOverlayHost: ActivityHost {
     private let teleprompterOverlay = TeleprompterOverlayController()
     private let cameraMirrorOverlay = CameraMirrorOverlayController()
     private let keystrokeOverlay = KeystrokeHUDOverlayController()
+    private let snapZoneOverlay = WindowSnapZoneOverlayController()
     private let revealState = ExpandedRevealState()
     private var lastHeadphoneShown: HeadphoneConnection?
     private var capsulePanels: [UInt32: NotchCapsulePanel] = [:]
@@ -105,12 +106,14 @@ final class NotchOverlayHost: ActivityHost {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        model.globalAudioOutput.start()
         bindObservers()
         rebuildCapsules()
         syncVisualizerTimer()
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     func stop() {
@@ -133,9 +136,13 @@ final class NotchOverlayHost: ActivityHost {
         teleprompterOverlay.hide()
         cameraMirrorOverlay.hide()
         keystrokeOverlay.hide()
+        snapZoneOverlay.hide()
         model.cameraMirror.close()
         model.keystrokeHUD.stop()
         model.terminal.stop()
+        model.systemPulse.stop()
+        model.windowDragSnap.stop()
+        model.globalAudioOutput.stop()
         model.developerAPI.stop()
         model.cleaningLock.unlock()
         revealState.isAppsDockOpen = false
@@ -431,9 +438,13 @@ final class NotchOverlayHost: ActivityHost {
             teleprompterOverlay.hide()
             cameraMirrorOverlay.hide()
             keystrokeOverlay.hide()
+            snapZoneOverlay.hide()
             model.cameraMirror.close()
             model.keystrokeHUD.stop()
             model.terminal.stop()
+            model.systemPulse.stop()
+            model.windowDragSnap.stop()
+            model.globalAudioOutput.stop()
             model.developerAPI.stop()
             model.cleaningLock.unlock()
             revealState.isAppsDockOpen = false
@@ -441,6 +452,7 @@ final class NotchOverlayHost: ActivityHost {
             hidePanel()
             for panel in capsulePanels.values { panel.orderOut(nil) }
         } else {
+            model.globalAudioOutput.start()
             rebuildCapsules()
             syncVisualizerTimer()
             syncUnderNotchWaveform()
@@ -448,6 +460,7 @@ final class NotchOverlayHost: ActivityHost {
             syncTeleprompterOverlay()
             syncCameraMirrorOverlay()
             syncKeystrokeHUDOverlay()
+            syncSnapZoneOverlay()
             if model.developerAPI.isEnabled {
                 model.developerAPI.start()
             }
@@ -609,6 +622,29 @@ final class NotchOverlayHost: ActivityHost {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncKeystrokeHUDOverlay() }
             .store(in: &cancellables)
+
+        model.windowDragSnap.$isDraggingNearNotch
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncSnapZoneOverlay() }
+            .store(in: &cancellables)
+        model.windowDragSnap.$hoveredZone
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncSnapZoneOverlay() }
+            .store(in: &cancellables)
+
+        model.globalAudioOutput.$isAudioOutputActive
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] active in
+                guard let self else { return }
+                if !active {
+                    self.model.media.clearSynthesizedIfSilent()
+                }
+                self.syncVisualizerTimer()
+                self.syncUnderNotchWaveform()
+            }
+            .store(in: &cancellables)
     }
 
     private func syncTeleprompterOverlay() {
@@ -658,10 +694,28 @@ final class NotchOverlayHost: ActivityHost {
         keystrokeOverlay.update(controller: model.keystrokeHUD, on: screen)
     }
 
+    private func syncSnapZoneOverlay() {
+        guard isStarted,
+              !isFullscreenHidden,
+              !powerLifecycle.isSuspended,
+              model.windowDragSnap.isEnabled,
+              model.windowDragSnap.isDraggingNearNotch,
+              let targetDisplay = resolveTargetDisplay(for: expandedDisplayID),
+              let screen = DisplayResolver.screen(for: targetDisplay.id) else {
+            snapZoneOverlay.hide()
+            return
+        }
+        let metrics = resolvedMetrics(for: targetDisplay)
+        let anchor = capsulePanels[targetDisplay.id]?.frame
+            ?? anchorRect(for: targetDisplay, metrics: metrics)
+        snapZoneOverlay.update(monitor: model.windowDragSnap, on: screen, capsuleRect: anchor)
+    }
+
     private func syncVisualizerTimer() {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let musicPlaying = model.workspace.isEnabled(.music) && model.media.state.isPlaying && model.media.state.hasMedia
-        let shouldRun = isStarted && !isFullscreenHidden && !powerLifecycle.isSuspended && !reduced && musicPlaying
+        let audioActive = model.globalAudioOutput.isAudioOutputActive
+        let shouldRun = isStarted && !isFullscreenHidden && !powerLifecycle.isSuspended && !reduced && (audioActive || musicPlaying)
         syncUnderNotchWaveform()
         guard shouldRun else {
             stopVisualizerTimer()
@@ -685,20 +739,28 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     private func syncUnderNotchWaveform() {
+        let audioActive = model.globalAudioOutput.isAudioOutputActive
         let shouldShow = isStarted
             && !isFullscreenHidden
             && !powerLifecycle.isSuspended
             && !stateMachine.isExpanded
             && model.compact.headphone == nil
-            && model.workspace.isEnabled(.music)
             && model.workspace.underNotchWaveformEnabled
-            && model.media.state.isPlaying
-            && model.media.state.hasMedia
+            && audioActive
 
         guard shouldShow, let targetDisplay = resolveTargetDisplay(for: expandedDisplayID) else {
             underNotchWave.hide()
             return
         }
+        let accent: Color = {
+            if model.media.state.isPlaying && model.media.state.hasMedia {
+                return model.media.state.accentColor
+            }
+            if MediaPlatformTheme.isWhatsAppBundle(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "") {
+                return Color(red: 0.145, green: 0.827, blue: 0.400)
+            }
+            return PremiumPalette.slateBlue
+        }()
         let metrics = resolvedMetrics(for: targetDisplay)
         let capsuleRect = capsulePanels[targetDisplay.id]?.frame
             ?? anchorRect(for: targetDisplay, metrics: metrics)
@@ -707,7 +769,7 @@ final class NotchOverlayHost: ActivityHost {
             display: targetDisplay,
             capsuleRect: capsuleRect,
             bars: levels.bars,
-            accent: model.media.state.accentColor,
+            accent: accent,
             isPlaying: true,
             onTap: { [weak self] in
                 self?.expandedDisplayID = targetDisplay.id
@@ -805,6 +867,7 @@ final class NotchOverlayHost: ActivityHost {
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     private func repositionCapsules() {
@@ -823,6 +886,7 @@ final class NotchOverlayHost: ActivityHost {
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     private func syncBluetoothAlert() {
@@ -848,6 +912,7 @@ final class NotchOverlayHost: ActivityHost {
         syncTeleprompterOverlay()
         syncCameraMirrorOverlay()
         syncKeystrokeHUDOverlay()
+        syncSnapZoneOverlay()
     }
 
     private func handleEventPopup(_ state: PillState) {
@@ -919,6 +984,24 @@ final class NotchOverlayHost: ActivityHost {
         guard event != lastEvent else { return }
         lastEvent = event
         guard let event else { return }
+
+        let alertPriority: AlertPriority = (state.notice?.symbol == "bolt.fill" && state.notice?.color == .red) ? .critical : .normal
+        guard !model.quietHours.shouldSuppressAlert(priority: alertPriority) else { return }
+
+        let alertCategory: AlertCategory? = {
+            if isTrackEvent { return .trackChange }
+            if state.headphone != nil { return .bluetooth }
+            if state.batteryBanner != nil || state.notice?.symbol == "bolt.fill" { return .battery }
+            if state.notice?.symbol == "arrow.down.circle.fill" { return .downloads }
+            if state.notice?.symbol == "externaldrive.fill" { return .usbMounts }
+            if state.notice?.symbol == "timer" || event.symbol == "timer" { return .focusTimer }
+            if state.notice?.symbol == "camera.fill" && state.notice?.text == "Camera active" { return .cameraGuard }
+            if state.notice?.text.hasPrefix("Ran \"") == true { return .shortcuts }
+            return nil
+        }()
+        if let alertCategory, !model.haptics.isAlertEnabled(alertCategory) {
+            return
+        }
 
         let module: WorkspaceModuleID = state.notice?.symbol == "bolt.fill" ? .power : state.notice != nil ? .systemHUD
             : state.batteryBanner != nil ? .power
@@ -1266,13 +1349,6 @@ final class NotchOverlayHost: ActivityHost {
                       let panel = self.expandedPanel,
                       let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
                 self.updateExpandedPanelFrame(panel: panel, on: display, animated: true)
-            },
-            onResize: { [weak self] width, height in
-                guard let self, let panel = self.expandedPanel,
-                      let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return }
-                self.model.workspace.setPanelWidth(Double(width))
-                self.model.workspace.setPanelHeight(Double(height))
-                self.updateExpandedPanelFrame(panel: panel, on: display)
             }
         )
         panel.contentView = NSHostingView(rootView: AnyView(root))
@@ -1352,9 +1428,6 @@ private struct ResizableExpandedPanelView: View {
     let onCloseHost: () -> Void
     let onToggleAppsDock: () -> Void
     let onIdealHeightChange: (CGFloat) -> Void
-    let onResize: (CGFloat, CGFloat) -> Void
-
-    @State private var dragStartSize: CGSize?
 
     init(
         model: ActivityModel,
@@ -1363,8 +1436,7 @@ private struct ResizableExpandedPanelView: View {
         pinTray: @escaping () -> Void,
         onCloseHost: @escaping () -> Void,
         onToggleAppsDock: @escaping () -> Void,
-        onIdealHeightChange: @escaping (CGFloat) -> Void,
-        onResize: @escaping (CGFloat, CGFloat) -> Void
+        onIdealHeightChange: @escaping (CGFloat) -> Void
     ) {
         self.model = model
         self.workspace = model.workspace
@@ -1374,7 +1446,6 @@ private struct ResizableExpandedPanelView: View {
         self.onCloseHost = onCloseHost
         self.onToggleAppsDock = onToggleAppsDock
         self.onIdealHeightChange = onIdealHeightChange
-        self.onResize = onResize
     }
 
     var body: some View {
@@ -1390,39 +1461,12 @@ private struct ResizableExpandedPanelView: View {
             onToggleAppsDock: onToggleAppsDock,
             onIdealHeightChange: onIdealHeightChange
         )
-            .frame(width: width)
-            .frame(minHeight: minHeight, alignment: .top)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .frame(width: width)
+        .frame(minHeight: minHeight, alignment: .top)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .opacity(revealState.isRevealed ? 1 : 0)
         .scaleEffect(x: revealState.isRevealed ? 1 : 0.91, y: revealState.isRevealed ? 1 : 0.85, anchor: .top)
         .offset(y: revealState.isRevealed ? 0 : -8)
-        .overlay(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(.clear)
-                    .frame(width: 22, height: 22)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.32))
-                            .padding(6)
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 2)
-                            .onChanged { value in
-                                let base = dragStartSize ?? CGSize(width: workspace.panelWidth, height: workspace.panelHeight)
-                                if dragStartSize == nil { dragStartSize = base }
-                                let nextWidth = base.width + value.translation.width
-                                let nextHeight = base.height + value.translation.height
-                                onResize(nextWidth, nextHeight)
-                            }
-                            .onEnded { _ in
-                                dragStartSize = nil
-                            }
-                    )
-                    .help("Drag to resize panel")
-                    .accessibilityLabel("Resize panel")
-            }
     }
 }
 
