@@ -1,5 +1,13 @@
 # Release notes
 
+## 3.17.0
+
+- Added two-tier Notch interaction: hovering shows a refined **Live Glance** card (only active media, timer, meeting, or transfer with interactive wavy scrubber and capsule controls); tapping smoothly morphs along a unified Liquid Glass curve into the full workspace.
+- Added **Play / Pause notifications** with artwork / browser platform tiles and elapsed/total timestamps (`0.28s` pause debounce avoids false alerts during track skips while keeping automatic track-change notifications off by default).
+- Added customizable **1–5 Multi-Tap Actions** (Free plan: `1 tap` = Island, `2 taps` = compact **Mini Settings**, `3–5 taps` = any custom utility) and a `Teleprompter AI · PRO` preview card.
+- Fixed Menu-Bar Pill overlays opening behind the popover (`.popUpMenu + 2..4`), auto-dismissed hosts when launching Teleprompter / Camera Mirror, upgraded Teleprompter on-overlay controls (Play/Pause, Restart, Speed, Size, Stealth, scroll nudging, drag handle, Hide/Stop), and anchored camera/focus overlays under the MacBook camera/notch even in Pill mode.
+- Completed full **Shared / Notch / Pill** repo restructuring (`207` `.swift` files across `142` source + `65` 1:1 mirrored test files, zero empty dirs), added GitHub Community Standards files (MIT preserved), updated `ARCHITECTURE.md`, and redesigned `README.md` with animated Obsidian Titanium 3D SVGs.
+
 ## 3.15.0
 
 - Choose a notch or menu bar layout, adjust automatic sizing, set display and fullscreen behavior, and customize the opening animation and cover-colored waveform.

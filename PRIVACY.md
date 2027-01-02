@@ -1,6 +1,6 @@
 # Permissions and local data
 
-Dynamic Pill 3.15.0 has no analytics service or account requirement. The following features interact with macOS and other apps.
+Dynamic Pill 3.17.0 has no analytics service or account requirement. The following features interact with macOS and other apps.
 
 | Feature | Access and purpose |
 | --- | --- |

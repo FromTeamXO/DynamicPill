@@ -94,6 +94,7 @@ final class ActivityModel: ObservableObject {
     let haptics: HapticFeedbackManager
     let localization: LocalizationSettings
     let settingsTheme: SettingsThemeStore
+    let multiTap: MultiTapController
     let globalAudioOutput: GlobalAudioOutputMonitor
     let meetingStudio = LiveMeetingStudioController()
     var isAnyToolPresented: Bool {
@@ -123,6 +124,7 @@ final class ActivityModel: ObservableObject {
     var onLyricsPinChanged: ((Bool) -> Void)?
     var onPreviewLiquidReveal: (() -> Void)?
     var onOpenCommandPalette: (() -> Void)?
+    var onDismissActiveHost: (() -> Void)?
     var onRequestQuit: (() -> Void)?
     var hasAvailableUpdate: Bool { updater.isUpdateReadyToPrompt }
     private var iconsOnly: Bool
@@ -165,6 +167,7 @@ final class ActivityModel: ObservableObject {
             self.haptics = HapticFeedbackManager(defaults: nil)
             self.localization = LocalizationSettings(defaults: nil)
             self.settingsTheme = SettingsThemeStore(defaults: nil)
+            self.multiTap = MultiTapController(defaults: nil)
             self.globalAudioOutput = GlobalAudioOutputMonitor(observeSystem: false)
         } else {
             self.teleprompter = TeleprompterController()
@@ -190,6 +193,7 @@ final class ActivityModel: ObservableObject {
             self.haptics = HapticFeedbackManager(defaults: defaults)
             self.localization = LocalizationSettings(defaults: defaults)
             self.settingsTheme = SettingsThemeStore(defaults: defaults)
+            self.multiTap = MultiTapController(defaults: defaults)
             self.globalAudioOutput = GlobalAudioOutputMonitor(observeSystem: true)
         }
         let trayRef = self.tray
@@ -517,6 +521,7 @@ final class ActivityModel: ObservableObject {
         meetingStudio.reset()
         cameraGuardPollTimer?.invalidate()
         cameraGuardPollTimer = nil
+        multiTap.cancelPending()
         globalAudioOutput.stop()
         windowDragSnap.stop()
         menuBarSeparator.stop()

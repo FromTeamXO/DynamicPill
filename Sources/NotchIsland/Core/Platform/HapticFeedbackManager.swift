@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 
 enum AlertCategory: String, CaseIterable, Identifiable, Codable, Sendable {
+    case playbackState
     case trackChange
     case bluetooth
     case battery
@@ -15,6 +16,7 @@ enum AlertCategory: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var title: String {
         switch self {
+        case .playbackState: "Play / Pause"
         case .trackChange: "Track Change"
         case .bluetooth: "Bluetooth"
         case .battery: "Battery"
@@ -28,6 +30,7 @@ enum AlertCategory: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var symbol: String {
         switch self {
+        case .playbackState: "playpause.fill"
         case .trackChange: "music.note"
         case .bluetooth: "headphones"
         case .battery: "battery.75percent"
@@ -42,7 +45,7 @@ enum AlertCategory: String, CaseIterable, Identifiable, Codable, Sendable {
     var defaultEnabled: Bool {
         switch self {
         case .trackChange: false
-        case .bluetooth, .battery, .downloads, .usbMounts, .focusTimer, .cameraGuard, .shortcuts: true
+        case .playbackState, .bluetooth, .battery, .downloads, .usbMounts, .focusTimer, .cameraGuard, .shortcuts: true
         }
     }
 }

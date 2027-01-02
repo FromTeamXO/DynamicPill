@@ -124,7 +124,7 @@ final class KeystrokeHUDOverlayController {
         newPanel.isMovable = false
         newPanel.hidesOnDeactivate = false
         newPanel.isReleasedWhenClosed = false
-        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 5)
+        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 3)
         newPanel.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
 
         let host = NSHostingView(rootView: KeystrokeHUDOverlayView(controller: controller))

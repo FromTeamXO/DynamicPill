@@ -124,7 +124,7 @@ final class CameraMirrorOverlayController {
         newPanel.isMovable = false
         newPanel.hidesOnDeactivate = false
         newPanel.isReleasedWhenClosed = false
-        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 4)
+        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 2)
         newPanel.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
 
         let host = NSHostingView(rootView: CameraMirrorOverlayView(controller: controller))

@@ -242,10 +242,20 @@ final class TeleprompterController: ObservableObject {
         scrollOffset = 0
     }
 
-    func nudge(lines: Double) {
+    func nudge(lines: Double, maxOffset: CGFloat? = nil) {
         guard lines.isFinite else { return }
         let lineHeight = CGFloat(Self.clampedFontSize(fontSize) * Self.lineHeightMultiplier)
-        scrollOffset = max(0, scrollOffset + CGFloat(lines) * lineHeight)
+        adjustScrollOffset(by: CGFloat(lines) * lineHeight, maxOffset: maxOffset)
+    }
+
+    func adjustScrollOffset(by delta: CGFloat, maxOffset: CGFloat? = nil) {
+        guard delta.isFinite else { return }
+        let candidate = max(0, scrollOffset + delta)
+        if let maxOffset, maxOffset.isFinite, maxOffset > 0 {
+            scrollOffset = min(maxOffset, candidate)
+        } else {
+            scrollOffset = candidate
+        }
     }
 
     func setScrollOffset(_ value: CGFloat) {
@@ -263,6 +273,11 @@ final class TeleprompterController: ObservableObject {
     func adjustSpeed(by delta: Double) {
         guard delta.isFinite else { return }
         speedWPM = Self.clampedSpeed(speedWPM + delta)
+    }
+
+    func adjustFontSize(by delta: Double) {
+        guard delta.isFinite else { return }
+        fontSize = Self.clampedFontSize(fontSize + delta)
     }
 
     private func load() {
