@@ -12,6 +12,8 @@ struct NotificationDropdownPayload: Equatable {
     let badgeColor: Color
     let batteryPercent: Int?
     let progress: Double?
+    let eyebrowOverride: String?
+    let isPlaying: Bool?
 
     init(
         id: String,
@@ -23,7 +25,9 @@ struct NotificationDropdownPayload: Equatable {
         badgeText: String? = nil,
         badgeColor: Color = .secondary,
         batteryPercent: Int? = nil,
-        progress: Double? = nil
+        progress: Double? = nil,
+        eyebrowOverride: String? = nil,
+        isPlaying: Bool? = nil
     ) {
         self.id = id
         self.iconName = iconName
@@ -35,6 +39,8 @@ struct NotificationDropdownPayload: Equatable {
         self.badgeColor = badgeColor
         self.batteryPercent = batteryPercent
         self.progress = progress
+        self.eyebrowOverride = eyebrowOverride
+        self.isPlaying = isPlaying
     }
 
     var preferredCardHeight: CGFloat {
@@ -63,6 +69,8 @@ struct NotificationDropdownPayload: Equatable {
             && lhs.badgeColor == rhs.badgeColor
             && lhs.batteryPercent == rhs.batteryPercent
             && lhs.progress == rhs.progress
+            && lhs.eyebrowOverride == rhs.eyebrowOverride
+            && lhs.isPlaying == rhs.isPlaying
     }
 }
 
@@ -205,7 +213,9 @@ final class NotificationDropdownOverlayController {
             badgeText: existing.badgeText,
             badgeColor: accent ?? existing.badgeColor,
             batteryPercent: existing.batteryPercent,
-            progress: existing.progress
+            progress: existing.progress,
+            eyebrowOverride: existing.eyebrowOverride,
+            isPlaying: existing.isPlaying
         )
     }
 
@@ -529,6 +539,18 @@ struct NotificationDropdownCardView: View {
     private func trailingAccessory(theme: TitaniumTheme) -> some View {
         if let battery = payload.batteryPercent {
             batteryGaugeRing(percent: battery)
+        } else if payload.isPlaying == false {
+            ZStack {
+                Circle()
+                    .fill(PremiumPalette.cardRecessed)
+                Circle()
+                    .strokeBorder(theme.tint.opacity(0.32), lineWidth: 0.55)
+                Image(systemName: "pause.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(PremiumPalette.inkPrimary.opacity(0.86))
+            }
+            .frame(width: 24, height: 24)
+            .accessibilityLabel("Paused")
         } else if payload.artwork != nil {
             equalizerBars(theme: theme)
         } else if let badge = payload.badgeText, !badge.isEmpty {
@@ -681,10 +703,19 @@ struct NotificationDropdownCardView: View {
             return TitaniumTheme(tint: PremiumPalette.pearl, tintStrength: 0.14, eyebrow: "AUDIO")
         }
 
-        // 2. Music track-change
-        if payload.artwork != nil || icon == "music.note" {
+        // 2. Music track-change or Play/Pause transition
+        if payload.artwork != nil || payload.isPlaying != nil || icon == "music.note" || icon == "play.fill" || icon == "pause.fill" {
             let accent = PremiumPalette.calmAccent(from: payload.iconColor, fallback: PremiumPalette.pearl)
-            return TitaniumTheme(tint: accent, tintStrength: 0.16, eyebrow: "NOW PLAYING")
+            let eyebrow: String = {
+                if let eyebrowOverride = payload.eyebrowOverride, !eyebrowOverride.isEmpty {
+                    return eyebrowOverride
+                }
+                if let playing = payload.isPlaying {
+                    return playing ? "PLAYING" : "PAUSED"
+                }
+                return "NOW PLAYING"
+            }()
+            return TitaniumTheme(tint: accent, tintStrength: payload.isPlaying == false ? 0.13 : 0.16, eyebrow: eyebrow)
         }
 
         // 3. Bluetooth / Headphones

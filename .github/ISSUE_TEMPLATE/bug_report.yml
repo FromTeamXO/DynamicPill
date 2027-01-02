@@ -1,0 +1,60 @@
+name: Bug Report
+description: Report a bug, crash, animation glitch, or unexpected behavior in Dynamic Pill.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill out the details below so we can reproduce it quickly.
+  - type: input
+    id: app_version
+    attributes:
+      label: Dynamic Pill version
+      placeholder: e.g. 3.16.0 (build 43)
+    validations:
+      required: true
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS version & Mac model
+      placeholder: e.g. macOS 15.2 on MacBook Air M3 (13-inch, notched)
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Presentation mode
+      options:
+        - Notch & Floating Capsule
+        - Menu Bar Pill
+        - Both / Settings window
+    validations:
+      required: true
+  - type: dropdown
+    id: reduce_motion
+    attributes:
+      label: Reduce Motion setting
+      options:
+        - "Off"
+        - "On"
+        - Not sure
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Hover over the notch while Apple Music is playing
+        2. Tap to expand
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Screenshots or logs (optional)

@@ -76,7 +76,7 @@ final class WindowSnapZoneOverlayController {
         newPanel.isMovable = false
         newPanel.hidesOnDeactivate = false
         newPanel.isReleasedWhenClosed = false
-        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 6)
+        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 4)
         newPanel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 
         let host = NSHostingView(rootView: WindowSnapZoneStripView(state: state))

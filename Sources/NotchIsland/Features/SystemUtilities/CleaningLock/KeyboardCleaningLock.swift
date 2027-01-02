@@ -329,7 +329,7 @@ final class KeyboardCleaningLock: ObservableObject {
         newPanel.isMovable = false
         newPanel.hidesOnDeactivate = false
         newPanel.isReleasedWhenClosed = false
-        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 4)
+        newPanel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 4)
         newPanel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 
         let root = KeyboardCleaningLockOverlayView(state: overlayState) { [weak self] in

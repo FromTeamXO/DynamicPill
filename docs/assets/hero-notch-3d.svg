@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="Dynamic Pill — Obsidian Titanium 3D Notch Interface">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#05070B"/>
+      <stop offset="52%" stop-color="#090D15"/>
+      <stop offset="100%" stop-color="#040609"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="50%" cy="38%" r="48%">
+      <stop offset="0%" stop-color="#9AB4D6" stop-opacity="0.16"/>
+      <stop offset="48%" stop-color="#4A607F" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#05070B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#222938"/>
+      <stop offset="18%" stop-color="#0E121B"/>
+      <stop offset="100%" stop-color="#06080D"/>
+    </linearGradient>
+    <linearGradient id="rimScan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E8ECF4" stop-opacity="0"/>
+      <stop offset="38%" stop-color="#9AB4D6" stop-opacity="0.30"/>
+      <stop offset="50%" stop-color="#F2F6FC" stop-opacity="0.95"/>
+      <stop offset="62%" stop-color="#9AB4D6" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#E8ECF4" stop-opacity="0"/>
+      <animate attributeName="x1" values="-1;1" dur="4.8s" repeatCount="indefinite"/>
+      <animate attributeName="x2" values="0;2" dur="4.8s" repeatCount="indefinite"/>
+    </linearGradient>
+    <linearGradient id="cardGlass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A202D" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#0B0E15" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="waveLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7B93B4" stop-opacity="0.1"/>
+      <stop offset="28%" stop-color="#9AB4D6" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#E8ECF4" stop-opacity="0.95"/>
+      <stop offset="72%" stop-color="#9AB4D6" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#7B93B4" stop-opacity="0.1"/>
+    </linearGradient>
+    <linearGradient id="gridFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8DA3C1" stop-opacity="0"/>
+      <stop offset="45%" stop-color="#8DA3C1" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#8DA3C1" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="panelClip">
+      <rect x="0" y="0" width="1200" height="420" rx="22"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#panelClip)">
+    <!-- Background -->
+    <rect width="1200" height="420" fill="url(#bg)"/>
+    <rect width="1200" height="420" fill="url(#ambient)"/>
+
+    <!-- Perspective 3D wireframe floor grid -->
+    <g stroke="url(#gridFade)" stroke-width="0.9">
+      <line x1="600" y1="220" x2="60" y2="420"/>
+      <line x1="600" y1="220" x2="210" y2="420"/>
+      <line x1="600" y1="220" x2="360" y2="420"/>
+      <line x1="600" y1="220" x2="480" y2="420"/>
+      <line x1="600" y1="220" x2="600" y2="420"/>
+      <line x1="600" y1="220" x2="720" y2="420"/>
+      <line x1="600" y1="220" x2="840" y2="420"/>
+      <line x1="600" y1="220" x2="990" y2="420"/>
+      <line x1="600" y1="220" x2="1140" y2="420"/>
+      <line x1="80" y1="306" x2="1120" y2="306" opacity="0.35"/>
+      <line x1="40" y1="340" x2="1160" y2="340" opacity="0.55"/>
+      <line x1="0" y1="382" x2="1200" y2="382" opacity="0.75"/>
+    </g>
+
+    <!-- Subtle orbital rings (slow sci-fi gyroscope) -->
+    <g transform="translate(600, 178)">
+      <ellipse cx="0" cy="0" rx="465" ry="96" fill="none" stroke="#9AB4D6" stroke-opacity="0.10" stroke-width="1" stroke-dasharray="6 10">
+        <animateTransform attributeName="transform" type="rotate" values="-1.6;1.6;-1.6" dur="11s" repeatCount="indefinite"/>
+      </ellipse>
+      <ellipse cx="0" cy="0" rx="382" ry="72" fill="none" stroke="#E8ECF4" stroke-opacity="0.08" stroke-width="0.9">
+        <animateTransform attributeName="transform" type="rotate" values="1.2;-1.2;1.2" dur="9s" repeatCount="indefinite"/>
+      </ellipse>
+    </g>
+
+    <!-- Floating top-edge hardware notch bezel + liquid rim scan -->
+    <g>
+      <path d="M 412,0 L 788,0 L 788,26 Q 788,52 762,52 L 438,52 Q 412,52 412,26 Z" fill="#020306" stroke="#2B3445" stroke-width="1"/>
+      <path d="M 418,52 L 782,52" stroke="url(#rimScan)" stroke-width="2" filter="url(#softGlow)"/>
+      <!-- Camera lens -->
+      <circle cx="600" cy="24" r="7" fill="#0D121D" stroke="#2E3A50" stroke-width="1"/>
+      <circle cx="600" cy="24" r="2.8" fill="#5A7397" opacity="0.65">
+        <animate attributeName="opacity" values="0.45;0.9;0.45" dur="4s" repeatCount="indefinite"/>
+      </circle>
+      <!-- Breathing under-notch silk bars -->
+      <g transform="translate(454, 18)" fill="#E8ECF4" opacity="0.88">
+        <rect x="0" y="3" width="2.8" height="10" rx="1.4"><animate attributeName="height" values="4;12;5;10;4" dur="1.7s" repeatCount="indefinite"/><animate attributeName="y" values="6;2;5.5;3;6" dur="1.7s" repeatCount="indefinite"/></rect>
+        <rect x="5.5" y="1" width="2.8" height="14" rx="1.4"><animate attributeName="height" values="13;5;14;6;13" dur="1.5s" repeatCount="indefinite"/><animate attributeName="y" values="1.5;5.5;1;5;1.5" dur="1.5s" repeatCount="indefinite"/></rect>
+        <rect x="11" y="4" width="2.8" height="8" rx="1.4"><animate attributeName="height" values="6;13;4;11;6" dur="1.9s" repeatCount="indefinite"/><animate attributeName="y" values="5;1.5;6;2.5;5" dur="1.9s" repeatCount="indefinite"/></rect>
+        <rect x="16.5" y="2" width="2.8" height="12" rx="1.4"><animate attributeName="height" values="10;4;12;5;10" dur="1.6s" repeatCount="indefinite"/><animate attributeName="y" values="3;6;2;5.5;3" dur="1.6s" repeatCount="indefinite"/></rect>
+      </g>
+      <text x="742" y="30" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" letter-spacing="1.4" fill="#9AB4D6" opacity="0.85">03:16</text>
+    </g>
+
+    <!-- 3D Floating Dynamic Island Glass Chassis -->
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="0,0;0,-6;0,0" dur="6.2s" repeatCount="indefinite"/>
+      <!-- Soft depth plate behind main card -->
+      <rect x="336" y="102" width="528" height="144" rx="28" fill="#030407" opacity="0.65" stroke="#222A3A" stroke-width="0.8" transform="translate(0,14) scale(0.95) translate(31.5,5)"/>
+      <!-- Main Obsidian Titanium panel -->
+      <rect x="328" y="88" width="544" height="156" rx="30" fill="url(#cardGlass)" stroke="#384359" stroke-width="1.1"/>
+      <rect x="329" y="89" width="542" height="154" rx="29" fill="none" stroke="url(#rimScan)" stroke-width="1.2" opacity="0.72"/>
+
+      <!-- Left ambient titanium icon tile -->
+      <rect x="354" y="114" width="60" height="60" rx="15" fill="url(#bezel)" stroke="#46546D" stroke-width="0.9"/>
+      <circle cx="384" cy="144" r="18" fill="#9AB4D6" opacity="0.12"/>
+      <g transform="translate(371, 134)" fill="#E8ECF4">
+        <rect x="0" y="6" width="3.2" height="8" rx="1.6"><animate attributeName="height" values="6;16;8;14;6" dur="1.8s" repeatCount="indefinite"/><animate attributeName="y" values="7;2;6;3;7" dur="1.8s" repeatCount="indefinite"/></rect>
+        <rect x="6" y="2" width="3.2" height="16" rx="1.6"><animate attributeName="height" values="16;7;18;9;16" dur="1.45s" repeatCount="indefinite"/><animate attributeName="y" values="2;6.5;1;5.5;2" dur="1.45s" repeatCount="indefinite"/></rect>
+        <rect x="12" y="0" width="3.2" height="20" rx="1.6"><animate attributeName="height" values="12;20;6;17;12" dur="1.65s" repeatCount="indefinite"/><animate attributeName="y" values="4;0;7;1.5;4" dur="1.65s" repeatCount="indefinite"/></rect>
+        <rect x="18" y="4" width="3.2" height="12" rx="1.6"><animate attributeName="height" values="14;5;15;8;14" dur="1.55s" repeatCount="indefinite"/><animate attributeName="y" values="3;7.5;2.5;6;3" dur="1.55s" repeatCount="indefinite"/></rect>
+        <rect x="24" y="7" width="3.2" height="6" rx="1.6"><animate attributeName="height" values="5;13;7;11;5" dur="1.95s" repeatCount="indefinite"/><animate attributeName="y" values="7.5;3.5;6.5;4.5;7.5" dur="1.95s" repeatCount="indefinite"/></rect>
+      </g>
+
+      <!-- Title & subtitle inside floating card -->
+      <text x="434" y="138" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, sans-serif" font-size="29" font-weight="650" letter-spacing="-0.6" fill="#F0F4FA">Dynamic Pill</text>
+      <circle cx="439" cy="158" r="3" fill="#5FC29B">
+        <animate attributeName="opacity" values="1;0.45;1" dur="2.6s" repeatCount="indefinite"/>
+      </circle>
+      <text x="450" y="162" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" letter-spacing="1.4" fill="#97A4BA">NOTCH + MENU BAR WORKSPACE</text>
+
+      <!-- Minimal right titanium capsule controls -->
+      <rect x="742" y="128" width="104" height="36" rx="18" fill="#0B0F17" stroke="#2D3648" stroke-width="0.9"/>
+      <polygon points="764,141 756,146 764,151" fill="#A9B6CA"/>
+      <circle cx="794" cy="146" r="13" fill="#E8ECF4"/>
+      <rect x="789.5" y="140.5" width="3" height="11" rx="1.2" fill="#080B10"/>
+      <rect x="795.5" y="140.5" width="3" height="11" rx="1.2" fill="#080B10"/>
+      <polygon points="824,141 832,146 824,151" fill="#A9B6CA"/>
+
+      <!-- Liquid sinusoidal progress line -->
+      <line x1="354" y1="204" x2="846" y2="204" stroke="#262E3F" stroke-width="2" stroke-linecap="round"/>
+      <path d="M 354,204 Q 368,198 382,204 T 410,204 T 438,204 T 466,204 T 494,204 T 522,204 T 550,204 T 578,204 T 606,204 T 634,204"
+            fill="none" stroke="url(#waveLine)" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="634" cy="204" r="4.5" fill="#F2F6FC" filter="url(#softGlow)"/>
+      <circle cx="634" cy="204" r="9" fill="none" stroke="#9AB4D6" stroke-opacity="0.35" stroke-width="1">
+        <animate attributeName="r" values="5;12;5" dur="2.8s" repeatCount="indefinite"/>
+        <animate attributeName="stroke-opacity" values="0.6;0;0.6" dur="2.8s" repeatCount="indefinite"/>
+      </circle>
+
+      <!-- Subtle bottom grabber -->
+      <rect x="580" y="228" width="40" height="3" rx="1.5" fill="#E8ECF4" opacity="0.22"/>
+    </g>
+
+    <!-- Bottom floating sci-fi telemetry cards -->
+    <g transform="translate(0, 290)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+      <g transform="translate(152, 0)">
+        <rect width="268" height="62" rx="14" fill="#0B0F17" stroke="#252E3E" stroke-width="0.9"/>
+        <text x="18" y="24" font-size="9.5" letter-spacing="1.6" fill="#7D8CA4">INTERACTION</text>
+        <text x="18" y="45" font-size="13.5" font-weight="600" fill="#E8ECF4">1–5 Custom Tap Matrix</text>
+      </g>
+      <g transform="translate(466, 0)">
+        <rect width="268" height="62" rx="14" fill="#0B0F17" stroke="#252E3E" stroke-width="0.9"/>
+        <text x="18" y="24" font-size="9.5" letter-spacing="1.6" fill="#7D8CA4">PLATFORM</text>
+        <text x="18" y="45" font-size="13.5" font-weight="600" fill="#E8ECF4">SwiftUI · Apple Silicon</text>
+      </g>
+      <g transform="translate(780, 0)">
+        <rect width="268" height="62" rx="14" fill="#0B0F17" stroke="#252E3E" stroke-width="0.9"/>
+        <text x="18" y="24" font-size="9.5" letter-spacing="1.6" fill="#7D8CA4">PRIVACY</text>
+        <text x="18" y="45" font-size="13.5" font-weight="600" fill="#E8ECF4">100% Local-First · MIT</text>
+      </g>
+    </g>
+
+    <!-- Corner HUD reticles -->
+    <g stroke="#9AB4D6" stroke-opacity="0.38" stroke-width="1.2" fill="none">
+      <path d="M 26,48 L 26,26 L 48,26"/>
+      <path d="M 1152,26 L 1174,26 L 1174,48"/>
+      <path d="M 26,372 L 26,394 L 48,394"/>
+      <path d="M 1152,394 L 1174,394 L 1174,372"/>
+    </g>
+
+    <!-- Minimal top-corner telemetry labels -->
+    <text x="60" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" letter-spacing="2" fill="#8797B0">SYS // MACOS 14+</text>
+    <text x="1140" y="34" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" letter-spacing="2" fill="#8797B0">BUILD v3.16.0</text>
+
+    <!-- Outer crisp bezel -->
+    <rect x="0.6" y="0.6" width="1198.8" height="418.8" rx="21.5" fill="none" stroke="#2A3344" stroke-width="1.2"/>
+  </g>
+</svg>

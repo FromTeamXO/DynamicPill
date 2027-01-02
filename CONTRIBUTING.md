@@ -32,14 +32,14 @@ Before tagging, compare the app version with the README links. Stage the app and
 
 ## Source map
 
-Within `Sources/NotchIsland`, start with the folder that owns the behavior you want to change.
+Within `Sources/NotchIsland`, start with the domain folder that owns the behavior you want to change. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full schema and placement rules.
 
 | Folder | Responsibilities |
 | --- | --- |
-| App | Launch, app model, panels and onboarding |
-| MenuBar | Pill layout, gestures, hover and reveal animations |
-| Media | Playback, artwork and audio levels |
-| Media/Lyrics | Lyrics lookup, caching, parsing and display |
-| Clock | System timer integration |
-| FileTray | File handling and AirDrop |
-| System | Power, sensor activity and system indicators |
+| `Core/` | App entry, shared model, panel shell, localization, platform infra, module registry |
+| `Notch/` | Physical-notch & floating-capsule shell, Live Glance hover card, notifications, apps dock, command palette, Knock |
+| `MenuBarPill/` | Status-item Menu-Bar Pill shell, hover/swipe gestures, menu-bar icon hiding |
+| `Animations/` | Animation tokens, liquid reveal, under-notch waveform, idle loop, artwork FX |
+| `Settings/` | Settings window, design system, panes, Notch settings, Menu-Bar Pill settings, Utility settings |
+| `Features/` | Self-contained feature folders (Media, FileTray, Clipboard, Capture, Meetings, PowerAndHUD, WindowSnap, Productivity, etc.) |
+| `Resources/` | Localization catalogs (`Localizable.xcstrings`) |
