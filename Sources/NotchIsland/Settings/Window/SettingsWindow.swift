@@ -1468,7 +1468,7 @@ private struct SettingsNotchPane: View {
                 }
             }
             Stepper(
-                value: Binding(get: { value }, set: onChange),
+                value: Binding(get: { value }, set: { newValue in onChange(newValue) }),
                 in: range
             ) {
                 Text("\(value) pt")

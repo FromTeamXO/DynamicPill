@@ -230,6 +230,10 @@ struct UpdateManagerTests {
     }
 
     @Test func sha256MismatchCleansUpDownloadedFile() async throws {
+        // An installed copy can have an existing download in the same temporary directory.
+        let existing = Set(try FileManager.default.contentsOfDirectory(
+            atPath: FileManager.default.temporaryDirectory.path
+        ))
         let dmgBytes = Data("fake-dmg-payload".utf8)
         let wrongHash = String(repeating: "0", count: 64)
         let dmgURL = URL(string: "https://github.com/FromTeamXO/DynamicPill/releases/download/v3.12.0/Dynamic-Pill-3.12.0-arm64.dmg")!
@@ -284,7 +288,7 @@ struct UpdateManagerTests {
         let leftover = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory,
             includingPropertiesForKeys: nil
-        ).filter { $0.lastPathComponent.hasPrefix("DynamicPill-Update-") }
+        ).filter { $0.lastPathComponent.hasPrefix("DynamicPill-Update-") && !existing.contains($0.lastPathComponent) }
         #expect(leftover.isEmpty)
     }
 
