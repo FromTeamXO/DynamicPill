@@ -145,7 +145,7 @@ final class ActivityModel: ObservableObject {
             self.calendar = CalendarUpcomingController(defaults: nil, autoReadSystemStatus: false)
             self.cameraMirror = CameraMirrorController(startHardware: false)
             self.windowSnapper = WindowSnapper()
-            self.aiUsage = AIUsageTracker(homeDirectory: testDir.appendingPathComponent("home", isDirectory: true))
+            self.aiUsage = AIUsageTracker(homeDirectory: testDir.appendingPathComponent("home", isDirectory: true), defaults: nil)
             self.developerAPI = LocalDeveloperAPI(defaults: nil)
             self.reminders = RemindersController(defaults: nil, autoReadSystemStatus: false)
             self.keystrokeHUD = KeystrokeHUDController(defaults: nil, installMonitors: false)

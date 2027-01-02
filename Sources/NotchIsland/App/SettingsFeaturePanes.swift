@@ -622,6 +622,14 @@ struct SettingsUtilitiesPane: View {
     @State private var newTrigger = ""
     @State private var newBody = ""
     @State private var copiedDevAPIItem: String?
+    @State private var showAIProviderForm = false
+    @State private var editingAIProviderID: UUID?
+    @State private var aiFormName = ""
+    @State private var aiFormSymbol = "cpu.fill"
+    @State private var aiFormLogFolder = ""
+    @State private var aiFormManualInput = ""
+    @State private var aiFormManualOutput = ""
+    @State private var aiFormManualNote = ""
 
     init(model: ActivityModel) {
         self.model = model
@@ -1430,7 +1438,32 @@ struct SettingsUtilitiesPane: View {
                     ProgressView()
                         .controlSize(.small)
                 }
+
                 Spacer()
+
+                CyberPillButton(
+                    showAIProviderForm ? "Close Form" : "+ Add Provider",
+                    icon: showAIProviderForm ? "xmark" : "plus",
+                    accent: CyberPalette.auroraCyan,
+                    style: showAIProviderForm ? .glass : .primary
+                ) {
+                    if showAIProviderForm {
+                        resetAIProviderForm()
+                    } else {
+                        editingAIProviderID = nil
+                        aiFormName = ""
+                        aiFormSymbol = "cpu.fill"
+                        aiFormLogFolder = ""
+                        aiFormManualInput = ""
+                        aiFormManualOutput = ""
+                        aiFormManualNote = ""
+                        showAIProviderForm = true
+                    }
+                }
+            }
+
+            if showAIProviderForm {
+                aiCustomProviderForm
             }
 
             Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
@@ -1439,6 +1472,146 @@ struct SettingsUtilitiesPane: View {
                 aiProviderRow(provider)
             }
         }
+    }
+
+    private var aiCustomProviderForm: some View {
+        let canSave = AIUsageTracker.sanitizedCustomName(aiFormName) != nil
+        return VStack(alignment: .leading, spacing: 9) {
+            Text(editingAIProviderID == nil ? "Add Custom AI Provider" : "Edit Custom AI Provider")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.92))
+
+            TextField("Provider name (e.g. Gemini CLI, Ollama, Windsurf)", text: $aiFormName)
+                .textFieldStyle(.roundedBorder)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(AIUsageTracker.allowedCustomSymbols, id: \.self) { symbol in
+                        let selected = aiFormSymbol == symbol
+                        Button {
+                            aiFormSymbol = symbol
+                        } label: {
+                            Image(systemName: symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(selected ? CyberPalette.obsidian : Color.white.opacity(0.84))
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    selected ? CyberPalette.auroraCyan : Color.white.opacity(0.07),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(selected ? CyberPalette.auroraCyan : Color.white.opacity(0.14), lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Icon \(symbol)")
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Local JSONL log folder (optional)", text: $aiFormLogFolder)
+                    .textFieldStyle(.roundedBorder)
+                CyberPillButton("Choose…", icon: "folder", accent: CyberPalette.neonSky) {
+                    let panel = NSOpenPanel()
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        aiFormLogFolder = url.path
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Manual input tokens", text: $aiFormManualInput)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Manual output tokens", text: $aiFormManualOutput)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            TextField("Note (optional)", text: $aiFormManualNote)
+                .textFieldStyle(.roundedBorder)
+
+            HStack(spacing: 8) {
+                Spacer()
+                CyberPillButton("Cancel", accent: Color.white.opacity(0.75)) {
+                    resetAIProviderForm()
+                }
+                CyberPillButton("Save", icon: "checkmark", accent: CyberPalette.neonMint, style: canSave ? .primary : .glass) {
+                    saveAIProviderForm()
+                }
+                .disabled(!canSave)
+                .opacity(canSave ? 1.0 : 0.45)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(CyberPalette.auroraCyan.opacity(0.24), lineWidth: 0.75)
+        )
+    }
+
+    private func beginEditingAIProvider(id: UUID) {
+        guard let config = aiUsage.customProviderConfig(for: id) else { return }
+        editingAIProviderID = config.id
+        aiFormName = config.name
+        aiFormSymbol = config.symbol
+        aiFormLogFolder = config.logFolderPath ?? ""
+        aiFormManualInput = config.manualInputTokens > 0 ? "\(config.manualInputTokens)" : ""
+        aiFormManualOutput = config.manualOutputTokens > 0 ? "\(config.manualOutputTokens)" : ""
+        aiFormManualNote = config.manualNote ?? ""
+        showAIProviderForm = true
+    }
+
+    private func resetAIProviderForm() {
+        showAIProviderForm = false
+        editingAIProviderID = nil
+        aiFormName = ""
+        aiFormSymbol = "cpu.fill"
+        aiFormLogFolder = ""
+        aiFormManualInput = ""
+        aiFormManualOutput = ""
+        aiFormManualNote = ""
+    }
+
+    private func saveAIProviderForm() {
+        guard let cleanName = AIUsageTracker.sanitizedCustomName(aiFormName) else { return }
+        let trimmedFolder = aiFormLogFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folder: String? = trimmedFolder.isEmpty ? nil : trimmedFolder
+        let inTokens = max(0, Int(aiFormManualInput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+        let outTokens = max(0, Int(aiFormManualOutput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+        let trimmedNote = aiFormManualNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note: String? = trimmedNote.isEmpty ? nil : trimmedNote
+
+        if let editID = editingAIProviderID {
+            let updated = CustomAIProviderConfig(
+                id: editID,
+                name: cleanName,
+                symbol: aiFormSymbol,
+                logFolderPath: folder,
+                manualInputTokens: inTokens,
+                manualOutputTokens: outTokens,
+                manualNote: note
+            )
+            aiUsage.updateCustomProvider(updated)
+        } else {
+            _ = aiUsage.addCustomProvider(
+                name: cleanName,
+                symbol: aiFormSymbol,
+                logFolderPath: folder,
+                manualInputTokens: inTokens,
+                manualOutputTokens: outTokens,
+                manualNote: note
+            )
+        }
+        resetAIProviderForm()
+        Task { await aiUsage.refresh() }
     }
 
     private func aiProviderRow(_ provider: AIProviderUsage) -> some View {
@@ -1463,14 +1636,19 @@ struct SettingsUtilitiesPane: View {
         }
 
         return HStack(spacing: 10) {
-            Image(systemName: provider.id.symbol)
+            Image(systemName: provider.symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(chipColor)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
-                Text(provider.id.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                HStack(spacing: 6) {
+                    Text(provider.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.92))
+                    if provider.isCustom {
+                        CyberStatusChip(text: "CUSTOM", color: CyberPalette.auroraCyan)
+                    }
+                }
                 Text(detailText)
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.white.opacity(0.54))
@@ -1478,6 +1656,32 @@ struct SettingsUtilitiesPane: View {
             }
             Spacer(minLength: 8)
             CyberStatusChip(text: chipText, color: chipColor)
+            if provider.isCustom, let customID = provider.customConfigID {
+                Button {
+                    beginEditingAIProvider(id: customID)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CyberPalette.neonSky.opacity(0.85))
+                .accessibilityLabel("Edit \(provider.title)")
+
+                Button {
+                    if editingAIProviderID == customID {
+                        resetAIProviderForm()
+                    }
+                    aiUsage.removeCustomProvider(id: customID)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CyberPalette.neonCoral.opacity(0.80))
+                .accessibilityLabel("Remove \(provider.title)")
+            }
         }
         .padding(.vertical, 2)
     }
