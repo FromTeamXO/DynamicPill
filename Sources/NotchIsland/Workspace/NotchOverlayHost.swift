@@ -62,7 +62,6 @@ final class NotchOverlayHost: ActivityHost {
     private let powerLifecycle: SystemPowerLifecycle
     private let liquidSplash = LiquidSplashOverlayController()
     private let underNotchWave = UnderNotchWaveformController()
-    private let bluetoothAlert = BluetoothAlertOverlayController()
     private let notificationDropdown = NotificationDropdownOverlayController()
     private let appsDock = PinnedAppsSideDockController()
     private let teleprompterOverlay = TeleprompterOverlayController()
@@ -106,6 +105,11 @@ final class NotchOverlayHost: ActivityHost {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        model.windowDragSnap.capsuleRectProvider = { [weak self] in
+            guard let self, let display = self.resolveTargetDisplay(for: self.expandedDisplayID) else { return nil }
+            let metrics = self.resolvedMetrics(for: display)
+            return self.capsulePanels[display.id]?.frame ?? self.anchorRect(for: display, metrics: metrics)
+        }
         model.globalAudioOutput.start()
         bindObservers()
         rebuildCapsules()
@@ -130,7 +134,6 @@ final class NotchOverlayHost: ActivityHost {
         stopVisualizerTimer()
         liquidSplash.cancel()
         underNotchWave.hide()
-        bluetoothAlert.hide()
         notificationDropdown.hide()
         appsDock.hide()
         teleprompterOverlay.hide()
@@ -192,7 +195,6 @@ final class NotchOverlayHost: ActivityHost {
             stopHoverExitMonitor()
         }
         underNotchWave.hide()
-        bluetoothAlert.hide()
         notificationDropdown.hide()
 
         let wasClosed = stateMachine.phase == .closed
@@ -432,18 +434,17 @@ final class NotchOverlayHost: ActivityHost {
             stopVisualizerTimer()
             liquidSplash.cancel()
             underNotchWave.hide()
-            bluetoothAlert.hide()
-        notificationDropdown.hide()
+            notificationDropdown.hide()
             appsDock.hide()
             teleprompterOverlay.hide()
             cameraMirrorOverlay.hide()
             keystrokeOverlay.hide()
             snapZoneOverlay.hide()
             model.cameraMirror.close()
-            model.keystrokeHUD.stop()
+            model.keystrokeHUD.pauseForSleep()
             model.terminal.stop()
             model.systemPulse.stop()
-            model.windowDragSnap.stop()
+            model.windowDragSnap.pauseForSleep()
             model.globalAudioOutput.stop()
             model.developerAPI.stop()
             model.cleaningLock.unlock()
@@ -453,6 +454,8 @@ final class NotchOverlayHost: ActivityHost {
             for panel in capsulePanels.values { panel.orderOut(nil) }
         } else {
             model.globalAudioOutput.start()
+            model.keystrokeHUD.resumeAfterWake()
+            model.windowDragSnap.resumeAfterWake()
             rebuildCapsules()
             syncVisualizerTimer()
             syncUnderNotchWaveform()
@@ -890,9 +893,7 @@ final class NotchOverlayHost: ActivityHost {
     }
 
     private func syncBluetoothAlert() {
-        // Legacy floating Bluetooth alert is superseded by the unified notch dropdown.
-        // Do not hide `notificationDropdown` here because `model.objectWillChange` fires frequently.
-        bluetoothAlert.hide()
+        // Legacy floating Bluetooth alert was superseded by the unified notch dropdown.
     }
 
     private func updateFullscreenVisibility() {
@@ -989,27 +990,33 @@ final class NotchOverlayHost: ActivityHost {
         guard !model.quietHours.shouldSuppressAlert(priority: alertPriority) else { return }
 
         let alertCategory: AlertCategory? = {
+            if state.notice != nil, let explicit = model.activeNoticeCategory {
+                return explicit
+            }
             if isTrackEvent { return .trackChange }
             if state.headphone != nil { return .bluetooth }
-            if state.batteryBanner != nil || state.notice?.symbol == "bolt.fill" { return .battery }
-            if state.notice?.symbol == "arrow.down.circle.fill" { return .downloads }
-            if state.notice?.symbol == "externaldrive.fill" { return .usbMounts }
-            if state.notice?.symbol == "timer" || event.symbol == "timer" { return .focusTimer }
-            if state.notice?.symbol == "camera.fill" && state.notice?.text == "Camera active" { return .cameraGuard }
-            if state.notice?.text.hasPrefix("Ran \"") == true { return .shortcuts }
+            if state.batteryBanner != nil { return .battery }
+            if event.symbol == "timer" { return .focusTimer }
             return nil
         }()
         if let alertCategory, !model.haptics.isAlertEnabled(alertCategory) {
             return
         }
 
-        let module: WorkspaceModuleID = state.notice?.symbol == "bolt.fill" ? .power : state.notice != nil ? .systemHUD
-            : state.batteryBanner != nil ? .power
-            : event.symbol == "tray.and.arrow.down" ? .fileTray
-            : event.symbol == "timer" ? .clock : .music
-        guard model.workspace.shouldShowTransientAlert(for: module,
-            isFullscreenHidden: isFullscreenHidden, isDragActive: model.isDragActive,
-            isCommandEntryActive: model.isCommandEntryActive) else { return }
+        let module: WorkspaceModuleID? = {
+            if state.notice != nil {
+                return model.activeNoticeModule
+            }
+            if state.batteryBanner != nil { return .power }
+            if event.symbol == "tray.and.arrow.down" { return .fileTray }
+            if event.symbol == "timer" { return .clock }
+            return .music
+        }()
+        if let module {
+            guard model.workspace.shouldShowTransientAlert(for: module,
+                isFullscreenHidden: isFullscreenHidden, isDragActive: model.isDragActive,
+                isCommandEntryActive: model.isCommandEntryActive) else { return }
+        }
         guard isStarted, !isFullscreenHidden, !powerLifecycle.isSuspended,
               !model.isDragActive, !model.isCommandEntryActive, !stateMachine.isExpanded,
               let display = resolveTargetDisplay(for: expandedDisplayID) else { return }

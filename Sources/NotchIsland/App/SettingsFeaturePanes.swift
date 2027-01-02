@@ -157,6 +157,7 @@ struct SettingsControlsPane: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
     @ObservedObject var hud: SystemHUDMonitor
+    @ObservedObject var developerAPI: LocalDeveloperAPI
     @AppStorage(GesturePreferences.tracksKey) private var tracks = true
     @AppStorage(GesturePreferences.volumeKey) private var volume = true
     @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
@@ -166,6 +167,7 @@ struct SettingsControlsPane: View {
         self.model = model
         self.workspace = workspace
         self.hud = model.hud
+        self.developerAPI = model.developerAPI
     }
 
     var body: some View {
@@ -293,7 +295,7 @@ struct SettingsControlsPane: View {
 
             Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
 
-            Text("Third-party Notification Center banners (WhatsApp, Mail, Slack) cannot be redirected via public macOS APIs — use the Local Developer API (POST 127.0.0.1:41920/v1/notify) for custom app alerts into the notch.")
+            Text("Third-party Notification Center banners (WhatsApp, Mail, Slack) cannot be redirected via public macOS APIs — use the Local Developer API (POST 127.0.0.1:\(developerAPI.port)/v1/notify) for custom app alerts into the notch.")
                 .font(.caption)
                 .foregroundStyle(Color.white.opacity(0.52))
                 .fixedSize(horizontal: false, vertical: true)

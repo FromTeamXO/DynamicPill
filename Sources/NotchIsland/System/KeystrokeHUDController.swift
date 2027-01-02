@@ -231,6 +231,33 @@ final class KeystrokeHUDController: ObservableObject {
         clearRecentKeys()
     }
 
+    /// Tears down monitors and clears transient keys across sleep without disabling `isEnabled`.
+    func pauseForSleep() {
+        isSecureInputActive = false
+        tearDownMonitors()
+        clearRecentKeys()
+    }
+
+    /// Reinstalls monitors after wake when `isEnabled` remains true and Accessibility is trusted.
+    func resumeAfterWake() {
+        guard isEnabled else { return }
+        guard trustCheck() else {
+            permissionDenied = true
+            isEnabled = false
+            defaults?.set(false, forKey: Self.enabledDefaultsKey)
+            removeSleepObserver()
+            tearDownMonitors()
+            clearRecentKeys()
+            return
+        }
+        permissionDenied = false
+        isSecureInputActive = secureInputCheck()
+        if installMonitors {
+            startMonitors()
+            installSleepObserverIfNeeded()
+        }
+    }
+
     func openAccessibilitySettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
             return
@@ -301,7 +328,7 @@ final class KeystrokeHUDController: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.stop()
+                self?.pauseForSleep()
             }
         }
     }

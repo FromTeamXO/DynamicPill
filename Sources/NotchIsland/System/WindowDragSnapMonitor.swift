@@ -19,12 +19,15 @@ final class WindowDragSnapMonitor: ObservableObject {
 
     var onSnapRequested: ((WindowSnapZone) -> Void)?
     var onHoverZoneChanged: ((WindowSnapZone?) -> Void)?
+    var capsuleRectProvider: (() -> CGRect?)?
 
     private let defaults: UserDefaults?
     private let trustCheck: () -> Bool
     private let installMonitors: Bool
     private let monitorBox = DragMonitorCleanupBox()
     nonisolated(unsafe) private var sleepObserver: (any NSObjectProtocol)?
+    private var dragPasteboardChangeCountAtEntry: Int?
+    private var isSuppressedNonWindowDrag = false
 
     init(
         defaults: UserDefaults? = .standard,
@@ -126,6 +129,28 @@ final class WindowDragSnapMonitor: ObservableObject {
         resetDragState()
     }
 
+    /// Removes global monitors across sleep without mutating persisted `isEnabled`.
+    func pauseForSleep() {
+        removeMonitors()
+        resetDragState()
+    }
+
+    /// Reinstalls global monitors after wake when the monitor remains enabled and trusted.
+    func resumeAfterWake() {
+        guard isEnabled else { return }
+        guard trustCheck() else {
+            permissionDenied = true
+            isEnabled = false
+            removeMonitors()
+            resetDragState()
+            return
+        }
+        permissionDenied = false
+        if installMonitors {
+            installGlobalMonitors()
+        }
+    }
+
     func openAccessibilitySettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
             return
@@ -164,14 +189,13 @@ final class WindowDragSnapMonitor: ObservableObject {
         let nextZone: WindowSnapZone? = shouldShow ? zoneHit : nil
         if nextZone != hoveredZone {
             hoveredZone = nextZone
-            if nextZone != nil {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-            }
             onHoverZoneChanged?(nextZone)
         }
     }
 
     private func resetDragState() {
+        dragPasteboardChangeCountAtEntry = nil
+        isSuppressedNonWindowDrag = false
         if hoveredZone != nil {
             hoveredZone = nil
             onHoverZoneChanged?(nil)
@@ -179,6 +203,58 @@ final class WindowDragSnapMonitor: ObservableObject {
         if isDraggingNearNotch {
             isDraggingNearNotch = false
         }
+    }
+
+    private func isLikelyWindowDrag(at point: CGPoint, screenFrame: CGRect) -> Bool {
+        // Ignore drags that mutate the drag pasteboard (file, image, or text drags).
+        let currentDragCount = NSPasteboard(name: .drag).changeCount
+        if let startCount = dragPasteboardChangeCountAtEntry {
+            if currentDragCount != startCount {
+                isSuppressedNonWindowDrag = true
+                return false
+            }
+        } else {
+            dragPasteboardChangeCountAtEntry = currentDragCount
+        }
+        if isSuppressedNonWindowDrag {
+            return false
+        }
+
+        // Only evaluate Accessibility window proximity once entering the top edge.
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return false
+        }
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+              let focusedRef,
+              CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else {
+            return false
+        }
+        let window = unsafeDowncast(focusedRef as AnyObject, to: AXUIElement.self)
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posRef, let sizeRef,
+              CFGetTypeID(posRef) == AXValueGetTypeID(),
+              CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
+            return false
+        }
+        let posVal = unsafeDowncast(posRef as AnyObject, to: AXValue.self)
+        let sizeVal = unsafeDowncast(sizeRef as AnyObject, to: AXValue.self)
+        var axOrigin = CGPoint.zero
+        var axSize = CGSize.zero
+        guard AXValueGetValue(posVal, .cgPoint, &axOrigin),
+              AXValueGetValue(sizeVal, .cgSize, &axSize),
+              let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screenFrame.maxY as CGFloat? else {
+            return false
+        }
+        let appKitTopY = primaryMaxY - axOrigin.y
+        let withinX = point.x >= axOrigin.x - 24 && point.x <= axOrigin.x + axSize.width + 24
+        let nearTopBar = abs(point.y - appKitTopY) <= 56
+        return withinX && nearTopBar
     }
 
     private func installGlobalMonitors() {
@@ -193,16 +269,38 @@ final class WindowDragSnapMonitor: ObservableObject {
                     self.resetDragState()
                     return
                 }
-                // Approximate resting notch capsule rect centered along the screen's top edge.
-                let capsuleRect = CGRect(x: screen.frame.midX - 100, y: screen.frame.maxY - 32, width: 200, height: 32)
+                let capsuleRect = self.capsuleRectProvider?()
+                    ?? CGRect(x: screen.frame.midX - 100, y: screen.frame.maxY - 32, width: 200, height: 32)
                 let strip = Self.overlayFrame(for: capsuleRect, in: screen.visibleFrame)
+                let inTrigger = Self.isInNotchTriggerBand(point: point, screenFrame: screen.frame)
+                if !self.isDraggingNearNotch {
+                    if inTrigger {
+                        guard self.isLikelyWindowDrag(at: point, screenFrame: screen.frame) else {
+                            return
+                        }
+                    } else {
+                        self.dragPasteboardChangeCountAtEntry = NSPasteboard(name: .drag).changeCount
+                        self.isSuppressedNonWindowDrag = false
+                        return
+                    }
+                } else if let startCount = self.dragPasteboardChangeCountAtEntry,
+                          NSPasteboard(name: .drag).changeCount != startCount {
+                    self.isSuppressedNonWindowDrag = true
+                    self.resetDragState()
+                    return
+                }
                 self.processDragPoint(point, screenFrame: screen.frame, overlayRect: strip)
             }
         }
         let upMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isDraggingNearNotch || self.hoveredZone != nil else { return }
-                self.simulateMouseUp()
+                guard let self else { return }
+                if self.isDraggingNearNotch || self.hoveredZone != nil {
+                    self.simulateMouseUp()
+                } else {
+                    self.dragPasteboardChangeCountAtEntry = nil
+                    self.isSuppressedNonWindowDrag = false
+                }
             }
         }
 
@@ -214,7 +312,7 @@ final class WindowDragSnapMonitor: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.resetDragState()
+                    self?.pauseForSleep()
                 }
             }
         }

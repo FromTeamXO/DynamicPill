@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreMediaIO
 import SwiftUI
 
 enum ActivityTab: String, CaseIterable, Identifiable {
@@ -110,7 +111,10 @@ final class ActivityModel: ObservableObject {
     private var headphone: HeadphoneConnection?
     private var dismissHeadphone: Task<Void, Never>?
     private var notice: BriefStatus?
+    @Published private(set) var activeNoticeCategory: AlertCategory?
+    private(set) var activeNoticeModule: WorkspaceModuleID?
     private var dismissNotice: Task<Void, Never>?
+    nonisolated(unsafe) private var cameraGuardPollTimer: Timer?
     private var batteryBanner: BatteryBanner?
     private var dismissBatteryBanner: Task<Void, Never>?
     @Published private(set) var alwaysShowBattery = false
@@ -201,7 +205,7 @@ final class ActivityModel: ObservableObject {
         iconsOnly = defaults?.bool(forKey: "iconsOnly") ?? false
         screenshotNotifier = { [weak self] url in
             _ = trayRef.addFiles(urls: [url])
-            self?.showBriefNotice("Screenshot staged", symbol: "camera.viewfinder", color: .cyan)
+            self?.showBriefNotice("Screenshot staged", symbol: "camera.viewfinder", color: .cyan, category: .downloads, module: .fileTray)
         }
 
         for updates in [clock.objectWillChange, media.objectWillChange,
@@ -217,10 +221,10 @@ final class ActivityModel: ObservableObject {
             }
         }.store(in: &cancellables)
         volumes.$latestAlert.compactMap { $0 }.sink { [weak self] volume in
-            self?.showBriefNotice("Mounted \(volume.name)", symbol: "externaldrive.fill", color: .cyan, seconds: 3.0)
+            self?.showBriefNotice("Mounted \(volume.name)", symbol: "externaldrive.fill", color: .cyan, seconds: 3.0, category: .usbMounts, module: nil)
         }.store(in: &cancellables)
         receipts.$latestDownload.compactMap { $0 }.sink { [weak self] url in
-            self?.showBriefNotice("Downloaded \(url.lastPathComponent)", symbol: "arrow.down.circle.fill", color: .green, seconds: 3.0)
+            self?.showBriefNotice("Downloaded \(url.lastPathComponent)", symbol: "arrow.down.circle.fill", color: .green, seconds: 3.0, category: .downloads, module: .fileTray)
         }.store(in: &cancellables)
         workspace.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async { [weak self] in
@@ -241,7 +245,7 @@ final class ActivityModel: ObservableObject {
             case .unplugged:
                 self.showBatteryBanner(.init(kind: .disconnected, percentage: event.percentage), seconds: 1.9)
             case .low:
-                self.show(BriefStatus(symbol: "bolt.fill", text: "Low battery · \(event.percentage)%", color: .red), seconds: 3)
+                self.show(BriefStatus(symbol: "bolt.fill", text: "Low battery · \(event.percentage)%", color: .red), seconds: 3, category: .battery, module: .power)
             }
         }.store(in: &cancellables)
         hud.$activeHUD.compactMap { $0 }.sink { [weak self] hud in
@@ -260,7 +264,7 @@ final class ActivityModel: ObservableObject {
             case .brightness(let value):
                 status = BriefStatus(symbol: "sun.max.fill", text: "\(Int((value * 100).rounded()))%", color: .yellow)
             }
-            self.show(status, seconds: 1.6)
+            self.show(status, seconds: 1.6, category: nil, module: .systemHUD)
         }.store(in: &cancellables)
         hud.$capsLockEvent.compactMap { $0 }.sink { [weak self] isOn in
             guard let self else { return }
@@ -274,7 +278,7 @@ final class ActivityModel: ObservableObject {
                 symbol: "capslock.fill",
                 text: isOn ? "Caps On" : "Caps Off",
                 color: isOn ? .yellow : .secondary
-            ), seconds: 1.5)
+            ), seconds: 1.5, category: nil, module: .systemHUD)
         }.store(in: &cancellables)
         peripherals.$lowBatteryAlerts.filter { !$0.isEmpty }.sink { [weak self] alerts in
             guard let self, let first = alerts.first else { return }
@@ -288,7 +292,7 @@ final class ActivityModel: ObservableObject {
                 symbol: "battery.25",
                 text: "\(first.name) \(first.percentage)%",
                 color: .orange
-            ), seconds: 3.5)
+            ), seconds: 3.5, category: .battery, module: .power)
         }.store(in: &cancellables)
         if defaults != nil {
             buds.received = { [weak self] name, value in
@@ -303,7 +307,9 @@ final class ActivityModel: ObservableObject {
                 "\(mode.title) complete · \(span)",
                 symbol: "timer",
                 color: PremiumPalette.amber,
-                seconds: 3.5
+                seconds: 3.5,
+                category: .focusTimer,
+                module: .clock
             )
         }
         shortcuts.onStatus = { [weak self] message, isError in
@@ -311,7 +317,9 @@ final class ActivityModel: ObservableObject {
                 message,
                 symbol: isError ? "exclamationmark.triangle.fill" : "bolt.fill",
                 color: isError ? PremiumPalette.rose : PremiumPalette.sage,
-                seconds: 2.5
+                seconds: 2.5,
+                category: .shortcuts,
+                module: nil
             )
         }
         developerAPI.onNotification = { [weak self] notif in
@@ -320,7 +328,9 @@ final class ActivityModel: ObservableObject {
                 text,
                 symbol: notif.symbol,
                 color: PremiumPalette.pearl,
-                seconds: notif.duration
+                seconds: notif.duration,
+                category: nil,
+                module: nil
             )
         }
         if defaults != nil {
@@ -332,7 +342,14 @@ final class ActivityModel: ObservableObject {
         meetingKit.$isCameraActive
             .removeDuplicates()
             .sink { [weak self] active in
-                self?.cameraGuard.ingestCameraState(isActive: active)
+                guard let self, self.meetingKit.isMonitoring else { return }
+                self.cameraGuard.ingestCameraState(isActive: active)
+            }
+            .store(in: &cancellables)
+        cameraGuard.$isEnabled
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.syncCameraGuardSensor()
             }
             .store(in: &cancellables)
         cameraGuard.onCameraStateChange = { [weak self] active in
@@ -341,7 +358,9 @@ final class ActivityModel: ObservableObject {
                 "Camera active",
                 symbol: "camera.fill",
                 color: PremiumPalette.sage,
-                seconds: 3.0
+                seconds: 3.0,
+                category: .cameraGuard,
+                module: nil
             )
         }
         screenCapture.onStatus = { [weak self] message, isError in
@@ -349,13 +368,15 @@ final class ActivityModel: ObservableObject {
                 message,
                 symbol: isError ? "exclamationmark.triangle.fill" : "camera.viewfinder",
                 color: isError ? PremiumPalette.rose : PremiumPalette.sage,
-                seconds: 2.5
+                seconds: 2.5,
+                category: .downloads,
+                module: .fileTray
             )
         }
         windowDragSnap.onHoverZoneChanged = { [weak self] zone in
-            if zone != nil {
-                self?.haptics.perform(.alignment)
-            }
+            guard let self, zone != nil else { return }
+            guard !self.quietHours.shouldSuppressAlert(priority: .normal) else { return }
+            self.haptics.perform(.alignment)
         }
         windowDragSnap.onSnapRequested = { [weak self] zone in
             _ = self?.windowSnapper.snapFrontmostWindow(to: zone)
@@ -379,17 +400,78 @@ final class ActivityModel: ObservableObject {
         receipts.setRegularDownloadsEnabled(m3.downloadAlertsEnabled)
         volumes.setMonitoringEnabled(m3.usbMountAlertsEnabled)
         meetingKit.setMonitoringEnabled(m3.meetingKitEnabled)
+        syncCameraGuardSensor()
+    }
+
+    private func syncCameraGuardSensor() {
+        let needsStandaloneSensor = defaults != nil && cameraGuard.isEnabled && !m3.meetingKitEnabled
+        if needsStandaloneSensor {
+            guard cameraGuardPollTimer == nil else { return }
+            cameraGuard.ingestCameraState(isActive: Self.isAnyCameraRunning())
+            cameraGuardPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.cameraGuard.isEnabled, !self.m3.meetingKitEnabled else { return }
+                    self.cameraGuard.ingestCameraState(isActive: Self.isAnyCameraRunning())
+                }
+            }
+        } else {
+            cameraGuardPollTimer?.invalidate()
+            cameraGuardPollTimer = nil
+            if defaults != nil && cameraGuard.isEnabled && m3.meetingKitEnabled {
+                cameraGuard.ingestCameraState(isActive: meetingKit.isCameraActive)
+            }
+        }
+    }
+
+    private static func isAnyCameraRunning() -> Bool {
+        var dataSize: UInt32 = 0
+        var dataUsed: UInt32 = 0
+        var camAddr = CMIOObjectPropertyAddress(
+            mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+        )
+        guard CMIOObjectGetPropertyDataSize(CMIOObjectID(kCMIOObjectSystemObject), &camAddr, 0, nil, &dataSize) == noErr,
+              dataSize > 0 else {
+            return false
+        }
+        let count = Int(dataSize) / MemoryLayout<CMIODeviceID>.size
+        var devices = [CMIODeviceID](repeating: 0, count: count)
+        guard CMIOObjectGetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &camAddr, 0, nil, dataSize, &dataUsed, &devices) == noErr else {
+            return false
+        }
+        var runAddr = CMIOObjectPropertyAddress(
+            mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
+            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+        )
+        let runSize = UInt32(MemoryLayout<UInt32>.size)
+        for device in devices {
+            var running: UInt32 = 0
+            var runUsed: UInt32 = 0
+            if CMIOObjectGetPropertyData(device, &runAddr, 0, nil, runSize, &runUsed, &running) == noErr, running != 0 {
+                return true
+            }
+        }
+        return false
     }
 
     func pickColor() {
         ColorEyedropper.pickAndCopy { [weak self] hex in
             guard let hex else { return }
-            self?.showBriefNotice("Copied \(hex)", symbol: "eyedropper", color: .cyan)
+            self?.showBriefNotice("Copied \(hex)", symbol: "eyedropper", color: .cyan, category: nil, module: nil)
         }
     }
 
-    func showBriefNotice(_ text: String, symbol: String, color: Color, seconds: Double = 2.5) {
-        show(BriefStatus(symbol: symbol, text: text, color: color), seconds: seconds)
+    func showBriefNotice(
+        _ text: String,
+        symbol: String,
+        color: Color,
+        seconds: Double = 2.5,
+        category: AlertCategory? = nil,
+        module: WorkspaceModuleID? = nil
+    ) {
+        show(BriefStatus(symbol: symbol, text: text, color: color), seconds: seconds, category: category, module: module)
     }
 
     func syncWorkspaceSettings() {
@@ -411,6 +493,8 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        cameraGuardPollTimer?.invalidate()
+        cameraGuardPollTimer = nil
         globalAudioOutput.stop()
         windowDragSnap.stop()
         menuBarSeparator.stop()
@@ -531,14 +615,18 @@ final class ActivityModel: ObservableObject {
         refresh()
     }
 
-    private func show(_ value: BriefStatus, seconds: Double) {
+    private func show(_ value: BriefStatus, seconds: Double, category: AlertCategory? = nil, module: WorkspaceModuleID? = nil) {
         dismissNotice?.cancel()
         notice = value
+        activeNoticeCategory = category
+        activeNoticeModule = module
         refresh()
         dismissNotice = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.notice = nil
+            self?.activeNoticeCategory = nil
+            self?.activeNoticeModule = nil
             self?.refresh()
         }
     }

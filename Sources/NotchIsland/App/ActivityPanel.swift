@@ -2489,15 +2489,32 @@ private struct ClockSection: View {
 struct DetachedTabContent: View {
     let tab: ActivityTab
     @ObservedObject var model: ActivityModel
+    @ObservedObject var localization: LocalizationSettings
     @ObservedObject var levels: MusicLevels
     let pinTray: () -> Void
     let onReattach: () -> Void
     @State private var targeted = false
 
+    init(
+        tab: ActivityTab,
+        model: ActivityModel,
+        levels: MusicLevels,
+        pinTray: @escaping () -> Void,
+        onReattach: @escaping () -> Void
+    ) {
+        self.tab = tab
+        self.model = model
+        self.localization = model.localization
+        self.levels = levels
+        self.pinTray = pinTray
+        self.onReattach = onReattach
+    }
+
     var body: some View {
+        let headerTitle = tab == .music ? model.media.activeTabLabel : localization.tr(tab.title)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Label(tab.title, systemImage: tab.symbol)
+                Label(headerTitle, systemImage: tab.symbol)
                     .font(.system(size: 13.5, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -2506,7 +2523,7 @@ struct DetachedTabContent: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .accessibilityLabel("Re-attach \(tab.title) tab")
+                .accessibilityLabel("Re-attach \(headerTitle) tab")
             }
             .padding(.bottom, 10)
 

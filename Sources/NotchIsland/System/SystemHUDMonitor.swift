@@ -50,6 +50,7 @@ final class SystemHUDMonitor: ObservableObject {
     nonisolated(unsafe) private var brightnessPollTimer: Timer?
     nonisolated(unsafe) private var mediaKeyTap: CFMachPort?
     nonisolated(unsafe) private var mediaKeyTapSource: CFRunLoopSource?
+    nonisolated(unsafe) private var activeObserver: (any NSObjectProtocol)?
     private var swallowedKeys = Set<MediaKeyAction>()
     private var lastDirectHUDTime: TimeInterval = -Double.infinity
     private var powerLifecycle: SystemPowerLifecycle?
@@ -94,6 +95,22 @@ final class SystemHUDMonitor: ObservableObject {
         installEventMonitors()
         setupBrightnessPolling()
         installMediaKeyTapIfEligible()
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.observeSystem,
+                      self.monitoringEnabled,
+                      self.replaceNativeHUD,
+                      !self.mediaKeyTapActive else {
+                    return
+                }
+                self.refreshMediaKeyTapStatus()
+            }
+        }
         powerLifecycle = SystemPowerLifecycle { [weak self] suspended in
             guard let self else { return }
             if suspended {
@@ -109,6 +126,9 @@ final class SystemHUDMonitor: ObservableObject {
     }
 
     deinit {
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+        }
         brightnessPollTimer?.invalidate()
         for token in monitors { NSEvent.removeMonitor(token) }
         Self.tearDownTap(tap: mediaKeyTap, source: mediaKeyTapSource)
