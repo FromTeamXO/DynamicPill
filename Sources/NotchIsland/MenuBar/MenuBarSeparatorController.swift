@@ -9,14 +9,20 @@ import Foundation
 final class MenuBarSeparatorController: ObservableObject {
     nonisolated static let enabledDefaultsKey = "menuBarSeparator.enabled"
     nonisolated static let hiddenDefaultsKey = "menuBarSeparator.iconsHidden"
+    nonisolated static let autoRehideDefaultsKey = "menuBarSeparator.autoRehideSeconds"
+    nonisolated static let autoRehidePresets: [Int] = [0, 5, 10, 15, 30]
     nonisolated static let collapsedSeparatorLength: CGFloat = 10_000
     nonisolated static let expandedSeparatorLength: CGFloat = 20
 
     @Published private(set) var isEnabled: Bool = false
     @Published private(set) var iconsHidden: Bool = false
+    @Published private(set) var autoRehideSeconds: Int = 0
+
+    var isAutoRehidePending: Bool { autoRehideTask != nil }
 
     private let defaults: UserDefaults?
     private let installStatusItems: Bool
+    nonisolated(unsafe) private var autoRehideTask: Task<Void, Never>?
     nonisolated(unsafe) private var chevronItem: NSStatusItem?
     nonisolated(unsafe) private var separatorItem: NSStatusItem?
     private var toggleTarget: MenuBarSeparatorActionTarget?
@@ -26,14 +32,21 @@ final class MenuBarSeparatorController: ObservableObject {
         self.installStatusItems = installStatusItems
         self.isEnabled = defaults?.bool(forKey: Self.enabledDefaultsKey) ?? false
         self.iconsHidden = defaults?.bool(forKey: Self.hiddenDefaultsKey) ?? false
+        let savedDelay = defaults?.integer(forKey: Self.autoRehideDefaultsKey) ?? 0
+        self.autoRehideSeconds = Self.clampedAutoRehideSeconds(savedDelay)
 
         if isEnabled && installStatusItems {
             ensureStatusItemsInstalled()
             applyAppearance()
         }
+        if isEnabled && !iconsHidden && autoRehideSeconds > 0 {
+            scheduleAutoRehide()
+        }
     }
 
     deinit {
+        autoRehideTask?.cancel()
+        autoRehideTask = nil
         let chevron = chevronItem
         let separator = separatorItem
         chevronItem = nil
@@ -54,8 +67,23 @@ final class MenuBarSeparatorController: ObservableObject {
         }
     }
 
+    nonisolated static func clampedAutoRehideSeconds(_ seconds: Int) -> Int {
+        min(max(seconds, 0), 300)
+    }
+
     nonisolated static func separatorLength(isHidden: Bool) -> CGFloat {
         isHidden ? collapsedSeparatorLength : expandedSeparatorLength
+    }
+
+    func setAutoRehideSeconds(_ seconds: Int) {
+        let clamped = Self.clampedAutoRehideSeconds(seconds)
+        autoRehideSeconds = clamped
+        defaults?.set(clamped, forKey: Self.autoRehideDefaultsKey)
+        if clamped == 0 {
+            cancelAutoRehide()
+        } else if isEnabled && !iconsHidden {
+            scheduleAutoRehide()
+        }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -66,7 +94,11 @@ final class MenuBarSeparatorController: ObservableObject {
                 ensureStatusItemsInstalled()
                 applyAppearance()
             }
+            if !iconsHidden && autoRehideSeconds > 0 {
+                scheduleAutoRehide()
+            }
         } else {
+            cancelAutoRehide()
             removeStatusItems()
         }
     }
@@ -81,11 +113,41 @@ final class MenuBarSeparatorController: ObservableObject {
         if isEnabled && installStatusItems {
             applyAppearance()
         }
+        if hidden || !isEnabled || autoRehideSeconds == 0 {
+            cancelAutoRehide()
+        } else {
+            scheduleAutoRehide()
+        }
     }
 
-    /// Unconditionally removes both status items without modifying persisted preferences.
+    /// Unconditionally removes both status items and cancels any pending timer without modifying persisted prefs.
     func stop() {
+        cancelAutoRehide()
         removeStatusItems()
+    }
+
+    private func scheduleAutoRehide() {
+        cancelAutoRehide()
+        let delay = autoRehideSeconds
+        guard delay > 0, isEnabled, !iconsHidden else { return }
+        autoRehideTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.isEnabled, !self.iconsHidden, self.autoRehideSeconds > 0 else { return }
+                self.autoRehideTask = nil
+                self.setHidden(true)
+            }
+        }
+    }
+
+    private func cancelAutoRehide() {
+        autoRehideTask?.cancel()
+        autoRehideTask = nil
     }
 
     private func ensureStatusItemsInstalled() {

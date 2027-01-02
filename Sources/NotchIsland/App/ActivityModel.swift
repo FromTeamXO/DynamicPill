@@ -95,6 +95,7 @@ final class ActivityModel: ObservableObject {
     let localization: LocalizationSettings
     let settingsTheme: SettingsThemeStore
     let globalAudioOutput: GlobalAudioOutputMonitor
+    let meetingStudio = LiveMeetingStudioController()
     var isAnyToolPresented: Bool {
         teleprompter.isVisible || focusTimer.isRunning || cleaningLock.isLocked || cameraMirror.isOpen || terminal.isRunning || keystrokeHUD.isEnabled
     }
@@ -335,6 +336,26 @@ final class ActivityModel: ObservableObject {
         }
         if defaults != nil {
             globalAudioOutput.start()
+            meetingKit.$isMicActive
+                .combineLatest(meetingKit.$isCameraActive)
+                .sink { [weak self] micActive, cameraActive in
+                    guard let self else { return }
+                    var activeIDs: [String] = []
+                    if let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+                        activeIDs.append(frontmost)
+                    }
+                    for app in NSWorkspace.shared.runningApplications {
+                        if let id = app.bundleIdentifier, !activeIDs.contains(id) {
+                            activeIDs.append(id)
+                        }
+                    }
+                    self.meetingStudio.ingestSensorState(
+                        isMicActive: micActive,
+                        isCameraActive: cameraActive,
+                        activeBundleIDs: activeIDs
+                    )
+                }
+                .store(in: &cancellables)
         }
         if defaults != nil && developerAPI.isEnabled {
             developerAPI.start()
@@ -493,6 +514,7 @@ final class ActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        meetingStudio.reset()
         cameraGuardPollTimer?.invalidate()
         cameraGuardPollTimer = nil
         globalAudioOutput.stop()

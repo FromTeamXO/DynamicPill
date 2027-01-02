@@ -2129,6 +2129,38 @@ struct SettingsUtilitiesPane: View {
                         set: { menuBarSeparator.setHidden($0) }
                     )
                 )
+
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Text("Auto-Rehide")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.white.opacity(0.90))
+                    Spacer()
+                    ForEach(MenuBarSeparatorController.autoRehidePresets, id: \.self) { seconds in
+                        let selected = menuBarSeparator.autoRehideSeconds == seconds
+                        let label = seconds == 0 ? "Off" : "\(seconds)s"
+                        Button {
+                            menuBarSeparator.setAutoRehideSeconds(seconds)
+                        } label: {
+                            Text(label)
+                                .font(.system(size: 11, weight: selected ? .bold : .medium, design: .rounded))
+                                .foregroundStyle(selected ? CyberPalette.obsidian : Color.white.opacity(0.82))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(
+                                    selected ? CyberPalette.neonSky : Color.white.opacity(0.07),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(selected ? CyberPalette.neonSky : Color.white.opacity(0.14), lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
             } else {
                 Text("Enable to place a | separator and chevron in the menu bar, then ⌘-drag icons left of | to hide them.")
                     .font(.caption)

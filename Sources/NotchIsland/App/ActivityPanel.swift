@@ -347,10 +347,12 @@ struct ActivityPanel: View {
 
                         case .fileTray:
                             FileSection(
+                                model: model,
                                 trayManager: model.tray,
                                 airDrop: model.airDrop,
                                 receipts: receipts,
                                 clipboard: model.clipboard,
+                                snippets: model.snippets,
                                 targeted: targeted,
                                 pinTray: pinTray
                             )
@@ -1633,10 +1635,12 @@ private struct FileSection: View {
         case clipboard
     }
 
+    let model: ActivityModel
     @ObservedObject var trayManager: DropTrayManager
     @ObservedObject var airDrop: AirDropController
     @ObservedObject var receipts: AirDropReceipts
     @ObservedObject var clipboard: ClipboardHistoryManager
+    @ObservedObject var snippets: SnippetsAndLauncherStore
     let targeted: Bool
     let pinTray: () -> Void
     @State private var activeSubTab: SubTab = .files
@@ -1870,6 +1874,34 @@ private struct FileSection: View {
                         .foregroundStyle(PremiumPalette.inkSecondary)
                 }
                 Spacer()
+                if !snippets.snippets.isEmpty {
+                    Menu {
+                        ForEach(snippets.snippets) { snippet in
+                            Button {
+                                _ = snippets.pasteSnippet(snippet)
+                                model.haptics.perform(.generic)
+                                model.showBriefNotice(
+                                    "Copied · \(snippet.title)",
+                                    symbol: "text.badge.plus",
+                                    color: PremiumPalette.sage,
+                                    seconds: 1.8
+                                )
+                            } label: {
+                                Text(snippet.trigger.isEmpty ? snippet.title : "\(snippet.title) (\(snippet.trigger))")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "text.badge.plus")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("Snippets")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundStyle(PremiumPalette.pearl)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
                 if clipboard.entries.contains(where: { !$0.isPinned }) {
                     Button("Clear Unpinned") { clipboard.clearUnpinned() }
                         .buttonStyle(.plain)
@@ -1937,6 +1969,43 @@ private struct FileSection: View {
                                     .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                     .help("Copy recognized OCR text")
+                            }
+                            let transformSource: String? = (entry.kind == .text && !entry.text.isEmpty)
+                                ? entry.text
+                                : ((entry.ocrText?.isEmpty == false) ? entry.ocrText : nil)
+                            if let sourceText = transformSource {
+                                Menu {
+                                    ForEach(ClipboardTransform.allCases) { transform in
+                                        Button {
+                                            if ClipboardTransforms.applyAndCopy(transform, to: sourceText) != nil {
+                                                model.haptics.perform(.generic)
+                                                model.showBriefNotice(
+                                                    "Copied · \(transform.shortLabel)",
+                                                    symbol: transform.symbol,
+                                                    color: PremiumPalette.sage,
+                                                    seconds: 1.8
+                                                )
+                                            } else {
+                                                model.showBriefNotice(
+                                                    "Invalid \(transform.shortLabel) input",
+                                                    symbol: "exclamationmark.triangle.fill",
+                                                    color: PremiumPalette.amber,
+                                                    seconds: 2.0
+                                                )
+                                            }
+                                        } label: {
+                                            Label(transform.title, systemImage: transform.symbol)
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: "wand.and.stars")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(PremiumPalette.champagne)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .help("Transform clipboard text")
                             }
                             Button { clipboard.togglePin(id: entry.id) } label: {
                                 Image(systemName: entry.isPinned ? "pin.fill" : "pin")
@@ -2538,10 +2607,12 @@ struct DetachedTabContent: View {
                 )
             case .fileTray:
                 FileSection(
+                    model: model,
                     trayManager: model.tray,
                     airDrop: model.airDrop,
                     receipts: model.receipts,
                     clipboard: model.clipboard,
+                    snippets: model.snippets,
                     targeted: targeted,
                     pinTray: pinTray
                 )

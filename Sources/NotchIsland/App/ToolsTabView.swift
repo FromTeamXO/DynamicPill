@@ -161,6 +161,7 @@ struct ToolsTabView: View {
     @ObservedObject var menuBarSeparator: MenuBarSeparatorController
     @ObservedObject var idleAnimation: IdleNotchAnimationStore
     @ObservedObject var screenCapture: ScreenCaptureController
+    @ObservedObject var meetingStudio: LiveMeetingStudioController
 
     @State private var activeSection: ToolSection? = nil
     @State private var searchText: String = ""
@@ -189,6 +190,7 @@ struct ToolsTabView: View {
         self.menuBarSeparator = model.menuBarSeparator
         self.idleAnimation = model.idleAnimation
         self.screenCapture = model.screenCapture
+        self.meetingStudio = model.meetingStudio
     }
 
     private var navSpring: Animation? {
@@ -383,6 +385,10 @@ struct ToolsTabView: View {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         return VStack(alignment: .leading, spacing: 10) {
+            if meetingStudio.isInCall {
+                liveMeetingBanner
+            }
+
             // Compact recessed capsule search bar
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
@@ -514,6 +520,96 @@ struct ToolsTabView: View {
                 .frame(maxHeight: 280)
             }
         }
+    }
+
+    private var liveMeetingBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(PremiumPalette.sage.opacity(0.18))
+                        .frame(width: 26, height: 26)
+                    Image(systemName: meetingStudio.activeCallSymbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(PremiumPalette.sage)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(meetingStudio.activeCallAppName ?? "Call")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(PremiumPalette.inkPrimary)
+                        .lineLimit(1)
+                    TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                        Text("Live · \(meetingStudio.elapsedLabel(now: context.date))")
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(PremiumPalette.sage)
+                    }
+                }
+                Spacer(minLength: 4)
+                statusPill(text: "ON CALL", tint: PremiumPalette.sage)
+            }
+
+            HStack(spacing: 5) {
+                meetingActionPill(
+                    title: model.meetingKit.isMicMuted ? "Unmute" : "Mute",
+                    symbol: model.meetingKit.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                    tint: model.meetingKit.isMicMuted ? PremiumPalette.rose : PremiumPalette.pearl
+                ) {
+                    _ = model.meetingKit.toggleMicMute()
+                }
+                meetingActionPill(
+                    title: "Mirror",
+                    symbol: "video.fill",
+                    tint: cameraMirror.isOpen ? PremiumPalette.sage : PremiumPalette.pearl
+                ) {
+                    cameraMirror.toggle()
+                }
+                meetingActionPill(
+                    title: "Prompter",
+                    symbol: "text.alignleft",
+                    tint: teleprompter.isVisible ? PremiumPalette.slateBlue : PremiumPalette.pearl
+                ) {
+                    teleprompter.toggleVisibility()
+                }
+                if let next = calendar.nextEvent, next.meetingURL != nil {
+                    meetingActionPill(
+                        title: "Join Next",
+                        symbol: "arrow.up.right",
+                        tint: PremiumPalette.sage
+                    ) {
+                        calendar.join(next)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background { ObsidianCardSurface(tint: PremiumPalette.sage, elevated: true, cornerRadius: 16) }
+    }
+
+    private func meetingActionPill(title: String, symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 9.2, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(PremiumPalette.cardRecessed)
+                    .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
+            )
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 
     // MARK: - Dedicated Tool Detail Canvas
@@ -3103,6 +3199,27 @@ private struct MenuBarHideToolPane: View {
                 ) {
                     menuBarSeparator.toggleHidden()
                 }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("AUTO-REHIDE")
+                        .font(.system(size: 8, weight: .semibold, design: .rounded))
+                        .tracking(0.65)
+                        .foregroundStyle(PremiumPalette.inkTertiary)
+                    HStack(spacing: 4.5) {
+                        ForEach(MenuBarSeparatorController.autoRehidePresets, id: \.self) { seconds in
+                            ToolPillButton(
+                                title: seconds == 0 ? "Off" : "\(seconds)s",
+                                tint: PremiumPalette.sage,
+                                isActive: menuBarSeparator.autoRehideSeconds == seconds
+                            ) {
+                                menuBarSeparator.setAutoRehideSeconds(seconds)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background { ObsidianCardSurface(cornerRadius: 12) }
             }
         }
     }
