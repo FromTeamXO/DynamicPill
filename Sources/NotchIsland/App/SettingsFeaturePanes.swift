@@ -156,10 +156,17 @@ struct SettingsModulesPane: View {
 struct SettingsControlsPane: View {
     @ObservedObject var model: ActivityModel
     @ObservedObject var workspace: WorkspacePreferences
+    @ObservedObject var hud: SystemHUDMonitor
     @AppStorage(GesturePreferences.tracksKey) private var tracks = true
     @AppStorage(GesturePreferences.volumeKey) private var volume = true
     @AppStorage(GesturePreferences.reverseTracksKey) private var reverseTracks = false
     @AppStorage(GesturePreferences.reverseVolumeKey) private var reverseVolume = false
+
+    init(model: ActivityModel, workspace: WorkspacePreferences) {
+        self.model = model
+        self.workspace = workspace
+        self.hud = model.hud
+    }
 
     var body: some View {
         CyberHeroBanner(
@@ -242,6 +249,54 @@ struct SettingsControlsPane: View {
                     set: { workspace.setCapsLockHUDEnabled($0) }
                 )
             )
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            CyberToggleRow(
+                icon: "speaker.slash.circle.fill",
+                title: "Replace macOS Native Volume & Brightness HUD",
+                subtitle: "Swallows media keys via Accessibility so only Dynamic Pill's notch HUD appears (zero duplicate HUD).",
+                accent: CyberPalette.neonMint,
+                isOn: Binding(
+                    get: { hud.replaceNativeHUD },
+                    set: { hud.setReplaceNativeHUD($0) }
+                )
+            )
+
+            if hud.replaceNativeHUD {
+                HStack(spacing: 8) {
+                    if hud.mediaKeyTapActive {
+                        CyberStatusChip(
+                            text: "ACTIVE",
+                            color: CyberPalette.neonMint,
+                            icon: "checkmark.shield.fill"
+                        )
+                        Text("Intercepting media keys")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.white.opacity(0.58))
+                    } else {
+                        CyberStatusChip(
+                            text: "NEEDS ACCESSIBILITY",
+                            color: CyberPalette.neonAmber,
+                            icon: "exclamationmark.shield.fill"
+                        )
+                        CyberPillButton("Open Accessibility Settings", icon: "gear", accent: CyberPalette.neonAmber) {
+                            hud.openAccessibilitySettings()
+                        }
+                        CyberPillButton("Recheck", icon: "arrow.clockwise", accent: CyberPalette.neonSky) {
+                            hud.refreshMediaKeyTapStatus()
+                        }
+                    }
+                    Spacer()
+                }
+            }
+
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+
+            Text("Third-party Notification Center banners (WhatsApp, Mail, Slack) cannot be redirected via public macOS APIs — use the Local Developer API (POST 127.0.0.1:41920/v1/notify) for custom app alerts into the notch.")
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.52))
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         CyberGlassCard(
