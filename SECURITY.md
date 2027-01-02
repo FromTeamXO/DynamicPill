@@ -6,8 +6,8 @@ Security fixes are prioritized for the latest released version of Dynamic Pill.
 
 | Version | Supported |
 | --- | --- |
-| 3.16.x | Yes |
-| < 3.16.0 | No |
+| 3.17.x | Yes |
+| < 3.17.0 | No |
 
 ## Reporting a Vulnerability
 

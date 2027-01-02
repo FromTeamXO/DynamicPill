@@ -5,8 +5,8 @@
 <br />
 
 <p>
-  <a href="https://github.com/FromTeamXO/DynamicPill/releases/download/v3.16.0/Dynamic-Pill-3.16.0-arm64.dmg">
-    <img src="https://img.shields.io/badge/DOWNLOAD-DMG_v3.16.0-0D111A?style=for-the-badge&logo=apple&logoColor=E8ECF4&labelColor=05070B" alt="Download Dynamic Pill v3.16.0 DMG" />
+  <a href="https://github.com/FromTeamXO/DynamicPill/releases/download/v3.17.0/Dynamic-Pill-3.17.0-arm64.dmg">
+    <img src="https://img.shields.io/badge/DOWNLOAD-DMG_v3.17.0-0D111A?style=for-the-badge&logo=apple&logoColor=E8ECF4&labelColor=05070B" alt="Download Dynamic Pill v3.17.0 DMG" />
   </a>
   <img src="https://img.shields.io/badge/MACOS-14%2B_APPLE_SILICON-0D111A?style=for-the-badge&labelColor=05070B" alt="macOS 14+ Apple Silicon" />
   <img src="https://img.shields.io/badge/LICENSE-MIT-0D111A?style=for-the-badge&labelColor=05070B" alt="MIT License" />
@@ -18,7 +18,7 @@
 
 <br />
 
-[Download](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.16.0) ·
+[Download](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.17.0) ·
 [Plans](#free-vs-pro) ·
 [Controls & Multi-Tap](#precision-controls--15-multi-tap) ·
 [Architecture](#architecture) ·
@@ -146,7 +146,7 @@ Full directory map and placement rules live in [ARCHITECTURE.md](ARCHITECTURE.md
 ## Install & Build
 
 ### Prebuilt Release (`macOS 14+ · Apple Silicon`)
-1. Download [`Dynamic-Pill-3.16.0-arm64.dmg`](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.16.0/Dynamic-Pill-3.16.0-arm64.dmg) and verify its SHA-256 from the [release page](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.16.0).
+1. Download [`Dynamic-Pill-3.17.0-arm64.dmg`](https://github.com/FromTeamXO/DynamicPill/releases/download/v3.17.0/Dynamic-Pill-3.17.0-arm64.dmg) and verify its SHA-256 from the [release page](https://github.com/FromTeamXO/DynamicPill/releases/tag/v3.17.0).
 2. Drag **Dynamic Pill.app** into **Applications**.
 3. On ad-hoc signed releases, right-click **Dynamic Pill.app → Open** on first launch (or allow it under **System Settings → Privacy & Security**).
 
